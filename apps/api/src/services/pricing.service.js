@@ -8,6 +8,9 @@ import {
   kitSendTotals,
   sampleKitSendTotals,
 } from '../modules/kits/kitPricing.js';
+import { gstProfileForCategory, priceWithoutGst } from '../modules/orderInvoices/orderInvoice.pricing.js';
+
+export { gstProfileForCategory };
 
 export const SERVICE_FEE_RATE = 0.12;
 export const GST_RATE = 0.18;
@@ -37,7 +40,24 @@ function breakdownFromTotals(t) {
  */
 export function computeAmountBreakdown(items) {
   const subtotal = round2(items.reduce((sum, i) => sum + i.unitPriceInr * i.qty, 0));
-  return { subtotal, packaging: 0, shipping: 0, serviceFee: 0, gst: 0, total: subtotal };
+  const breakdown = { subtotal, packaging: 0, shipping: 0, serviceFee: 0, gst: 0, total: subtotal };
+  // Prices are GST-inclusive. When every line knows its GST profile (public API orders), report the GST
+  // contained in the total — computed exactly like the invoice (priceWithoutGst per unit).
+  if (items.length && items.every((i) => i.taxProfile)) {
+    const taxableAmount = round2(items.reduce((sum, i) => sum + priceWithoutGst(i.unitPriceInr, i.taxProfile) * i.qty, 0));
+    breakdown.taxableAmount = taxableAmount;
+    breakdown.taxIncluded = round2(subtotal - taxableAmount);
+  }
+  return breakdown;
+}
+
+/**
+ * The unit price a tenant pays for a product/variant — the ONE place prices are decided for API orders,
+ * quotes and the catalog. Per-client (contract/tier) pricing plugs in here later via `tenantId`.
+ * Order: SKU-mapping override → variant override → product base price. All GST-inclusive.
+ */
+export function priceFor({ tenantId: _tenantId = null, product, variant = null, mapping = null }) {
+  return mapping?.unitPriceInr ?? variant?.priceOverrideInr ?? product.basePriceInr;
 }
 
 /**

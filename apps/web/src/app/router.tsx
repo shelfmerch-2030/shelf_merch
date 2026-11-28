@@ -437,6 +437,10 @@ export const appRouter = createBrowserRouter([
         lazy: page(() => import("@/features/docs/api/ApiDocsPage"), "ApiDocsPage"),
       },
       {
+        path: "docs/api/changelog",
+        lazy: page(() => import("@/features/docs/api/ApiChangelogPage"), "ApiChangelogPage"),
+      },
+      {
         path: "docs/zoho-people",
         lazy: page(
           () => import("@/features/docs/zoho-people/ZohoPeopleDocsHomePage"),

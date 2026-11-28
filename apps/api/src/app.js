@@ -282,14 +282,22 @@ export function createApp() {
     });
   });
 
-  // Back-compat combined health check.
+  // Back-compat combined health check. Also reports webhook delivery health (worker heartbeat and
+  // deliveries overdue by >10 min) — "degraded" when clients would stop receiving events.
   api.get('/health', async (_req, res) => {
     const mongoOk = mongoose.connection.readyState === 1;
     const redisOk = await ensureRedisReady(2_000);
+    let webhooks = null;
+    if (mongoOk) {
+      const { webhookHealth } = await import('./services/opsWatch.service.js');
+      webhooks = await webhookHealth().catch(() => null);
+    }
+    const webhooksOk = !webhooks || webhooks.overdueDeliveries === 0;
     res.status(mongoOk ? 200 : 503).json({
-      status: mongoOk && redisOk ? 'ok' : mongoOk ? 'degraded' : 'down',
+      status: mongoOk && redisOk && webhooksOk ? 'ok' : mongoOk ? 'degraded' : 'down',
       mongo: mongoOk ? 'up' : 'down',
       redis: redisOk ? 'up' : 'down',
+      webhooks,
       uptimeSec: Math.round(process.uptime()),
     });
   });

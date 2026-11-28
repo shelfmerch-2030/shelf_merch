@@ -10,17 +10,29 @@ const NAV = [
   { to: "#idempotency", label: "Idempotency" },
   { to: "#errors", label: "Errors" },
   { to: "#rate-limits", label: "Rate limits" },
+  { to: "#pagination", label: "Pagination" },
   { to: "#products", label: "Products & SKUs" },
   { to: "#catalog", label: "Catalog import & sync" },
   { to: "#sku-mappings", label: "SKU mappings" },
+  { to: "#quote", label: "Quote first" },
   { to: "#create-order", label: "Create an order" },
+  { to: "#bulk-orders", label: "Bulk orders" },
   { to: "#print-placement", label: "Print placement" },
+  { to: "#files", label: "Files" },
+  { to: "#mockup-template", label: "Mockup template" },
   { to: "#read-orders", label: "Read orders" },
   { to: "#update-cancel", label: "Update & cancel" },
+  { to: "#issues", label: "Report a problem" },
   { to: "#statuses", label: "Order statuses" },
+  { to: "#shipping", label: "Shipping & tracking" },
   { to: "#webhooks", label: "Webhooks" },
   { to: "#verify", label: "Verify signatures" },
+  { to: "#events", label: "Events (catch up)" },
   { to: "#simulate", label: "Sandbox simulate" },
+  { to: "#data-erasure", label: "Data erasure" },
+  { to: "#status", label: "Status" },
+  { to: "#debugging", label: "Request logs" },
+  { to: "#sdks", label: "Postman & SDKs" },
   { to: "#versioning", label: "Versioning" },
 ] as const;
 
@@ -109,6 +121,14 @@ export function ApiDocsPage() {
         A request without the needed scope gets <code>403 insufficient_scope</code>. Keys created before a scope existed
         don't have it — create a new key.
       </p>
+      <p><b>Keeping keys safe</b> (all in Settings → Developers):</p>
+      <ul>
+        <li><b>Roll</b> a key to get a new secret with the same access. The old key keeps working for the overlap you
+          choose (up to 7 days), so you can deploy the new one without downtime.</li>
+        <li><b>Expiry:</b> give a key an end date when you create it.</li>
+        <li><b>Allowed IPs:</b> restrict a key to your servers' IPs or CIDR ranges. Calls from anywhere else get{" "}
+          <code>403 api_key_ip_not_allowed</code>.</li>
+      </ul>
 
       <DocsHeading id="test-mode">Test mode</DocsHeading>
       <p>
@@ -169,8 +189,25 @@ export function ApiDocsPage() {
 
       <DocsHeading id="rate-limits">Rate limits</DocsHeading>
       <p>
-        120 requests per minute per key. Responses carry <code>X-RateLimit-Remaining</code>; a <code>429</code> carries
-        <code>Retry-After</code> (seconds). Use webhooks instead of polling for status.
+        120 requests per minute per key. Every response carries <code>X-RateLimit-Limit</code>,{" "}
+        <code>X-RateLimit-Remaining</code> and <code>X-RateLimit-Reset</code> (seconds until the window resets); a{" "}
+        <code>429</code> also carries <code>Retry-After</code> (seconds). Use webhooks instead of polling for status.
+      </p>
+
+      <DocsHeading id="pagination">Pagination</DocsHeading>
+      <p>
+        Every list endpoint pages the same way. Send <code>limit</code>, and to get the next page pass the previous
+        response's <code>next_cursor</code> as <code>cursor</code>. Keep going while <code>has_more</code> is true;
+        on the last page <code>next_cursor</code> is <code>null</code>. Cursors are opaque — don't build or parse them.
+      </p>
+      <Code lang="json">{`GET /orders?limit=50
+→ { "object": "list", "data": [ … ], "has_more": true, "next_cursor": "6750c1f2a7c4e2b1d0a9f311" }
+
+GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
+→ { "object": "list", "data": [ … ], "has_more": false, "next_cursor": null }`}</Code>
+      <p>
+        Older names still work but are deprecated: <code>starting_after</code> (same as <code>cursor</code>) and{" "}
+        <code>page</code> on <code>GET /products?type=catalog</code>.
       </p>
 
       <DocsHeading id="products">Products & SKUs</DocsHeading>
@@ -187,7 +224,10 @@ export function ApiDocsPage() {
       </p>
       <p>
         <code>size</code> and <code>color</code> pick the variant (<code>2XL</code> and <code>XXL</code> are the same).
-        <code>GET /products</code> lists your listings and mapped SKUs with their variants; <code>?type=catalog</code> pages the full catalog.
+        <code>GET /products</code> lists what you can order — your branded listings and mapped SKUs — with{" "}
+        <code>product_id</code> and <code>variants[].id</code>. For the full ShelfMerch catalog use{" "}
+        <a href="#catalog"><code>GET /catalog/products</code></a>; <code>GET /products?type=catalog</code> still works but is
+        deprecated.
       </p>
       <Endpoint method="GET" path="/products" />
 
@@ -274,7 +314,7 @@ export function ApiDocsPage() {
         <code>sku_mappings:write</code> scope (<code>sku_mappings:read</code> to list).
       </p>
       <p>
-        <code>catalog_sku</code> is a ShelfMerch product SKU or variant SKU from <code>GET /products?type=catalog</code>.
+        <code>catalog_sku</code> is a ShelfMerch product SKU or variant SKU from <code>GET /catalog/products</code>.
         A variant SKU fixes the size and colour — but only if it is unique (<code>sku_unique: true</code> in the Catalog
         API); when variants share the product's SKU, send the product SKU with <code>size</code> / <code>color</code>.
         Leave size/colour out to take them from each order line. Mappings belong to your workspace and are shared by test
@@ -331,6 +371,15 @@ export function ApiDocsPage() {
       <Endpoint method="GET" path="/sku-mappings/{sku}" />
       <Endpoint method="DELETE" path="/sku-mappings/{sku}" />
 
+      <DocsHeading id="quote">Quote first</DocsHeading>
+      <p>
+        <code>POST /orders/quote</code> takes the same body as creating an order (<code>external_id</code> optional) and runs
+        every check — products, variants, print placement, address — then returns the priced lines, amounts and
+        estimated ship date. Nothing is stored and no stock is taken. Use it at checkout to show the real price and catch
+        problems before the customer pays.
+      </p>
+      <Endpoint method="POST" path="/orders/quote" />
+
       <DocsHeading id="create-order">Create an order</DocsHeading>
       <Endpoint method="POST" path="/orders" />
       <Code lang="json">{`{
@@ -359,6 +408,7 @@ export function ApiDocsPage() {
           [<code>external_id</code>, "yes", <>Your order id; unique per mode; ≤100 chars of letters, digits and <code>. _ : # / -</code></>],
           [<code>shipping_address</code>, "yes", "name, phone (≥10 digits), line1, city, state, pincode (6 digits when country is IN); line2 and country optional (default IN)"],
           [<code>items[]</code>, "yes", <>1–100 lines. Each has exactly one of <code>sku</code>, <code>product_id</code> or <code>variant_id</code>; <code>quantity</code> 1–10,000; optional <code>size</code>, <code>color</code>, and either <code>artwork_url</code> (https, direct link to a print-ready PNG/PDF) or <a href="#print-placement"><code>print_areas</code></a> for exact size and position</>],
+          [<code>items[].reference</code>, "no", "Your own line id (≤100 chars), echoed back on the line"],
           [<code>customer</code>, "no", "name, email, phone; defaults to the shipping name/phone"],
           [<code>notes</code>, "no", "≤1000 chars, shown to production"],
           [<code>metadata</code>, "no", "Up to 20 key/values, echoed back on reads and webhooks"],
@@ -381,23 +431,52 @@ export function ApiDocsPage() {
   "shipping_address": { "name": "Asha Rao", "phone": "9876543210", "line1": "12 MG Road", "line2": "Flat 4B",
     "city": "Bengaluru", "state": "Karnataka", "pincode": "560001", "country": "IN" },
   "items": [
-    { "sku": "SM-TEE-CL-BLK-L", "product_id": "6a69a2e928d51c137c8e98bd", "name": "Classic Tee", "quantity": 2,
-      "size": "L", "color": "Black", "unit_price": 450, "image_url": "https://…/tee.png", "artwork_url": null },
-    { "sku": "SM-MUG-001", "product_id": "6a69a2d628d51c137c8e97ba", "name": "Ceramic Mug", "quantity": 1,
-      "size": null, "color": null, "unit_price": 199, "image_url": "https://…/mug.png",
-      "artwork_url": "https://cdn.example.com/logo.png" }
+    { "id": "6750c1f2a7c4e2b1d0a9f400", "reference": null, "sku": "SM-TEE-CL-BLK-L", "product_id": "6a69a2e928d51c137c8e98bd",
+      "name": "Classic Tee", "quantity": 2, "size": "L", "color": "Black", "unit_price": 450,
+      "image_url": "https://…/tee.png", "artwork_url": null, "print_areas": [],
+      "requested": { "sku": "TEE-CLASSIC", "product_id": null, "variant_id": null, "size": "L", "color": "Black" } },
+    { "id": "6750c1f2a7c4e2b1d0a9f401", "reference": null, "sku": "SM-MUG-001", "product_id": "6a69a2d628d51c137c8e97ba",
+      "name": "Ceramic Mug", "quantity": 1, "size": null, "color": null, "unit_price": 199,
+      "image_url": "https://…/mug.png", "artwork_url": "https://cdn.example.com/logo.png", "print_areas": [],
+      "requested": { "sku": "SM-MUG-001", "product_id": null, "variant_id": null, "size": null, "color": null } }
   ],
-  "amounts": { "currency": "INR", "subtotal": 1099, "shipping": 0, "tax": 0, "total": 1099 },
+  "cancelled_items": [],
+  "amounts": { "currency": "INR", "subtotal": 1099, "shipping": 0, "tax": 0, "tax_inclusive": true,
+    "tax_included": 112, "taxable_amount": 987, "total": 1099 },
+  "estimated_ship_date": "2026-12-01T09:30:00.000Z",
+  "estimated_delivery_date": null,
   "tracking": null,
+  "replacement_of": null,
   "notes": "Gift wrap",
   "metadata": { "cart_id": "c_981" },
   "created_at": "2026-11-24T09:30:00.000Z",
   "updated_at": "2026-11-24T09:30:00.000Z"
 }`}</Code>
       <p>
-        <code>items[].sku</code> is the ShelfMerch SKU that will be produced (your own SKU is resolved to it).{" "}
-        <code>unit_price</code> includes GST, so <code>amounts.tax</code> is <code>0</code> and shipping is currently
-        included (<code>0</code>): <code>total</code> = <code>subtotal</code>.
+        <code>items[].sku</code> is the ShelfMerch SKU that will be produced (your own SKU is resolved to it);{" "}
+        <code>items[].requested</code> is what you sent, so any difference is visible. Each line has an <code>id</code>{" "}
+        (use it to cancel that line) and echoes your <code>reference</code>.
+      </p>
+      <p>
+        Prices include GST: <code>amounts.tax_included</code> is the GST inside the total and{" "}
+        <code>taxable_amount</code> the total without it (apparel 5%, everything else 18%, as on our invoice).{" "}
+        <code>amounts.tax</code> (added on top) is always <code>0</code> and shipping is currently included (<code>0</code>),
+        so <code>total</code> = <code>subtotal</code>. <code>estimated_ship_date</code> is when we expect to dispatch while
+        the order is open; <code>estimated_delivery_date</code> is the courier ETA once known.
+      </p>
+      <p>
+        Products that track physical stock are checked when you order: if there isn't enough, the line fails with{" "}
+        <code>out_of_stock</code> and nothing is taken. Cancelling gives the stock back.
+      </p>
+
+      <DocsHeading id="bulk-orders">Bulk orders</DocsHeading>
+      <Endpoint method="POST" path="/orders/bulk" />
+      <p>
+        Up to 50 orders in <code>{`{"orders": [...]}`}</code>, each in the create-order format. Each order is created or
+        rejected on its own: the response has a <code>summary</code> and one row per order with <code>result</code>{" "}
+        <code>created</code> (with the <code>order</code>), <code>failed</code> (with the <code>error</code>) or{" "}
+        <code>exists</code> (its <code>external_id</code> was already used — with the existing <code>order_id</code>), so
+        re-sending a batch after a timeout is safe.
       </p>
 
       <DocsHeading id="print-placement">Print placement</DocsHeading>
@@ -417,6 +496,8 @@ export function ApiDocsPage() {
       <ul>
         <li><code>width_in</code> is required. <code>height_in</code> is optional for images — we derive it from the file's shape; if you send it, it must match that shape within 3%. PDF artwork needs both.</li>
         <li><code>left_in</code> / <code>top_in</code> default to centred.</li>
+        <li><code>rotation_deg</code> (optional, −180 to 180) rotates the artwork clockwise about its centre. The rotated outline must still fit inside the area.</li>
+        <li>Instead of <code>artwork_url</code> you can send <code>file_id</code> — a file registered once with <a href="#files"><code>POST /files</code></a>. Send exactly one of the two.</li>
         <li>The artwork must fit inside the area. Resolution is pixels ÷ printed inches: <b>300 DPI is ideal</b>. Under <b>150 DPI</b> the order is still accepted, but the line is flagged <code>low_resolution: true</code> (it will print soft or blurry) and our team may contact you. Under <b>30 DPI</b> it is rejected as unprintable.</li>
         <li>Crop transparent margins from the file so its shape is the printed shape.</li>
         <li><code>artwork_url</code> must be a direct https link to a PNG, JPEG, WebP or PDF — no redirects, no SVG. We read the file's header when the order is placed.</li>
@@ -432,25 +513,74 @@ export function ApiDocsPage() {
           [<code>artwork_unsupported_format</code>, "Not a PNG, JPEG, WebP or PDF"],
           [<code>artwork_redirect</code>, <>The URL redirects — send the final file URL</>],
           [<code>artwork_unreachable</code>, "We couldn't download the file"],
+          [<code>file_not_found</code>, "No file with that file_id for your account"],
         ]}
       />
+
+      <DocsHeading id="files">Files</DocsHeading>
+      <Endpoint method="POST" path="/files" />
+      <p>
+        Register a print file once and reuse it in any number of orders. Either upload it (multipart, field{" "}
+        <code>file</code>, PNG/JPEG/WebP/PDF up to 25 MB) or register a direct https URL with{" "}
+        <code>{`{"url": "https://…"}`}</code>. We read its format and pixel size now, so placing an order with{" "}
+        <code>file_id</code> never downloads your artwork again — a slow or offline CDN can't delay or fail the order.
+        Needs <code>orders:write</code>.
+      </p>
+      <Code lang="bash">{`curl -X POST https://<api>/api/public/v1/files \\
+  -H "Authorization: Bearer $KEY" \\
+  -F file=@logo.png`}</Code>
+      <Code lang="json">{`{ "object": "file", "id": "6650…", "url": "https://…/logo.png", "filename": "logo.png",
+  "format": "png", "width_px": 2400, "height_px": 1800, "size_bytes": 182311,
+  "source": "upload", "created_at": "2026-11-28T10:00:00.000Z" }`}</Code>
+      <Endpoint method="GET" path="/files/{id}" />
+
+      <DocsHeading id="mockup-template">Mockup template</DocsHeading>
+      <p>
+        To show customers a preview, each catalog product has <code>mockup.views[]</code>: a blank product image
+        per view plus where each print area sits on it, in inches within the view's physical frame
+        (<code>frame_in</code>). The image shows that frame scaled to fit and centred, so for an image{" "}
+        <code>W×H</code> px: <code>ppi = min(W / frame.width, H / frame.height)</code>, offset{" "}
+        <code>((W − frame.width·ppi) / 2, (H − frame.height·ppi) / 2)</code>. Draw your artwork at{" "}
+        <code>offset + (x_in + left_in)·ppi</code>, sized <code>width_in·ppi</code>. Previews are for display only —
+        production always uses the placement you send in <code>print_areas</code>.
+      </p>
 
       <DocsHeading id="read-orders">Read orders</DocsHeading>
       <Endpoint method="GET" path="/orders/{id}" />
       <p><code>{"{id}"}</code> is the order <code>id</code> or <code>number</code>.</p>
       <Endpoint method="GET" path="/orders?status=shipped&limit=20" />
       <p>
-        Newest first. Filters: <code>status</code>, <code>external_id</code>, <code>updated_since</code>. Pass
-        <code>next_cursor</code> from a page as <code>starting_after</code> to get the next one while
-        <code>has_more</code> is true.
+        Newest first. Filters: <code>status</code>, <code>external_id</code>, <code>number</code>,{" "}
+        <code>customer_email</code>, <code>sku</code>, <code>created_from</code> / <code>created_to</code>,{" "}
+        <code>updated_since</code>. Page with{" "}
+        <code>cursor</code> (see <a href="#pagination">Pagination</a>).
       </p>
 
       <DocsHeading id="update-cancel">Update & cancel</DocsHeading>
       <p>While an order is <code>received</code> (before production starts) you can change it or cancel it. After that, both return <code>409</code> — contact support.</p>
       <Endpoint method="PATCH" path="/orders/{id}" />
       <Code lang="json">{`{ "shipping_address": { "line1": "99 Residency Road" }, "notes": "Call before delivery" }`}</Code>
+      <p>
+        Sending <code>items</code> replaces all lines and is checked like a new order (line ids change — match on your{" "}
+        <code>reference</code>).
+      </p>
       <Endpoint method="POST" path="/orders/{id}/cancel" />
       <Code lang="json">{`{ "reason": "Customer cancelled" }`}</Code>
+      <Endpoint method="POST" path="/orders/{id}/items/{item_id}/cancel" />
+      <p>
+        Cancels one line: it moves to <code>cancelled_items</code>, amounts are recalculated, stock is given back and{" "}
+        <code>order.updated</code> is sent. Cancelling the last line cancels the order.
+      </p>
+
+      <DocsHeading id="issues">Report a problem</DocsHeading>
+      <Endpoint method="POST" path="/orders/{id}/issues" />
+      <Code lang="json">{`{ "type": "damaged", "description": "Mug arrived cracked", "photo_urls": ["https://…/photo1.jpg"] }`}</Code>
+      <p>
+        <code>type</code> is <code>damaged</code>, <code>wrong_item</code>, <code>print_quality</code>,{" "}
+        <code>missing_item</code>, <code>not_delivered</code> or <code>other</code>. It opens a ticket with our support
+        team. If we send a replacement, it appears as a new order with <code>replacement_of</code> set to the original
+        order and <code>external_id</code> suffixed <code>-R1</code>, and you receive its webhooks as usual.
+      </p>
 
       <DocsHeading id="statuses">Order statuses</DocsHeading>
       <Table
@@ -466,12 +596,40 @@ export function ApiDocsPage() {
       />
       <p>New statuses may be added in v1; treat unknown values as "in progress".</p>
 
+      <DocsHeading id="shipping">Shipping &amp; tracking</DocsHeading>
+      <p>
+        Choose <code>shipping_method</code> <code>standard</code> (surface, default) or <code>express</code> (air) on the
+        order. Before ordering you can check a pincode:
+      </p>
+      <Endpoint method="POST" path="/shipping/validate-address" />
+      <Code lang="json">{`{ "pincode": "560001", "city": "Bengaluru" }
+→ { "object": "address_validation", "pincode": "560001", "checked": true, "serviceable": true,
+    "city": "Bengaluru", "state": "KA", "district": "Bangalore", "matches": true }`}</Code>
+      <p>
+        Orders to a pincode we can't deliver to fail with <code>pincode_not_serviceable</code>.{" "}
+        <code>checked: false</code> means the check couldn't be made right now; orders are not blocked then.
+      </p>
+      <p>
+        Once shipped, <code>tracking</code> carries the courier, AWB, link, the shipment <code>status</code>{" "}
+        (<code>in_transit</code>, <code>out_for_delivery</code>, <code>delivered</code>, or an exception:{" "}
+        <code>delayed</code>, <code>rto</code>, <code>lost</code>, <code>damaged</code>), the courier's{" "}
+        <code>estimated_delivery</code> and the scan history in <code>events</code> (newest first).{" "}
+        <code>shipments[]</code> has the same per parcel. Courier scans are picked up automatically every few minutes —
+        that is what moves an order to <code>shipped</code> and <code>delivered</code>.
+      </p>
+
       <DocsHeading id="webhooks">Webhooks</DocsHeading>
       <p>
         Add an endpoint in <b>Settings → Developers → Webhooks</b>. We <code>POST</code> an event when an order's status
-        changes (and <code>order.updated</code> when you PATCH it). Catalog events (<code>catalog.product.*</code>, see{" "}
-        <a href="#catalog">Catalog import &amp; sync</a>) are only sent to endpoints that select them explicitly — an
-        endpoint with no events selected receives order events only.
+        changes (and <code>order.updated</code> when you PATCH it or cancel a line). These are only sent to endpoints that
+        select them explicitly — an endpoint with no events selected receives the order status events only:
+      </p>
+      <ul>
+        <li><code>order.tracking_updated</code> — every new courier scan (see <a href="#shipping">Shipping &amp; tracking</a>).</li>
+        <li><code>order.delivery_failed</code> — the parcel hit an exception: delayed, returned to origin (RTO), lost or damaged.</li>
+        <li><code>catalog.product.*</code> — see <a href="#catalog">Catalog import &amp; sync</a>.</li>
+      </ul>
+      <p>
       </p>
       <Code lang="http">{`POST /webhooks/shelfmerch HTTP/1.1
 Content-Type: application/json
@@ -533,6 +691,17 @@ def shelfmerch_webhook():
     event = request.get_json()
     return "", 200`}</Code>
 
+      <DocsHeading id="events">Events (catch up)</DocsHeading>
+      <Endpoint method="GET" path="/events?type=order.shipped&created_from=2026-11-01T00:00:00Z" />
+      <Endpoint method="GET" path="/events/{id}" />
+      <p>
+        Every event sent to your webhook endpoints is kept for 30 days. If your endpoint was down, page through{" "}
+        <code>GET /events</code> (newest first, <code>cursor</code> + <code>limit</code>) and process what you missed.
+        Event ids are the same as the webhooks', so dedupe on <code>id</code> and processing both is safe. Order events
+        need <code>orders:read</code>, catalog events <code>catalog:read</code>; a key sees only its own mode (test or live).
+        Events are recorded only when at least one endpoint was subscribed.
+      </p>
+
       <DocsHeading id="simulate">Sandbox simulate</DocsHeading>
       <Endpoint method="POST" path="/orders/{id}/simulate" />
       <p>
@@ -541,10 +710,47 @@ def shelfmerch_webhook():
       </p>
       <Code lang="json">{`{ "status": "shipped" }`}</Code>
 
+      <DocsHeading id="data-erasure">Data erasure</DocsHeading>
+      <Endpoint method="POST" path="/customers/redact" />
+      <Code lang="json">{`{ "email": "asha@example.com" }`}</Code>
+      <p>
+        When one of your customers asks to be forgotten, send their email. We remove their name, email, phone and street
+        address from your delivered and cancelled orders and from the stored events about them; city, state and pincode
+        stay for tax records. Orders still in progress are counted in <code>open_orders</code> and left intact so they can
+        be delivered — send the request again once they close. Needs <code>orders:write</code>.
+      </p>
+      <Code lang="json">{`{ "object": "customer_redaction", "redacted_orders": 3, "open_orders": 1, "redacted_at": "2026-11-28T10:00:00.000Z" }`}</Code>
+
+      <DocsHeading id="status">Status</DocsHeading>
+      <Endpoint method="GET" path="/status" />
+      <p>
+        No key needed. <code>status</code> is <code>operational</code> or <code>degraded</code>; when{" "}
+        <code>components.webhooks</code> is <code>degraded</code>, webhook deliveries are delayed — use{" "}
+        <a href="#events"><code>GET /events</code></a> to catch up.
+      </p>
+
+      <DocsHeading id="debugging">Request logs</DocsHeading>
+      <p>
+        <b>Settings → Developers → Request logs</b> lists every call from the last 30 days with its status, error code,
+        time taken and <code>request_id</code>. Request bodies are never stored. Quote the <code>request_id</code> (also in
+        every error response) when you contact support.
+      </p>
+
+      <DocsHeading id="sdks">Postman &amp; SDKs</DocsHeading>
+      <ul>
+        <li><b>Postman / Insomnia:</b> Import → Link → <code>{BASE}/openapi.json</code>. Set a collection variable for your key
+          and use Bearer auth.</li>
+        <li><b>Typed clients:</b> generate one from the same file, e.g.{" "}
+          <code>npx @openapitools/openapi-generator-cli generate -i {BASE}/openapi.json -g typescript-fetch -o shelfmerch-client</code>{" "}
+          (Python: <code>-g python</code>).</li>
+      </ul>
+
       <DocsHeading id="versioning">Versioning</DocsHeading>
       <p>
         This is v1 (<code>/api/public/v1</code>, header <code>ShelfMerch-Api-Version: 1</code>). Within v1 we only make
         additive changes — new fields, endpoints, event types or status values. Breaking changes ship as v2 with notice.
+        Every response also carries <code>ShelfMerch-Version</code>, the dated version your key was created on
+        (currently <code>2026-11-28</code>). See the <a href="/docs/api/changelog">changelog</a>.
       </p>
     </DocsShell>
   );

@@ -44,7 +44,10 @@ export function useTaskManageController(
     !readOnly &&
     currentStatus === "qc_pending" &&
     ["in_production", "qc_pending"].includes(String(row.orderStatus));
+  // Sandbox orders are never shipped: the API refuses courier bookings for them.
+  const isTestOrder = Boolean(row.orderTestMode);
   const canRequestShipment =
+    !isTestOrder &&
     !readOnly &&
     row.qcResult === "passed" &&
     currentStatus === "ready_to_ship" &&
@@ -137,6 +140,7 @@ export function useTaskManageController(
     canRecordQc,
     qcRequirements,
     canRequestShipment,
+    isTestOrder,
     readOnly,
     awb: shipment?.awb ?? "",
     trackingUrl: shipment?.trackingUrl ?? "",

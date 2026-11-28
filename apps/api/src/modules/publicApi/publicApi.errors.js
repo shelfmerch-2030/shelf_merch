@@ -68,10 +68,12 @@ export function publicApiErrorHandler(err, req, res, _next) {
     captureException(err, { path: safeRequestPath(req), requestId: req.requestId, tenantId: req.tenantId });
     body = { type: 'api_error', code: 'internal_error', message: 'Something went wrong on our side. Retry with the same Idempotency-Key.' };
   }
+  res.locals.publicErrorCode = body.code; // request log
   res.status(status).json({ error: { ...body, request_id: req.requestId ?? null } });
 }
 
 export function publicNotFound(req, res) {
+  res.locals.publicErrorCode = 'route_not_found';
   res.status(404).json({
     error: {
       type: 'not_found_error',

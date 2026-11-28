@@ -2,7 +2,8 @@ import mongoose from 'mongoose';
 import { CatalogProduct } from '../catalog/catalogProduct.model.js';
 import { Category } from '../catalog/category.model.js';
 import { PublicApiError } from './publicApi.errors.js';
-import { serializePrintAreas } from './printAreas.js';
+import { serializeMockupTemplate, serializePrintAreas } from './printAreas.js';
+import { cursorOf, invalidCursor, limitOf, listResponse } from './pagination.js';
 
 /**
  * Public Catalog API — ShelfMerch's catalog for clients to import into their own platform and keep in sync.
@@ -15,6 +16,7 @@ const PUBLIC_FIELDS = [
   'category', 'subcategory', 'childCategory', 'categoryIds', 'categoryLabels',
   'basePriceInr', 'gstRate', 'hsnCode', 'moq', 'material', 'productionDays',
   'printableAreas', 'customizationMethods', 'customization', 'physicalDimensions', 'printAreas', 'dpi',
+  'baseImageUrl', 'baseBackImageUrl', 'baseLeftImageUrl', 'baseRightImageUrl',
   'variants', 'imageUrls', 'primaryImageUrl', 'inventory', 'status', 'createdAt', 'updatedAt',
 ].join(' ');
 
@@ -69,6 +71,8 @@ export function serializeCatalogProduct(p) {
     },
     // Where artwork can go, in inches. Use `key` as items[].print_areas[].area when ordering.
     print_areas: serializePrintAreas(p),
+    // Where print areas sit on the blank product, for compositing your own mockups.
+    mockup: serializeMockupTemplate(p),
     variants: (p.variants ?? []).map((v) => ({
       id: String(v._id),
       sku: v.sku || p.sku,
@@ -90,12 +94,10 @@ export function serializeCatalogProduct(p) {
 function encodeCursor(p) {
   return Buffer.from(`${new Date(p.updatedAt).toISOString()}|${p._id}`).toString('base64url');
 }
-function decodeCursor(cursor) {
+function decodeCursor(cursor, param = 'cursor') {
   const [iso, id] = Buffer.from(String(cursor), 'base64url').toString('utf8').split('|');
   const at = new Date(iso);
-  if (!id || Number.isNaN(at.getTime()) || !mongoose.isValidObjectId(id)) {
-    throw new PublicApiError(400, 'invalid_cursor', 'cursor is not one returned by this endpoint', { param: 'cursor' });
-  }
+  if (!id || Number.isNaN(at.getTime()) || !mongoose.isValidObjectId(id)) throw invalidCursor(param);
   return { at, id: new mongoose.Types.ObjectId(id) };
 }
 
@@ -105,7 +107,7 @@ function decodeCursor(cursor) {
  *   sees products that were discontinued since its last run.
  */
 export async function listCatalogProducts({ query, importedIds = null }) {
-  const limit = Math.min(250, Math.max(1, Number(query.limit) || 100));
+  const limit = limitOf(query, { fallback: 100, max: 250 });
   const filter = {};
   const status = query.status || (query.updated_since ? 'all' : 'active');
   // Drafts were never published; they are not part of the public catalog in any state.
@@ -131,22 +133,21 @@ export async function listCatalogProducts({ query, importedIds = null }) {
   if (importedIds) {
     filter.$and = [...(filter.$and ?? []), { _id: { $in: importedIds } }];
   }
-  if (query.cursor) {
-    const { at, id } = decodeCursor(query.cursor);
+  const cur = cursorOf(query);
+  if (cur.value) {
+    const { at, id } = decodeCursor(cur.value, cur.param);
     filter.$and = [...(filter.$and ?? []), { $or: [{ updatedAt: { $gt: at } }, { updatedAt: at, _id: { $gt: id } }] }];
   }
 
   const rows = await CatalogProduct.find(filter).sort({ updatedAt: 1, _id: 1 }).limit(limit + 1).select(PUBLIC_FIELDS).lean();
   const page = rows.slice(0, limit);
   const hasMore = rows.length > limit;
-  return {
-    object: 'list',
-    data: page.map(serializeCatalogProduct),
-    has_more: hasMore,
-    next_cursor: page.length ? encodeCursor(page[page.length - 1]) : query.cursor ?? null,
+  return listResponse(page.map(serializeCatalogProduct), {
+    hasMore,
+    nextCursor: hasMore ? encodeCursor(page[page.length - 1]) : null,
     // Store this and pass it as updated_since on the next sync run (once has_more is false).
     sync_checkpoint: page.length ? new Date(page[page.length - 1].updatedAt).toISOString() : query.updated_since ?? null,
-  };
+  });
 }
 
 export async function getCatalogProduct({ id }) {
@@ -159,9 +160,8 @@ export async function getCatalogProduct({ id }) {
 /** GET /catalog/categories — the active category tree, flat with parent ids. */
 export async function listCatalogCategories() {
   const rows = await Category.find({ status: 'active' }).sort({ depth: 1, sortOrder: 1, name: 1 }).lean();
-  return {
-    object: 'list',
-    data: rows.map((c) => ({
+  return listResponse(
+    rows.map((c) => ({
       object: 'category',
       id: String(c._id),
       name: c.name,
@@ -169,6 +169,5 @@ export async function listCatalogCategories() {
       parent_id: c.parentId ? String(c.parentId) : null,
       depth: c.depth ?? 0,
     })),
-    has_more: false,
-  };
+  );
 }

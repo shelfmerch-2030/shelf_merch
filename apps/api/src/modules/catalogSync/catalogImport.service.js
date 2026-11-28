@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { CatalogProduct } from '../catalog/catalogProduct.model.js';
 import { PublicApiError } from '../publicApi/publicApi.errors.js';
+import { cursorOf, invalidCursor, limitOf, listResponse } from '../publicApi/pagination.js';
 import { ensureBaseline } from './catalogChanges.service.js';
 import { CatalogImport, CatalogImportItem, ImportedProduct } from './catalogSync.models.js';
 
@@ -20,7 +21,8 @@ const CHUNK = 1000;
 const PRODUCT_SELECT =
   'sku name slug brand description keyFeatures sizeGuide category subcategory childCategory categoryIds categoryLabels ' +
   'basePriceInr gstRate hsnCode moq material productionDays printableAreas customizationMethods customization ' +
-  'physicalDimensions printAreas dpi variants imageUrls primaryImageUrl inventory status createdAt updatedAt';
+  'physicalDimensions printAreas dpi variants imageUrls primaryImageUrl inventory status createdAt updatedAt ' +
+  'baseImageUrl baseBackImageUrl baseLeftImageUrl baseRightImageUrl';
 
 export function serializeImport(imp) {
   return {
@@ -127,10 +129,20 @@ export async function runImport({ apiKey, body }) {
   return serializeImport(imp.toObject());
 }
 
+/** GET /catalog/imports — newest first; cursor = id of the last import on the previous page. */
 export async function listImports({ tenantId, query }) {
-  const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
-  const rows = await CatalogImport.find({ tenantId }).sort({ createdAt: -1 }).limit(limit).lean();
-  return { object: 'list', data: rows.map(serializeImport), has_more: false };
+  const limit = limitOf(query, { fallback: 20, max: 100 });
+  const filter = { tenantId };
+  const cur = cursorOf(query);
+  if (cur.value) {
+    const at = mongoose.isValidObjectId(cur.value) ? await CatalogImport.findOne({ _id: cur.value, tenantId }).select('createdAt').lean() : null;
+    if (!at) throw invalidCursor(cur.param);
+    filter.$or = [{ createdAt: { $lt: at.createdAt } }, { createdAt: at.createdAt, _id: { $lt: at._id } }];
+  }
+  const rows = await CatalogImport.find(filter).sort({ createdAt: -1, _id: -1 }).limit(limit + 1).lean();
+  const page = rows.slice(0, limit);
+  const hasMore = rows.length > limit;
+  return listResponse(page.map(serializeImport), { hasMore, nextCursor: hasMore ? String(page[page.length - 1]._id) : null });
 }
 
 async function loadImport(tenantId, id) {
@@ -146,42 +158,46 @@ export async function getImport({ tenantId, id }) {
 /** GET /catalog/imports/{id}/items?result=failed&limit=&starting_after=<seq> */
 export async function listImportItems({ tenantId, id, query }) {
   const imp = await loadImport(tenantId, id);
-  const limit = Math.min(1000, Math.max(1, Number(query.limit) || 100));
+  const limit = limitOf(query, { fallback: 100, max: 1000 });
   const filter = { tenantId, importId: imp._id };
   if (query.result) filter.result = { $in: String(query.result).split(',') };
-  if (query.starting_after !== undefined && query.starting_after !== '') filter.seq = { $gt: Number(query.starting_after) };
+  const cur = cursorOf(query);
+  if (cur.value) {
+    if (!/^\d+$/.test(cur.value)) throw invalidCursor(cur.param);
+    filter.seq = { $gt: Number(cur.value) };
+  }
   const rows = await CatalogImportItem.find(filter).sort({ seq: 1 }).limit(limit + 1).lean();
   const page = rows.slice(0, limit);
-  return {
-    object: 'list',
-    data: page.map((r) => ({
+  const hasMore = rows.length > limit;
+  return listResponse(
+    page.map((r) => ({
+      object: 'catalog_import_item',
       product_id: r.catalogProductId ? String(r.catalogProductId) : r.requestedId || null,
       sku: r.sku || null,
       name: r.name || null,
       result: r.result,
       reason: r.reason || null,
     })),
-    has_more: rows.length > limit,
-    next_cursor: rows.length > limit ? String(page[page.length - 1].seq) : null,
-  };
+    { hasMore, nextCursor: hasMore ? String(page[page.length - 1].seq) : null },
+  );
 }
 
 /** GET /catalog/imported — products this client imported (ids + when), for reconciliation. */
 export async function listImported({ tenantId, query }) {
-  const limit = Math.min(1000, Math.max(1, Number(query.limit) || 100));
+  const limit = limitOf(query, { fallback: 100, max: 1000 });
   const filter = { tenantId, removedAt: null };
-  if (query.starting_after) {
-    if (!mongoose.isValidObjectId(query.starting_after)) throw new PublicApiError(400, 'invalid_cursor', 'starting_after must be a product id', { param: 'starting_after' });
-    filter.catalogProductId = { $gt: new mongoose.Types.ObjectId(String(query.starting_after)) };
+  const cur = cursorOf(query);
+  if (cur.value) {
+    if (!mongoose.isValidObjectId(cur.value)) throw invalidCursor(cur.param);
+    filter.catalogProductId = { $gt: new mongoose.Types.ObjectId(cur.value) };
   }
   const rows = await ImportedProduct.find(filter).sort({ catalogProductId: 1 }).limit(limit + 1).lean();
   const page = rows.slice(0, limit);
-  return {
-    object: 'list',
-    data: page.map((r) => ({ object: 'imported_product', product_id: String(r.catalogProductId), first_imported_at: r.firstImportedAt, last_imported_at: r.lastImportedAt })),
-    has_more: rows.length > limit,
-    next_cursor: rows.length > limit ? String(page[page.length - 1].catalogProductId) : null,
-  };
+  const hasMore = rows.length > limit;
+  return listResponse(
+    page.map((r) => ({ object: 'imported_product', product_id: String(r.catalogProductId), first_imported_at: r.firstImportedAt, last_imported_at: r.lastImportedAt })),
+    { hasMore, nextCursor: hasMore ? String(page[page.length - 1].catalogProductId) : null },
+  );
 }
 
 /** DELETE /catalog/imported/{product_id} — stop syncing (no more catalog webhooks for it). */

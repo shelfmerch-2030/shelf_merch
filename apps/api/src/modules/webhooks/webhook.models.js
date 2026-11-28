@@ -45,6 +45,7 @@ const webhookEventSchema = new mongoose.Schema(
   { versionKey: false },
 );
 webhookEventSchema.plugin(tenantScopePlugin);
+webhookEventSchema.index({ tenantId: 1, mode: 1, _id: -1 }); // GET /events
 
 /** One event → one endpoint. Doubles as the retry outbox. */
 const webhookDeliverySchema = new mongoose.Schema(

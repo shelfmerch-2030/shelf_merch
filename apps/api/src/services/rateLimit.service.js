@@ -31,7 +31,7 @@ export function consumeMemory({ key, limit, windowSec }) {
   if (bucket.count > limit) {
     return { allowed: false, remaining: 0, retryAfterSec, limit };
   }
-  return { allowed: true, remaining: limit - bucket.count, retryAfterSec: 0, limit };
+  return { allowed: true, remaining: limit - bucket.count, retryAfterSec: 0, limit, resetSec: retryAfterSec };
 }
 
 /**
@@ -62,24 +62,29 @@ export async function consumeRateLimit({ key, limit, windowSec, critical = false
     return { allowed: false, remaining: 0, retryAfterSec, limit };
   }
 
-  return { allowed: true, remaining: limit - count, retryAfterSec: 0, limit };
+  return { allowed: true, remaining: limit - count, retryAfterSec: 0, limit, resetSec: retryAfterSec };
 }
 
 /** Checks scopes in order; stops at the first limit exceeded. */
 export async function checkRateLimits(scopes) {
   let minRemaining = Infinity;
+  let tightest = null; // the scope closest to its limit — its limit/reset are what the client should see
 
   for (const scope of scopes) {
     if (!scope.key) continue;
     const result = await consumeRateLimit(scope);
     if (!result.allowed) return result;
-    minRemaining = Math.min(minRemaining, result.remaining);
+    if (result.remaining < minRemaining) {
+      minRemaining = result.remaining;
+      tightest = result;
+    }
   }
 
   return {
     allowed: true,
     remaining: Number.isFinite(minRemaining) ? minRemaining : 0,
     retryAfterSec: 0,
-    limit: scopes[0]?.limit ?? 0,
+    limit: tightest?.limit ?? scopes[0]?.limit ?? 0,
+    resetSec: tightest?.resetSec,
   };
 }

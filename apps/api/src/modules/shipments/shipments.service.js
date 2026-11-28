@@ -1,10 +1,12 @@
-import { Shipment } from './shipment.model.js';
+import { Shipment, SHIPMENT_EXCEPTION_STATUSES } from './shipment.model.js';
 import { Order } from '../orders/order.model.js';
 import { Recipient } from '../campaigns/recipient.model.js';
 import { transitionState, canTransition } from '../../services/stateMachine.service.js';
 import { sendNotificationEmail } from '../../services/email.service.js';
 import { ApiError, ConflictError, NotFoundError } from '../../utils/errors.js';
-import { createDelhiveryShipment, delhiveryTrackingUrl } from '../../services/delhivery.service.js';
+import { cancelDelhiveryShipment, createDelhiveryShipment, delhiveryTrackingUrl } from '../../services/delhivery.service.js';
+import { scheduleOrderEvent } from '../webhooks/webhooks.service.js';
+import { delhiveryBookingAllowed } from '../../config/deployment.js';
 import { getPagination, paginatedResponse } from '../../utils/pagination.js';
 import { assertOrderShippable } from '../platform/productionQc.service.js';
 import { scheduleOrderDispatchedSlackNotification, scheduleDeliveryFailedIfNeeded } from '../integrations/slack/slackNotify.service.js';
@@ -65,17 +67,23 @@ export async function createShipment({ orderId, courier, awb, trackingUrl = '', 
   const existing = await Shipment.findOne({ orderId: order._id, tenantId: order.tenantId });
   if (existing) throw new ConflictError('A shipment already exists for this order');
 
-  const shipment = await Shipment.create({
-    tenantId: order.tenantId,
-    orderId: order._id,
-    courier,
-    awb,
-    trackingUrl,
-    eta,
-    status: 'pending',
-    statusHistory: [{ status: 'pending', at: new Date(), actorUserId: actor?.userId ?? null, note: 'AWB added' }],
-    events: [{ status: 'pending', note: `AWB ${awb} (${courier})`, at: new Date() }],
-  });
+  let shipment;
+  try {
+    shipment = await Shipment.create({
+      tenantId: order.tenantId,
+      orderId: order._id,
+      courier,
+      awb,
+      trackingUrl,
+      eta,
+      status: 'pending',
+      statusHistory: [{ status: 'pending', at: new Date(), actorUserId: actor?.userId ?? null, note: 'AWB added' }],
+      events: [{ status: 'pending', note: `AWB ${awb} (${courier})`, at: new Date() }],
+    });
+  } catch (err) {
+    if (err?.code === 11000) throw new ConflictError('A shipment already exists for this order');
+    throw err;
+  }
 
   order.trackingNumber = awb;
   await order.save();
@@ -97,6 +105,22 @@ export async function requestDelhiveryShipment({ orderId, taskId, actor }) {
   }
   const task = await assertOrderShippable(order);
   if (taskId && String(task._id) !== String(taskId)) throw new ApiError(422, 'Request shipment from the current production task.', 'STALE_TASK');
+  // Checked after QC/packing (more useful errors first) but always before Delhivery is called.
+  // Sandbox orders are never produced or shipped: a real courier booking would be billable.
+  if (order.testMode) {
+    throw new ApiError(
+      409,
+      'This is a test (sandbox) order — no courier is booked. Use POST /orders/{id}/simulate with a test API key to move it to shipped/delivered.',
+      'TEST_ORDER_NO_COURIER',
+    );
+  }
+  if (!delhiveryBookingAllowed()) {
+    throw new ApiError(
+      409,
+      'Real Delhivery bookings are disabled on this local environment. Use a Delhivery staging DELHIVERY_BASE_URL, or set DELHIVERY_ALLOW_LIVE=true deliberately.',
+      'COURIER_BOOKING_DISABLED',
+    );
+  }
 
   const existing = await Shipment.findOne({ orderId: order._id, tenantId: order.tenantId });
   if (existing) {
@@ -107,21 +131,38 @@ export async function requestDelhiveryShipment({ orderId, taskId, actor }) {
     );
   }
 
-  const { waybill } = await createDelhiveryShipment(order);
+  // Reserve the order's shipment row BEFORE calling Delhivery: the unique index on orderId makes a
+  // second concurrent request fail here, so a double click can never book two waybills.
+  let shipment;
+  try {
+    shipment = await Shipment.create({
+      tenantId: order.tenantId,
+      orderId: order._id,
+      courier: 'Delhivery',
+      provider: 'delhivery',
+      status: 'pending',
+      statusHistory: [
+        { status: 'pending', at: new Date(), actorUserId: actor?.userId ?? null, note: 'Requesting shipment on Delhivery' },
+      ],
+    });
+  } catch (err) {
+    if (err?.code === 11000) throw new ConflictError('A shipment is already being requested for this order');
+    throw err;
+  }
 
-  const shipment = await Shipment.create({
-    tenantId: order.tenantId,
-    orderId: order._id,
-    courier: 'Delhivery',
-    provider: 'delhivery',
-    awb: waybill,
-    trackingUrl: delhiveryTrackingUrl(waybill),
-    status: 'pending',
-    statusHistory: [
-      { status: 'pending', at: new Date(), actorUserId: actor?.userId ?? null, note: 'Shipment requested on Delhivery' },
-    ],
-    events: [{ status: 'pending', note: `Manifested on Delhivery, AWB ${waybill}`, at: new Date() }],
-  });
+  let waybill;
+  try {
+    ({ waybill } = await createDelhiveryShipment(order));
+  } catch (err) {
+    // Nothing was booked: release the reservation so the request can be retried.
+    await Shipment.deleteOne({ _id: shipment._id, tenantId: order.tenantId }).catch(() => {});
+    throw err;
+  }
+
+  Object.assign(shipment, { awb: waybill, trackingUrl: delhiveryTrackingUrl(waybill) });
+  shipment.statusHistory[0].note = 'Shipment requested on Delhivery';
+  shipment.events.push({ status: 'pending', note: `Manifested on Delhivery, AWB ${waybill}`, at: new Date() });
+  await shipment.save();
 
   order.trackingNumber = waybill;
   await order.save();
@@ -209,7 +250,7 @@ async function syncOrderWithShipment(shipment, status, actor) {
   scheduleOrderDispatchedSlackNotification(order, becameShipped);
 }
 
-export async function addShipmentEvent({ shipmentId, status, location, note, at, actor }) {
+export async function addShipmentEvent({ shipmentId, status, location, note, at, actor, providerEventId }) {
   const shipment = await getShipment(shipmentId);
   if (['shipped', 'in_transit', 'out_for_delivery', 'delivered'].includes(status)) {
     const order = await Order.findOne({ _id: shipment.orderId, tenantId: shipment.tenantId });
@@ -219,7 +260,7 @@ export async function addShipmentEvent({ shipmentId, status, location, note, at,
   const eventAt = at ?? new Date();
   const priorStatus = shipment.status;
 
-  shipment.events.push({ status, location: location ?? '', note: note ?? '', at: eventAt });
+  shipment.events.push({ status, location: location ?? '', note: note ?? '', at: eventAt, providerEventId });
   if (shipment.status !== status) {
     transitionState('shipment', shipment, status, actor, note ?? '');
   }
@@ -228,6 +269,46 @@ export async function addShipmentEvent({ shipmentId, status, location, note, at,
   await shipment.save();
   await syncOrderWithShipment(shipment, status, actor);
   await scheduleDeliveryFailedIfNeeded({ shipment, priorStatus, note });
+  emitTrackingEvents(shipment, { priorStatus });
+  return shipment;
+}
+
+/**
+ * Client webhooks for tracking detail (public-API orders; both are opt-in event types):
+ *   order.tracking_updated — every new tracking event
+ *   order.delivery_failed  — the shipment newly entered an exception (RTO, lost, damaged, delayed)
+ */
+function emitTrackingEvents(shipment, { priorStatus }) {
+  const ref = { _id: shipment.orderId, tenantId: shipment.tenantId };
+  scheduleOrderEvent(ref, 'order.tracking_updated');
+  if (SHIPMENT_EXCEPTION_STATUSES.includes(shipment.status) && shipment.status !== priorStatus) {
+    scheduleOrderEvent(ref, 'order.delivery_failed');
+  }
+}
+
+/** Record a courier scan that doesn't change the shipment status (tracking history only). */
+export async function recordShipmentScan({ shipmentId, location, note, at, providerEventId }) {
+  const shipment = await getShipment(shipmentId);
+  shipment.events.push({ status: shipment.status, location: location ?? '', note: note ?? '', at: at ?? new Date(), providerEventId });
+  await shipment.save();
+  emitTrackingEvents(shipment, { priorStatus: shipment.status });
+  return shipment;
+}
+
+/**
+ * Cancel a shipment that hasn't been picked up: cancels the waybill on Delhivery (when it was booked
+ * there) and removes the shipment so a new one can be requested. The order keeps its status.
+ */
+export async function cancelShipment({ shipmentId, reason = '', actor = null }) {
+  const shipment = await getShipment(shipmentId);
+  if (!['pending', 'packed'].includes(shipment.status)) {
+    throw new ApiError(409, `This shipment is ${shipment.status} and can no longer be cancelled.`, 'SHIPMENT_NOT_CANCELLABLE');
+  }
+  if (shipment.provider === 'delhivery' && shipment.awb) await cancelDelhiveryShipment(shipment.awb);
+  shipment.statusHistory.push({ status: shipment.status, at: new Date(), actorUserId: actor?.userId ?? null, note: `Cancelled${reason ? `: ${reason}` : ''}` });
+  shipment.deletedAt = new Date();
+  await shipment.save();
+  await Order.updateOne({ _id: shipment.orderId, tenantId: shipment.tenantId, trackingNumber: shipment.awb }, { $set: { trackingNumber: '' } });
   return shipment;
 }
 

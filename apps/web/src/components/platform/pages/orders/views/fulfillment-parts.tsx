@@ -16,6 +16,8 @@ export type PlacedSpec = {
   heightIn?: number;
   leftIn?: number;
   topIn?: number;
+  /** Clockwise rotation about the artwork centre, degrees. */
+  rot?: number;
   effectiveDpi?: number | null;
   /** Under 150 DPI at the printed size: accepted, but it will print soft/blurry. */
   lowResolution?: boolean;
@@ -40,6 +42,10 @@ export type OrderItem = {
   artworkUrl?: string;
   /** Saved Konva placement from the design wizard (collection/kit productRef). */
   placement?: Placement | null;
+  /** What an API client sent for this line, before resolution (public API orders). */
+  requested?: { sku?: string; productId?: string; variantId?: string; size?: string; color?: string } | null;
+  /** The client's own line reference (public API). */
+  reference?: string;
   /** Per print-area artwork/placements snapshotted from the selected listing. */
   placements?: Array<{ key?: string; artworkUrl?: string } & Partial<Placement> & PlacedSpec>;
   variant?: { size?: string; color?: string };
@@ -896,7 +902,8 @@ export function PrintSpecTable({
                       const size = `${fmtIn(Number(p.widthIn))}×${fmtIn(Number(p.heightIn))} in`;
                       const at = `${fmtIn(Number(p.leftIn ?? 0))} in from left, ${fmtIn(Number(p.topIn ?? 0))} in from top`;
                       const px = p.artworkWidthPx && p.artworkHeightPx ? ` · file ${p.artworkWidthPx}×${p.artworkHeightPx} px` : "";
-                      const text = `${size} @ ${at}${px}`;
+                      const rot = Number(p.rot) ? ` · rotated ${Number(p.rot)}°` : "";
+                      const text = `${size} @ ${at}${rot}${px}`;
                       if (!p.effectiveDpi) return text;
                       return (
                         <>

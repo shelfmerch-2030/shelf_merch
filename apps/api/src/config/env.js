@@ -209,6 +209,23 @@ const envSchema = z.object({
   DELHIVERY_BASE_URL: z.string().optional().default('https://track.delhivery.com'),
   /** Pickup location name exactly as registered in Delhivery One → Settings → Pickup addresses. */
   DELHIVERY_PICKUP_LOCATION: z.string().optional().default(''),
+  /**
+   * Allow a LOCAL process to book on Delhivery's production system. Off by default so local testing
+   * can never create real (billable) shipments. Not needed with a staging DELHIVERY_BASE_URL.
+   */
+  DELHIVERY_ALLOW_LIVE: z.enum(['true', 'false']).optional().default('false'),
+
+  /**
+   * Deployment environment. Defaults to "production" when NODE_ENV=production, else "local".
+   * Drives safety guards (real courier bookings, shared databases).
+   */
+  APP_ENV: z.enum(['local', 'staging', 'production']).optional(),
+  /** Comma-separated database names a LOCAL process must not connect to (e.g. staging/production DBs). */
+  PROTECTED_DB_NAMES: z.string().optional().default(''),
+  /** Escape hatch: let a local process connect to a database listed in PROTECTED_DB_NAMES. */
+  ALLOW_SHARED_DB: z.enum(['true', 'false']).optional().default('false'),
+  /** Run the webhook delivery worker inside the API process too (so deliveries never stall without `npm run worker`). */
+  API_RUNS_WEBHOOK_WORKER: z.enum(['true', 'false']).optional().default('true'),
 
   /** SEO growth engine + Copilot Claude — server-only; never expose via VITE_ or client bundles. */
   ANTHROPIC_API_KEY: z.string().optional().default(''),

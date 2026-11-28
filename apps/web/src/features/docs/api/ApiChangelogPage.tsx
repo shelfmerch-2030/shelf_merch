@@ -1,0 +1,62 @@
+import { DocsHeading, DocsShell } from "../DocsShell";
+import { useDocsMeta } from "../useDocsMeta";
+import "./api-docs.css";
+
+const NAV = [{ to: "#2026-11-28", label: "2026-11-28" }] as const;
+
+/** Public changelog for the Orders API. Every v1 change is additive; newest first. */
+export function ApiChangelogPage() {
+  useDocsMeta({
+    title: "ShelfMerch Orders API · Changelog",
+    description: "What changed in the ShelfMerch Orders API, newest first.",
+    canonicalPath: "/docs/api/changelog",
+  });
+
+  return (
+    <DocsShell
+      className="api-docs"
+      activePath="/docs/api"
+      nav={NAV}
+      navTitle="Changelog"
+      breadcrumbs={[{ label: "Home", to: "/" }, { label: "Orders API", to: "/docs/api" }, { label: "Changelog" }]}
+    >
+      <h1>Orders API changelog</h1>
+      <p className="api-lead">
+        Every change within v1 is additive: existing fields, endpoints and behaviour keep working. The one behaviour
+        change is called out below.
+      </p>
+
+      <DocsHeading id="2026-11-28">2026-11-28</DocsHeading>
+      <h3>Contract</h3>
+      <ul>
+        <li>All lists page the same way: <code>cursor</code> + <code>limit</code>, returning <code>has_more</code> and <code>next_cursor</code>. <code>starting_after</code> and <code>page</code> still work but are deprecated.</li>
+        <li><b>Behaviour change:</b> <code>GET /catalog/products</code> now returns <code>next_cursor: null</code> on the last page (<code>sync_checkpoint</code> is unchanged).</li>
+        <li><code>/products?type=catalog</code> is deprecated in favour of <code>/catalog/products</code> (<code>Deprecation</code> and <code>Link</code> headers).</li>
+        <li><code>X-RateLimit-Limit</code> and <code>X-RateLimit-Reset</code> headers on every response; <code>ShelfMerch-Version</code> shows your key's API version.</li>
+      </ul>
+      <h3>Orders</h3>
+      <ul>
+        <li>Line ids (<code>items[].id</code>), your own <code>reference</code>, and <code>requested</code> (what you sent).</li>
+        <li><code>POST /orders/quote</code>, <code>POST /orders/bulk</code> (up to 50), editing items while <code>received</code>, cancelling single lines, and <code>POST /orders/{"{id}"}/issues</code>.</li>
+        <li><code>amounts.tax_included</code> and <code>taxable_amount</code> (prices are GST-inclusive); <code>estimated_ship_date</code>; <code>replacement_of</code>; more list filters.</li>
+        <li>Stock-tracked products are reserved when the order is placed (<code>out_of_stock</code> otherwise) and released on cancel.</li>
+      </ul>
+      <h3>Shipping</h3>
+      <ul>
+        <li>Courier tracking events, <code>shipments[]</code>, <code>estimated_delivery_date</code>, and opt-in <code>order.tracking_updated</code> / <code>order.delivery_failed</code> webhooks.</li>
+        <li><code>POST /shipping/validate-address</code> and <code>shipping_method: standard | express</code>.</li>
+      </ul>
+      <h3>Artwork</h3>
+      <ul>
+        <li><code>POST /files</code>: register print files once, then use <code>print_areas[].file_id</code>.</li>
+        <li><code>print_areas[].rotation_deg</code>.</li>
+        <li>Catalog products include a <code>mockup</code> template for drawing your own previews.</li>
+      </ul>
+      <h3>Developer tools</h3>
+      <ul>
+        <li><code>GET /events</code> to catch up on webhooks; <code>GET /status</code>; <code>POST /customers/redact</code>.</li>
+        <li>Request logs, key rolling with overlap, key expiry and IP allowlists in Settings → Developers.</li>
+      </ul>
+    </DocsShell>
+  );
+}

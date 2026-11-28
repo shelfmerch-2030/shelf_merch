@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { Order } from '../orders/order.model.js';
+import { createOrderWithNumber } from '../orders/orderNumber.js';
 import { scheduleOrderInvoiceGeneration } from '../orderInvoices/orderInvoice.hooks.js';
 import { Campaign } from '../campaigns/campaign.model.js';
 import { Recipient } from '../campaigns/recipient.model.js';
@@ -309,6 +310,19 @@ export async function updatePlatformOrderStatus({ orderId, status, note, actor }
   const priorStatus = order.status;
   await assertOrderFulfillmentTransition(order, status);
   transitionState('order', order, status, actor, note ?? '');
+  // A cancelled order gives back the physical stock it took (public-API orders track this per line).
+  if (status === 'cancelled' && priorStatus !== 'cancelled') {
+    const { restoreStock } = await import('../publicApi/orderStock.js');
+    await restoreStock(order, order.items, { reason: `Order ${order.orderNumber} cancelled` });
+    // A booked but not yet picked-up courier shipment is cancelled too (best effort).
+    const pending = await Shipment.findOne({ orderId: order._id, tenantId: order.tenantId, status: { $in: ['pending', 'packed'] } }).lean();
+    if (pending) {
+      const { cancelShipment } = await import('../shipments/shipments.service.js');
+      await cancelShipment({ shipmentId: pending._id, reason: 'order cancelled', actor }).catch((err) =>
+        console.error('Shipment cancel on order cancel failed:', err?.message),
+      );
+    }
+  }
   await order.save();
   // Overriding into production must still put the order on the production board.
   if (status === 'in_production' && priorStatus !== 'in_production') {
@@ -349,21 +363,6 @@ export async function attachOrderMockup({ orderId, url, actor }) {
   return order;
 }
 
-async function nextOrderNumber() {
-  const year = new Date().getFullYear();
-  const prefix = `SM-${year}-`;
-  const latest = await Order.findOne({ orderNumber: { $regex: `^${prefix}` } })
-    .sort({ orderNumber: -1 })
-    .select('orderNumber')
-    .setOptions({ skipTenantGuard: true, includeDeleted: true })
-    .lean();
-  let seq = 1;
-  if (latest?.orderNumber) {
-    const parsed = Number.parseInt(String(latest.orderNumber).slice(prefix.length), 10);
-    if (Number.isFinite(parsed) && parsed >= 0) seq = parsed + 1;
-  }
-  return `${prefix}${String(seq).padStart(6, '0')}`;
-}
 
 /**
  * §3.5 replacement — zero-charge clone, no wallet debit, linked via
@@ -378,15 +377,27 @@ export async function createReplacementOrder({ orderId, reason, actor }) {
   transitionState('order', original, 'replacement_processing', actor, reason);
 
   const obj = original.toObject();
-  const replacement = await Order.create({
+  // API orders: the replacement stays visible to the client (same mode, external_id suffixed -R<n>).
+  let apiFields = {};
+  if (obj.source === 'api' && obj.apiRef?.externalId) {
+    const n = (await Order.countDocuments({ tenantId: obj.tenantId, replacementOfOrderId: original._id })) + 1;
+    apiFields = {
+      apiRef: { apiKeyId: obj.apiRef.apiKeyId ?? null, externalId: `${obj.apiRef.externalId}-R${n}` },
+      testMode: Boolean(obj.testMode),
+      metadata: obj.metadata,
+      notes: obj.notes,
+    };
+  }
+  const replacement = await createOrderWithNumber({
     tenantId: obj.tenantId,
     source: obj.source ?? 'campaign',
     campaignId: obj.campaignId,
     recipientId: obj.recipientId,
     // externalRef is deliberately not copied: it is unique per client order.
     customerSnapshot: obj.customerSnapshot,
-    orderNumber: await nextOrderNumber(),
-    items: obj.items.map(({ _id, ...item }) => item),
+    ...apiFields,
+    // No stock is taken for a replacement here: production pulls it explicitly.
+    items: obj.items.map(({ _id, stockTakenQty: _s, ...item }) => item),
     shippingAddress: obj.shippingAddress,
     // Zero-charge: the replacement never debits the wallet.
     amountBreakdown: { subtotal: 0, serviceFee: 0, gst: 0, total: 0 },
@@ -449,7 +460,7 @@ export async function listProductionTasks({ query }) {
       .setOptions({ skipTenantGuard: true })
       .select('orderId courier awb trackingUrl status provider')
       .lean(),
-    Order.find({ _id: { $in: orderIds } }).setOptions({ skipTenantGuard: true }).select('orderNumber items.qty status').lean(),
+    Order.find({ _id: { $in: orderIds } }).setOptions({ skipTenantGuard: true }).select('orderNumber items.qty status testMode').lean(),
   ]);
   const shipmentByOrder = Object.fromEntries(shipments.map((s) => [String(s.orderId), s]));
   const orderNumberById = Object.fromEntries(orders.map((o) => [String(o._id), o.orderNumber]));
@@ -460,6 +471,8 @@ export async function listProductionTasks({ query }) {
       orderNumber: orderNumberById[String(t.orderId)] ?? '',
       expectedQuantity: (orderById[String(t.orderId)]?.items ?? []).reduce((sum, item) => sum + item.qty, 0),
       orderStatus: orderById[String(t.orderId)]?.status ?? '',
+      // Sandbox (test API key) order: never booked with a courier.
+      orderTestMode: Boolean(orderById[String(t.orderId)]?.testMode),
       qcStatus: qcStatus(t),
       shipment: shipmentByOrder[String(t.orderId)] ?? null,
       validNextStatuses: productionNextStatuses(t, orderById[String(t.orderId)]?.status, !!shipmentByOrder[String(t.orderId)]),
@@ -480,7 +493,7 @@ export async function getProductionTaskDetail(taskId) {
   const order = await getPlatformOrder(task.orderId);
   const shipment = await Shipment.findOne({ orderId: task.orderId, tenantId: task.tenantId }).lean();
   return {
-    ...task.toObject(), orderNumber: order.orderNumber, orderStatus: order.status,
+    ...task.toObject(), orderNumber: order.orderNumber, orderStatus: order.status, orderTestMode: Boolean(order.testMode),
     expectedQuantity: order.items.reduce((sum, item) => sum + item.qty, 0),
     qcStatus: qcStatus(task), shipment,
     validNextStatuses: productionNextStatuses(task, order.status, !!shipment),

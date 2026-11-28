@@ -6,6 +6,12 @@ vi.mock('../src/jobs/queues.js', async (importOriginal) => ({
   enqueueWebhookDelivery: vi.fn(async () => ({ queued: true })),
 }));
 
+// Uploaded print files are "stored" in memory; nothing touches disk or S3.
+vi.mock('../src/services/storage.service.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  uploadFile: vi.fn(async ({ tenantId, kind }) => ({ key: `${tenantId}/${kind}/f.png`, url: `https://files.shelfmerch.test/${tenantId}/${kind}/f.png` })),
+}));
+
 import request from 'supertest';
 import { connectTestDb, clearTestDb, disconnectTestDb } from './setup.js';
 import { makeTenant, makeUser } from './helpers.js';
@@ -325,6 +331,57 @@ describe('artwork placement (print_areas)', () => {
     expect(res.body.items[0].print_areas[0]).toMatchObject({ effective_dpi: 50, low_resolution: true });
     const ok = await place([{ area: 'front', artwork_url: 'https://cdn.client.example/logo-2400x1800.png', width_in: 8 }], 'PL-hires');
     expect(ok.body.items[0].print_areas[0]).toMatchObject({ effective_dpi: 300, low_resolution: false });
+  });
+
+  it('POST /files registers an upload or a URL once; orders reference it by file_id without re-fetching', async () => {
+    const up = await request(app).post(api('/files')).set('Authorization', `Bearer ${token}`).attach('file', png(2400, 1800), 'logo.png');
+    expect(up.status).toBe(201);
+    expect(up.body).toMatchObject({ object: 'file', format: 'png', width_px: 2400, height_px: 1800, source: 'upload', filename: 'logo.png' });
+    expect((await get(`/files/${up.body.id}`)).body.id).toBe(up.body.id);
+
+    const svg = await request(app).post(api('/files')).set('Authorization', `Bearer ${token}`).attach('file', Buffer.from('<svg/>'), 'x.png');
+    expect(svg.status).toBe(422);
+    expect(svg.body.error.code).toBe('artwork_unsupported_format');
+
+    const byUrl = await post('/files', { url: 'https://cdn.client.example/tiny-400x300.png' });
+    expect(byUrl.status).toBe(201);
+    expect(byUrl.body).toMatchObject({ source: 'url', width_px: 400, height_px: 300 });
+
+    globalThis.fetch.mockClear();
+    const res = await place([{ area: 'front', file_id: up.body.id, width_in: 8 }], 'PL-file');
+    expect(res.status).toBe(201);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(res.body.items[0].print_areas[0]).toMatchObject({ file_id: up.body.id, artwork_url: up.body.url, effective_dpi: 300, height_in: 6 });
+
+    const other = await makeTenant();
+    const otherToken = (await createApiKey({ tenantId: other._id, name: 'o', mode: 'live' })).token;
+    expect((await get(`/files/${up.body.id}`, otherToken)).status).toBe(404);
+    const missing = await place([{ area: 'front', file_id: '0123456789abcdef01234567', width_in: 8 }], 'PL-nofile');
+    expect(missing.status).toBe(422);
+    expect(missing.body.error.details[0]).toMatchObject({ code: 'file_not_found', param: 'items[0].print_areas[0].file_id' });
+    const both = await place([{ area: 'front', file_id: up.body.id, artwork_url: up.body.url, width_in: 8 }], 'PL-two');
+    expect(both.status).toBe(400);
+  });
+
+  it('rotation_deg is stored and the rotated box must fit the area', async () => {
+    // 8×6 in rotated 90° is 6×8 — fits the 10×12 area centred.
+    const ok = await place([{ area: 'front', artwork_url: 'https://cdn.client.example/logo-2400x1800.png', width_in: 8, rotation_deg: 90 }], 'PL-rot');
+    expect(ok.status).toBe(201);
+    expect(ok.body.items[0].print_areas[0]).toMatchObject({ rotation_deg: 90, width_in: 8, height_in: 6 });
+    // 10 in wide fits unrotated but its 45° bounding box (~12.0 × 12.0) does not.
+    const wide = await place([{ area: 'front', artwork_url: 'https://cdn.client.example/logo-2400x1800.png', width_in: 10, rotation_deg: 45 }], 'PL-rot-out');
+    expect(wide.status).toBe(422);
+    expect(wide.body.error.details[0]).toMatchObject({ code: 'artwork_out_of_bounds' });
+    expect(wide.body.error.details[0].message).toContain('rotated 45°');
+  });
+
+  it('the catalog serves a mockup template (base image + print-area rectangles), never production masks', async () => {
+    await CatalogProduct.updateOne({ _id: cap._id }, { $set: { baseImageUrl: 'https://cdn.x/cap-blank.png', maskImageUrl: 'https://cdn.x/cap-mask.png' } });
+    const p = (await get(`/catalog/products/${cap._id}`)).body;
+    expect(p.mockup).toEqual({
+      views: [{ view: 'front', image_url: 'https://cdn.x/cap-blank.png', frame_in: { width: 20, height: 24 }, fit: 'contain', areas: [{ key: 'front', x_in: 5, y_in: 4, width_in: 10, height_in: 12, rotation_deg: 0 }] }],
+    });
+    expect(JSON.stringify(p)).not.toContain('cap-mask');
   });
 
   it('artwork_url and print_areas are not combined; plain artwork_url lines still work', async () => {

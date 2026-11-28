@@ -32,6 +32,24 @@ export type ApiKeyRow = {
   expiresAt: string | null;
   revokedAt: string | null;
   createdAt: string;
+  /** IPs / CIDR ranges allowed to use the key; empty = any. */
+  allowedIps?: string[];
+  apiVersion?: string;
+  rolledFromId?: string | null;
+};
+
+export type RequestLogRow = {
+  id: string;
+  apiKeyId: string;
+  mode: ApiKeyMode;
+  requestId: string | null;
+  method: string;
+  path: string;
+  status: number;
+  durationMs: number;
+  errorCode: string | null;
+  ip: string | null;
+  createdAt: string;
 };
 
 export type DevelopersOverview = { apiBaseUrl: string; docsUrl: string; scopes: ApiKeyScope[] };
@@ -87,8 +105,20 @@ export async function listApiKeys(includeRevoked = false) {
 }
 
 /** The returned `token` is shown once and cannot be fetched again. */
-export const createApiKey = (body: { name: string; mode: ApiKeyMode; scopes?: ApiKeyScope[] }) =>
+export const createApiKey = (body: { name: string; mode: ApiKeyMode; scopes?: ApiKeyScope[]; expiresAt?: string; allowedIps?: string[] }) =>
   apiFetch<{ apiKey: ApiKeyRow; token: string }>(`${base}/keys`, { method: "POST", body: JSON.stringify(body) });
+
+export const updateApiKey = (id: string, body: { name?: string; allowedIps?: string[] }) =>
+  apiFetch<ApiKeyRow>(`${base}/keys/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+
+/** New secret, same settings. The old key keeps working for `overlapHours` (0 = revoked now). Token shown once. */
+export const rollApiKey = (id: string, overlapHours: number) =>
+  apiFetch<{ apiKey: ApiKeyRow; token: string; previous: ApiKeyRow }>(`${base}/keys/${id}/roll`, { method: "POST", body: JSON.stringify({ overlapHours }) });
+
+export function listRequestLogs(params: { status?: "all" | "errors"; apiKeyId?: string; cursor?: string } = {}) {
+  const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v) as [string, string][]).toString();
+  return apiFetch<{ items: RequestLogRow[]; nextCursor: string | null }>(`${base}/request-logs${q ? `?${q}` : ""}`);
+}
 
 export const revokeApiKey = (id: string) => apiFetch<ApiKeyRow>(`${base}/keys/${id}`, { method: "DELETE" });
 

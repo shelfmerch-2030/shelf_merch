@@ -366,6 +366,11 @@ export function TaskManageModalView(vm: TaskManageVm) {
                 </>
               )}
             </p>
+          ) : vm.isTestOrder ? (
+            <p className="muted">
+              Test (sandbox) order — no courier is booked. The client moves it to shipped/delivered with the API's
+              simulate endpoint.
+            </p>
           ) : (
             <p className="muted">
               QC and packing are complete. Request courier pickup for the packed order.

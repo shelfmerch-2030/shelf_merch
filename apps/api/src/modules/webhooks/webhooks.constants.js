@@ -7,6 +7,9 @@ export const WEBHOOK_EVENT_TYPES = [
   'order.delivered',
   'order.on_hold',
   'order.cancelled',
+  // Opt-in tracking detail: every courier scan, and delivery exceptions (RTO, lost, damaged, delayed).
+  'order.tracking_updated',
+  'order.delivery_failed',
   ...[
     'catalog.product.updated',
     'catalog.product.price_changed',
@@ -20,6 +23,17 @@ export const WEBHOOK_EVENT_TYPES = [
  * ("all events") keeps receiving only order events, so existing integrations are not flooded.
  */
 export const CATALOG_EVENT_TYPES = WEBHOOK_EVENT_TYPES.filter((t) => t.startsWith('catalog.'));
+
+/**
+ * Event types an endpoint only receives when it selects them explicitly. An endpoint with no events
+ * selected ("all events") keeps receiving the original order status events only, so adding new event
+ * types never floods existing integrations.
+ */
+export const OPT_IN_EVENT_TYPES = [...CATALOG_EVENT_TYPES, 'order.tracking_updated', 'order.delivery_failed'];
+
+/** Scheduled job on the webhook queue that syncs courier tracking into shipment events. */
+export const TRACKING_SYNC_JOB = 'shipment-tracking-sync';
+export const TRACKING_SYNC_EVERY_MS = 20 * 60 * 1000;
 
 /** Scheduled job on the webhook queue that turns catalog changes into events. */
 export const CATALOG_SWEEP_JOB = 'catalog-change-sweep';

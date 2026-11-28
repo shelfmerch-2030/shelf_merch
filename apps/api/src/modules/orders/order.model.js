@@ -83,6 +83,8 @@ const orderSchema = new mongoose.Schema(
     },
     /** Client-supplied key/value pairs (public API), echoed back on reads and webhooks. */
     metadata: { type: mongoose.Schema.Types.Mixed, default: undefined },
+    /** Shipping speed the client chose (public API); maps to the courier's mode. */
+    shippingMethod: { type: String, enum: ['standard', 'express'], default: undefined },
     /** Client-supplied note for production/shipping (public API). */
     notes: { type: String, default: undefined },
     /**
@@ -106,6 +108,20 @@ const orderSchema = new mongoose.Schema(
         gstRate: { type: Number, default: 18 },
         hsnCode: { type: String, default: '' },
         imageUrl: { type: String, default: '' },
+        /** Client's own line reference (public API `items[].reference`), echoed back. */
+        reference: { type: String, default: undefined },
+        /** What the client asked for, before resolution — shown when it differs from what is produced. */
+        requested: {
+          type: { sku: String, productId: String, variantId: String, size: String, color: String },
+          default: undefined,
+          _id: false,
+        },
+        /** CatalogProduct.productionDays at order time (estimated ship date). */
+        productionDays: { type: Number, default: undefined },
+        /** GST profile at order time ('apparel' 5% / 'other' 18%), matching invoices. */
+        taxProfile: { type: String, default: undefined },
+        /** Physical stock taken for this line (given back on cancel). */
+        stockTakenQty: { type: Number, default: 0 },
         /** Brand logo / kit artwork URL frozen at order time (curated kits). */
         artworkUrl: { type: String, default: '' },
         /** Branded listing placement frozen at order time. */
@@ -135,6 +151,8 @@ const orderSchema = new mongoose.Schema(
               wPct: Number,
               rot: Number,
               artworkUrl: { type: String, default: '' },
+              /** Registered file (public API /files) the artwork came from. */
+              fileId: { type: mongoose.Schema.Types.ObjectId, default: undefined },
               // Physical spec when the client placed the artwork in inches (public API print_areas).
               widthIn: Number,
               heightIn: Number,
@@ -169,6 +187,26 @@ const orderSchema = new mongoose.Schema(
       serviceFee: Number,
       gst: Number,
       total: Number,
+      /** GST contained in the (GST-inclusive) item prices, and the ex-GST amount. */
+      taxIncluded: { type: Number, default: undefined },
+      taxableAmount: { type: Number, default: undefined },
+    },
+    /** Lines cancelled individually while the order was still received (public API). */
+    cancelledItems: {
+      type: [
+        {
+          itemId: mongoose.Schema.Types.ObjectId,
+          reference: String,
+          sku: String,
+          name: String,
+          qty: Number,
+          variant: { size: String, color: String },
+          reason: String,
+          at: { type: Date, default: Date.now },
+        },
+      ],
+      default: undefined,
+      _id: false,
     },
     status: { type: String, enum: ORDER_STATUSES, default: 'created' },
     statusHistory: [{ status: String, at: Date, actorUserId: mongoose.Schema.Types.ObjectId, note: String }],
@@ -179,6 +217,8 @@ const orderSchema = new mongoose.Schema(
     mockupUrl: { type: String, default: '' },
     // §3.5 — replacement = zero-charge clone, linked back to the original.
     replacementOfOrderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },
+    /** Customer personal data erased on the client's request (public API POST /customers/redact). */
+    redactedAt: { type: Date, default: null },
     internalNotes: [
       {
         body: { type: String, required: true },
@@ -217,6 +257,9 @@ orderSchema.post('save', function emitPublicStatusEvent(doc) {
 orderSchema.plugin(tenantScopePlugin);
 orderSchema.plugin(softDeletePlugin);
 orderSchema.index({ tenantId: 1, status: 1 });
+// Public API order listing and filters.
+orderSchema.index({ tenantId: 1, source: 1, testMode: 1, createdAt: -1 });
+orderSchema.index({ tenantId: 1, 'customerSnapshot.email': 1 }, { sparse: true });
 // Second guard (after ExternalOrder's own unique key) against creating two
 // Orders for one client order. Replacements do not copy externalRef.
 orderSchema.index(

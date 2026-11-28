@@ -29,6 +29,9 @@ vi.mock("@/services/developers-api", () => ({
   getWebhookDelivery: vi.fn(),
   getCatalogImports: vi.fn(),
   resendWebhookDelivery: vi.fn(),
+  listRequestLogs: vi.fn(),
+  rollApiKey: vi.fn(),
+  updateApiKey: vi.fn(),
 }));
 
 const key: api.ApiKeyRow = {
@@ -49,6 +52,10 @@ beforeEach(() => {
   vi.mocked(api.listTenantSkuMappings).mockResolvedValue([]);
   vi.mocked(api.listWebhooks).mockResolvedValue({ items: [], eventTypes: ["order.shipped"] });
   vi.mocked(api.getCatalogImports).mockResolvedValue({ importedCount: 0, imports: [] });
+  vi.mocked(api.listRequestLogs).mockResolvedValue({
+    items: [{ id: "l1", apiKeyId: "k1", mode: "live", requestId: "req_1", method: "POST", path: "/api/public/v1/orders", status: 422, durationMs: 41.2, errorCode: "validation_failed", ip: "1.2.3.4", createdAt: "2026-11-28T10:00:00Z" }],
+    nextCursor: null,
+  });
 });
 afterEach(() => {
   cleanup();
@@ -77,6 +84,19 @@ describe("DevelopersPanel", () => {
     expect(await screen.findByText("smk_test_aaaa_bbbb")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "I've saved it" }));
     await waitFor(() => expect(screen.queryByText("smk_test_aaaa_bbbb")).toBeNull());
+  });
+
+  it("rolls a key with the chosen overlap, shows the new token once, and lists request logs", async () => {
+    vi.mocked(api.rollApiKey).mockResolvedValue({ apiKey: { ...key, id: "k3" }, token: "smk_live_new_token", previous: key });
+    render(<DevelopersPanel canWrite />);
+    expect(await screen.findByText("422 · validation_failed")).toBeTruthy();
+    expect(screen.getByText("POST /orders")).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Roll" }));
+    fireEvent.change(await screen.findByLabelText("Old key keeps working for"), { target: { value: "72" } });
+    fireEvent.click(screen.getByRole("button", { name: "Roll key" }));
+    await waitFor(() => expect(api.rollApiKey).toHaveBeenCalledWith("k1", 72));
+    expect(await screen.findByText("smk_live_new_token")).toBeTruthy();
   });
 
   it("explains access to non-admins without loading keys", () => {

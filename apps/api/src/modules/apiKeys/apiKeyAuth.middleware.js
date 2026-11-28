@@ -2,7 +2,7 @@ import { ApiError } from '../../utils/errors.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { applyTenantGuardrails } from '../../services/tenantGuardrails.service.js';
 import { setRequestContext } from '../../config/requestContext.js';
-import { touchApiKey, verifyToken } from './apiKeys.service.js';
+import { ipAllowed, touchApiKey, verifyToken } from './apiKeys.service.js';
 
 const REASONS = {
   malformed: 'Invalid API key format — expected "Authorization: Bearer smk_live_…" or "smk_test_…"',
@@ -30,6 +30,11 @@ export async function apiKeyAuth(req, res, next) {
     if (!apiKey) {
       res.set('WWW-Authenticate', 'Bearer realm="ShelfMerch API", error="invalid_token"');
       return next(new ApiError(401, REASONS[reason] ?? REASONS.invalid, `API_KEY_${String(reason).toUpperCase()}`));
+    }
+
+    if (apiKey.allowedIps?.length && !ipAllowed(req.ip, apiKey.allowedIps)) {
+      req.apiKeyRejected = apiKey; // still appears in the tenant's request log
+      return next(new ApiError(403, `This API key is not allowed from IP ${req.ip}`, 'API_KEY_IP_NOT_ALLOWED', { ip: req.ip }));
     }
 
     const tenant = await Tenant.findOne({ _id: apiKey.tenantId }).select('status').lean();

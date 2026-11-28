@@ -11,8 +11,9 @@ import { writeAudit } from '../../services/audit.service.js';
 import { objectId } from '../users/users.validation.js';
 import { CatalogProduct } from '../catalog/catalogProduct.model.js';
 import { SkuMapping } from '../orderSources/skuMapping.model.js';
-import { API_KEY_MODES, API_KEY_SCOPES } from './apiKey.model.js';
-import { createApiKey, listApiKeys, revokeApiKey } from './apiKeys.service.js';
+import { API_KEY_MODES, API_KEY_SCOPES, MAX_ALLOWED_IPS } from './apiKey.model.js';
+import { createApiKey, listApiKeys, parseIpRange, revokeApiKey, rollApiKey, updateApiKey } from './apiKeys.service.js';
+import { listRequestLogs } from './apiRequestLog.service.js';
 import * as webhooks from '../webhooks/webhooks.service.js';
 import { WEBHOOK_EVENT_TYPES } from '../webhooks/webhooks.constants.js';
 import { listImports } from '../catalogSync/catalogImport.service.js';
@@ -46,6 +47,10 @@ developersRouter.get(
   }),
 );
 
+const allowedIps = z
+  .array(z.string().trim().max(60).refine((v) => Boolean(parseIpRange(v)), 'Must be an IP address or CIDR range, e.g. 203.0.113.7 or 203.0.113.0/24'))
+  .max(MAX_ALLOWED_IPS);
+
 developersRouter.get(
   '/keys',
   validate({ query: z.object({ includeRevoked: z.enum(['true', 'false']).optional() }) }),
@@ -63,13 +68,59 @@ developersRouter.post(
       mode: z.enum(API_KEY_MODES),
       scopes: z.array(z.enum(API_KEY_SCOPES)).min(1).optional(),
       expiresAt: z.coerce.date().refine((d) => d > new Date(), 'Expiry must be in the future').optional(),
+      allowedIps: allowedIps.optional(),
     }),
   }),
   asyncHandler(async (req, res) => {
     const result = await createApiKey({ tenantId: req.tenantId, userId: req.user.userId, ...req.body });
-    writeAudit({ req, action: 'api_key.create', entityType: 'ApiKey', entityId: result.apiKey.id, after: { name: result.apiKey.name, mode: result.apiKey.mode, scopes: result.apiKey.scopes } });
+    writeAudit({ req, action: 'api_key.create', entityType: 'ApiKey', entityId: result.apiKey.id, after: { name: result.apiKey.name, mode: result.apiKey.mode, scopes: result.apiKey.scopes, expiresAt: result.apiKey.expiresAt, allowedIps: result.apiKey.allowedIps } });
     // `token` is returned exactly once.
     res.status(201).json(result);
+  }),
+);
+
+developersRouter.patch(
+  '/keys/:id',
+  validate({
+    params: z.object({ id: objectId }),
+    body: z.object({ name: z.string().trim().min(1).max(80).optional(), allowedIps: allowedIps.optional() }),
+  }),
+  asyncHandler(async (req, res) => {
+    const apiKey = await updateApiKey({ tenantId: req.tenantId, apiKeyId: req.params.id, patch: req.body });
+    writeAudit({ req, action: 'api_key.update', entityType: 'ApiKey', entityId: apiKey.id, after: req.body });
+    res.json(apiKey);
+  }),
+);
+
+// Roll: new secret, same settings; the old key keeps working for overlapHours so you can deploy without downtime.
+developersRouter.post(
+  '/keys/:id/roll',
+  blockDuringImpersonation,
+  validate({
+    params: z.object({ id: objectId }),
+    body: z.object({ overlapHours: z.coerce.number().int().min(0).max(168).default(24) }).optional().default({ overlapHours: 24 }),
+  }),
+  asyncHandler(async (req, res) => {
+    const result = await rollApiKey({ tenantId: req.tenantId, apiKeyId: req.params.id, overlapHours: req.body.overlapHours, userId: req.user.userId });
+    writeAudit({ req, action: 'api_key.roll', entityType: 'ApiKey', entityId: result.apiKey.id, after: { rolledFrom: result.previous.id, overlapHours: req.body.overlapHours } });
+    // `token` is returned exactly once.
+    res.status(201).json(result);
+  }),
+);
+
+// Public API request log (30 days): method, path, status, duration, error code — never bodies.
+developersRouter.get(
+  '/request-logs',
+  validate({
+    query: z.object({
+      status: z.enum(['all', 'errors']).optional(),
+      apiKeyId: objectId.optional(),
+      cursor: objectId.optional(),
+      limit: z.coerce.number().int().min(1).max(100).optional(),
+    }),
+  }),
+  asyncHandler(async (req, res) => {
+    res.json(await listRequestLogs({ tenantId: req.tenantId, apiKeyId: req.query.apiKeyId, status: req.query.status, cursor: req.query.cursor, limit: req.query.limit }));
   }),
 );
 

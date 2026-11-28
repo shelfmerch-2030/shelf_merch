@@ -16,7 +16,9 @@ import {
   listApiKeys,
   listTenantSkuMappings,
   revokeApiKey,
+  rollApiKey,
   saveTenantSkuMapping,
+  updateApiKey,
   searchTenantCatalog,
   type ApiKeyMode,
   type ApiKeyRow,
@@ -29,6 +31,10 @@ import { CatalogMatchPanel } from "@/features/catalog-match/CatalogMatchPanel";
 import { tenantCatalogMatch } from "@/services/catalog-match-api";
 import { CatalogImportsSection } from "./CatalogImportsSection";
 import { WebhooksSection } from "./WebhooksSection";
+import { RequestLogsSection } from "./RequestLogsSection";
+
+/** One IP or CIDR per line / comma. */
+const parseIps = (text: string) => text.split(/[\s,]+/).map((v) => v.trim()).filter(Boolean);
 
 const SCOPE_LABEL: Record<ApiKeyScope, string> = {
   "orders:write": "Create & cancel orders",
@@ -66,6 +72,8 @@ export function DevelopersPanel({ canWrite }: { canWrite: boolean }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [newToken, setNewToken] = useState<{ token: string; key: ApiKeyRow } | null>(null);
   const [mappingDraft, setMappingDraft] = useState<Partial<TenantSkuMapping> | null>(null);
+  const [rolling, setRolling] = useState<ApiKeyRow | null>(null);
+  const [ipsFor, setIpsFor] = useState<ApiKeyRow | null>(null);
   const matchClient = useMemo(() => tenantCatalogMatch(), []);
   const reloadMappings = useCallback(() => {
     listTenantSkuMappings().then(setMappings).catch(() => {});
@@ -163,7 +171,7 @@ export function DevelopersPanel({ canWrite }: { canWrite: boolean }) {
         ) : (
           <table className="tbl">
             <thead>
-              <tr><th>Name</th><th>Key</th><th>Access</th><th>Last used</th><th /></tr>
+              <tr><th>Name</th><th>Key</th><th>Access</th><th>Last used</th><th>Restrictions</th><th /></tr>
             </thead>
             <tbody>
               {keys.map((k) => (
@@ -175,7 +183,13 @@ export function DevelopersPanel({ canWrite }: { canWrite: boolean }) {
                   <td><code>{k.prefix}</code></td>
                   <td style={{ fontSize: 12.5 }}>{k.scopes.map((s) => SCOPE_LABEL[s]).join(", ")}</td>
                   <td>{when(k.lastUsedAt)}</td>
-                  <td style={{ textAlign: "right" }}>
+                  <td style={{ fontSize: 12.5 }}>
+                    {k.expiresAt && <div>Expires {when(k.expiresAt)}</div>}
+                    <div>{k.allowedIps?.length ? `IPs: ${k.allowedIps.join(", ")}` : "Any IP"}</div>
+                  </td>
+                  <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setIpsFor(k)}>IPs</button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRolling(k)}>Roll</button>
                     <button type="button" className="btn btn-ghost btn-sm" style={{ color: "var(--danger)" }} onClick={() => revoke(k)}>
                       Revoke
                     </button>
@@ -188,6 +202,8 @@ export function DevelopersPanel({ canWrite }: { canWrite: boolean }) {
       </section>
 
       <WebhooksSection />
+
+      <RequestLogsSection keys={keys} />
 
       <section className="settings-section">
         <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
@@ -246,6 +262,23 @@ export function DevelopersPanel({ canWrite }: { canWrite: boolean }) {
         }}
       />
       <NewTokenDialog value={newToken} onClose={() => setNewToken(null)} />
+      <RollKeyDialog
+        apiKey={rolling}
+        onClose={() => setRolling(null)}
+        onRolled={(token, key) => {
+          setRolling(null);
+          setNewToken({ token, key });
+          reload();
+        }}
+      />
+      <AllowedIpsDialog
+        apiKey={ipsFor}
+        onClose={() => setIpsFor(null)}
+        onSaved={() => {
+          setIpsFor(null);
+          reload();
+        }}
+      />
       {mappingDraft && (
         <SkuMappingDialog
           draft={mappingDraft}
@@ -272,6 +305,8 @@ function CreateKeyDialog({
   const [name, setName] = useState("");
   const [mode, setMode] = useState<ApiKeyMode>("test");
   const [scopes, setScopes] = useState<ApiKeyScope[]>(ALL_SCOPES);
+  const [expiryDays, setExpiryDays] = useState("");
+  const [ips, setIps] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -279,13 +314,23 @@ function CreateKeyDialog({
       setName("");
       setMode("test");
       setScopes(ALL_SCOPES);
+      setExpiryDays("");
+      setIps("");
     }
   }, [open]);
 
   async function submit() {
     setBusy(true);
     try {
-      const res = await createApiKey({ name: name.trim(), mode, scopes });
+      const expiresAt = expiryDays ? new Date(Date.now() + Number(expiryDays) * 86_400_000).toISOString() : undefined;
+      const allowedIps = parseIps(ips);
+      const res = await createApiKey({
+        name: name.trim(),
+        mode,
+        scopes,
+        ...(expiresAt ? { expiresAt } : {}),
+        ...(allowedIps.length ? { allowedIps } : {}),
+      });
       onCreated(res.token, res.apiKey);
     } catch (e) {
       toast.error(errorText(e));
@@ -329,11 +374,113 @@ function CreateKeyDialog({
             </label>
           ))}
         </div>
+        <div className="field">
+          <label className="lbl" htmlFor="key-expiry">Expires</label>
+          <select id="key-expiry" className="inp" value={expiryDays} onChange={(e) => setExpiryDays(e.target.value)}>
+            <option value="">Never</option>
+            <option value="30">In 30 days</option>
+            <option value="90">In 90 days</option>
+            <option value="365">In 1 year</option>
+          </select>
+        </div>
+        <div className="field">
+          <label className="lbl" htmlFor="key-ips">Allowed IPs (optional)</label>
+          <textarea id="key-ips" className="inp" rows={2} placeholder="203.0.113.7, 198.51.100.0/24 — leave empty to allow any IP" value={ips} onChange={(e) => setIps(e.target.value)} />
+        </div>
         <DialogFooter>
           <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</button>
           <button type="button" className="btn btn-brand btn-sm" disabled={busy || !name.trim() || !scopes.length} onClick={submit}>
             {busy ? "Creating…" : "Create key"}
           </button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Roll a key: new secret, same settings; the old one keeps working for a chosen overlap. */
+function RollKeyDialog({ apiKey, onClose, onRolled }: { apiKey: ApiKeyRow | null; onClose: () => void; onRolled: (token: string, key: ApiKeyRow) => void }) {
+  const [overlap, setOverlap] = useState("24");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (apiKey) setOverlap("24");
+  }, [apiKey]);
+
+  async function submit() {
+    if (!apiKey) return;
+    setBusy(true);
+    try {
+      const res = await rollApiKey(apiKey.id, Number(overlap));
+      onRolled(res.token, res.apiKey);
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={Boolean(apiKey)} onOpenChange={(o) => !o && !busy && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Roll "{apiKey?.name}"</DialogTitle>
+          <DialogDescription>
+            Creates a new secret with the same access and IP list. Deploy it, then let the old key expire.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="field">
+          <label className="lbl" htmlFor="roll-overlap">Old key keeps working for</label>
+          <select id="roll-overlap" className="inp" value={overlap} onChange={(e) => setOverlap(e.target.value)}>
+            <option value="0">No time — revoke it now</option>
+            <option value="1">1 hour</option>
+            <option value="24">24 hours</option>
+            <option value="72">3 days</option>
+            <option value="168">7 days</option>
+          </select>
+        </div>
+        <DialogFooter>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-brand btn-sm" disabled={busy} onClick={submit}>{busy ? "Rolling…" : "Roll key"}</button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AllowedIpsDialog({ apiKey, onClose, onSaved }: { apiKey: ApiKeyRow | null; onClose: () => void; onSaved: () => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (apiKey) setText((apiKey.allowedIps ?? []).join("\n"));
+  }, [apiKey]);
+
+  async function save() {
+    if (!apiKey) return;
+    setBusy(true);
+    try {
+      await updateApiKey(apiKey.id, { allowedIps: parseIps(text) });
+      toast.success("Allowed IPs saved");
+      onSaved();
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={Boolean(apiKey)} onOpenChange={(o) => !o && !busy && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Allowed IPs for "{apiKey?.name}"</DialogTitle>
+          <DialogDescription>
+            Requests from any other IP are refused. One IP or CIDR range per line, e.g. 203.0.113.7 or 198.51.100.0/24. Leave empty to allow any IP.
+          </DialogDescription>
+        </DialogHeader>
+        <textarea className="inp" rows={5} aria-label="Allowed IPs" value={text} onChange={(e) => setText(e.target.value)} />
+        <DialogFooter>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-brand btn-sm" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

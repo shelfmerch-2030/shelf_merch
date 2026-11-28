@@ -9,6 +9,25 @@ import { WEBHOOK_EVENT_TYPES } from '../webhooks/webhooks.constants.js';
 const ref = (name) => ({ $ref: `#/components/schemas/${name}` });
 const errorResponses = (...codes) =>
   Object.fromEntries(codes.map((c) => [String(c), { $ref: `#/components/responses/E${c}` }]));
+const param = (name) => ({ $ref: `#/components/parameters/${name}` });
+/** Every list endpoint shares one envelope and one pagination style (cursor + limit). */
+const listOf = (item, extra = {}) => ({
+  type: 'object',
+  required: ['object', 'data', 'has_more', 'next_cursor'],
+  properties: {
+    object: { const: 'list' },
+    data: { type: 'array', items: item },
+    has_more: { type: 'boolean' },
+    next_cursor: { type: ['string', 'null'], description: 'Pass as `cursor` to get the next page; null on the last page.' },
+    ...extra,
+  },
+});
+const json = (schema, description) => ({ description, content: { 'application/json': { schema } } });
+const paging = (max, dflt) => [
+  { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: max, default: dflt } },
+  param('Cursor'),
+  param('StartingAfter'),
+];
 
 const Address = {
   type: 'object',
@@ -38,7 +57,8 @@ export function buildOpenApi(serverUrl) {
       version: '1.0.0',
       description:
         'Send orders to ShelfMerch for production and shipping, and track them. ' +
-        'Authenticate with `Authorization: Bearer <API key>`. Test keys (`smk_test_…`) create sandbox orders that are never produced.',
+        'Authenticate with `Authorization: Bearer <API key>`. Test keys (`smk_test_…`) create sandbox orders that are never produced. ' +
+        'Every authenticated response carries `ShelfMerch-Version`, the API version your key was created on.',
     },
     servers: [{ url: serverUrl }],
     security: [{ apiKey: [] }],
@@ -46,6 +66,8 @@ export function buildOpenApi(serverUrl) {
       { name: 'Orders' },
       { name: 'Products' },
       { name: 'SKU mappings', description: 'Map your own SKUs to ShelfMerch products, then send your SKUs in `items[].sku`. Mappings belong to the workspace and are shared by test and live keys.' },
+      { name: 'Events', description: 'The events sent to your webhook endpoints in the last 30 days — catch up after downtime. Same ids as the webhooks, so dedupe on `id`.' },
+      { name: 'Account', description: 'Service status and data protection.' },
       { name: 'Catalog', description: 'Import the ShelfMerch catalog into your platform and keep it in sync. Order imported products by `variant_id` (or `product_id` + size/color) — no SKUs of your own needed.' },
     ],
     paths: {
@@ -57,8 +79,7 @@ export function buildOpenApi(serverUrl) {
             'Ordered by `updated_at`, then id, so paging is stable. For incremental sync pass `updated_since` (your last `sync_checkpoint`); ' +
             'the response then also includes products discontinued since then (`status: "discontinued"`). Requires `catalog:read`.',
           parameters: [
-            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 250, default: 100 } },
-            { name: 'cursor', in: 'query', description: 'The `next_cursor` of the previous page.', schema: { type: 'string' } },
+            ...paging(250, 100),
             { name: 'updated_since', in: 'query', schema: { type: 'string', format: 'date-time' } },
             { name: 'status', in: 'query', description: 'Default `active`; `all` when `updated_since` is set.', schema: { type: 'string', enum: ['active', 'discontinued', 'all'] } },
             { name: 'category', in: 'query', description: 'Category name, label or id.', schema: { type: 'string' } },
@@ -66,7 +87,7 @@ export function buildOpenApi(serverUrl) {
             { name: 'imported', in: 'query', description: '`true`: only products you imported.', schema: { type: 'string', enum: ['true', 'false'] } },
           ],
           responses: {
-            200: { description: 'Products', content: { 'application/json': { schema: { type: 'object', properties: { object: { const: 'list' }, data: { type: 'array', items: ref('CatalogProduct') }, has_more: { type: 'boolean' }, next_cursor: { type: ['string', 'null'] }, sync_checkpoint: { type: ['string', 'null'], format: 'date-time' } } } } } },
+            200: json(listOf(ref('CatalogProduct'), { sync_checkpoint: { type: ['string', 'null'], format: 'date-time', description: 'Pass as `updated_since` on your next sync run (once `has_more` is false).' } }), 'Products'),
             ...errorResponses(400, 401, 403, 429),
           },
         },
@@ -76,7 +97,7 @@ export function buildOpenApi(serverUrl) {
         get: { tags: ['Catalog'], summary: 'Retrieve a catalog product', responses: { 200: { description: 'Product', content: { 'application/json': { schema: ref('CatalogProduct') } } }, ...errorResponses(401, 403, 404) } },
       },
       '/catalog/categories': {
-        get: { tags: ['Catalog'], summary: 'List categories', responses: { 200: { description: 'Flat category tree (parent_id links)', content: { 'application/json': { schema: { type: 'object' } } } }, ...errorResponses(401, 403) } },
+        get: { tags: ['Catalog'], summary: 'List categories', responses: { 200: json(listOf(ref('Category')), 'Flat category tree (parent_id links)'), ...errorResponses(401, 403) } },
       },
       '/catalog/imports': {
         post: {
@@ -92,8 +113,8 @@ export function buildOpenApi(serverUrl) {
         get: {
           tags: ['Catalog'],
           summary: 'List recent imports',
-          parameters: [{ name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 } }],
-          responses: { 200: { description: 'Imports', content: { 'application/json': { schema: { type: 'object', properties: { data: { type: 'array', items: ref('CatalogImport') } } } } } }, ...errorResponses(401, 403) },
+          parameters: paging(100, 20),
+          responses: { 200: json(listOf(ref('CatalogImport')), 'Imports, newest first'), ...errorResponses(400, 401, 403) },
         },
       },
       '/catalog/imports/{id}': {
@@ -107,39 +128,38 @@ export function buildOpenApi(serverUrl) {
           summary: 'Per-product results of an import',
           parameters: [
             { name: 'result', in: 'query', description: 'Comma list of imported, updated, skipped, failed.', schema: { type: 'string' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 1000, default: 100 } },
-            { name: 'starting_after', in: 'query', schema: { type: 'string' } },
+            ...paging(1000, 100),
           ],
-          responses: { 200: { description: 'Results with `reason` for skipped/failed (`unchanged_since_last_import`, `product_not_found`, `product_discontinued`)', content: { 'application/json': { schema: { type: 'object' } } } }, ...errorResponses(401, 403, 404) },
+          responses: { 200: json(listOf(ref('CatalogImportItem')), 'Per-product results'), ...errorResponses(400, 401, 403, 404) },
         },
       },
       '/catalog/imported': {
         get: {
           tags: ['Catalog'],
           summary: 'List products you imported',
-          parameters: [
-            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 1000, default: 100 } },
-            { name: 'starting_after', in: 'query', schema: { type: 'string' } },
-          ],
-          responses: { 200: { description: 'Imported product ids', content: { 'application/json': { schema: { type: 'object' } } } }, ...errorResponses(401, 403) },
+          parameters: paging(1000, 100),
+          responses: { 200: json(listOf(ref('ImportedProduct')), 'Products you imported'), ...errorResponses(400, 401, 403) },
         },
       },
       '/catalog/imported/{product_id}': {
         parameters: [{ name: 'product_id', in: 'path', required: true, schema: { type: 'string' } }],
-        delete: { tags: ['Catalog'], summary: 'Stop syncing a product (no more catalog webhooks for it)', responses: { 200: { description: 'Removed' }, ...errorResponses(401, 403, 404) } },
+        delete: { tags: ['Catalog'], summary: 'Stop syncing a product (no more catalog webhooks for it)', responses: { 200: json(ref('ImportedProductRemoved'), 'Removed'), ...errorResponses(401, 403, 404) } },
       },
       '/products': {
         get: {
           tags: ['Products'],
           summary: 'List products you can order',
-          description: 'Branded listings (your designs, artwork included), your mapped SKUs, or the plain catalog (`type=catalog`).',
+          description:
+            'What this key can order: your branded listings (artwork included) and your mapped SKUs. ' +
+            'For the ShelfMerch catalog use `GET /catalog/products`; `type=catalog` here is deprecated (it returns `Deprecation` and `Link` headers).',
           parameters: [
-            { name: 'type', in: 'query', schema: { type: 'string', enum: ['listing', 'mapped', 'catalog'] } },
-            { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 } },
+            { name: 'type', in: 'query', description: '`catalog` is deprecated — use GET /catalog/products.', schema: { type: 'string', enum: ['listing', 'mapped', 'catalog'] } },
             { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+            param('Cursor'),
+            { name: 'page', in: 'query', deprecated: true, description: 'Deprecated: use `cursor`. Only applies to `type=catalog`.', schema: { type: 'integer', minimum: 1 } },
           ],
           responses: {
-            200: { description: 'Products', content: { 'application/json': { schema: { type: 'object', properties: { object: { const: 'list' }, data: { type: 'array', items: ref('Product') }, has_more: { type: 'boolean' } } } } } },
+            200: json(listOf(ref('Product'), { page: { type: 'integer', deprecated: true }, total: { type: 'integer', deprecated: true } }), 'Products'),
             ...errorResponses(401, 403, 429),
           },
         },
@@ -149,7 +169,24 @@ export function buildOpenApi(serverUrl) {
           tags: ['Orders'],
           summary: 'Create an order',
           parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }],
-          requestBody: { required: true, content: { 'application/json': { schema: ref('CreateOrder') } } },
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: ref('CreateOrder'),
+                example: {
+                  external_id: 'WEB-10293',
+                  customer: { name: 'Asha Rao', email: 'asha@example.com', phone: '9876543210' },
+                  shipping_address: { name: 'Asha Rao', phone: '9876543210', line1: '12 MG Road', city: 'Bengaluru', state: 'KA', pincode: '560001' },
+                  items: [
+                    { variant_id: '6650c0ffee0000000000abcd', quantity: 2, reference: 'cart-line-1', print_areas: [{ area: 'front', file_id: '6650f11e0000000000001234', width_in: 8, top_in: 1 }] },
+                    { sku: 'MY-MUG-WHITE', quantity: 1 },
+                  ],
+                  metadata: { cart_id: 'c_81f' },
+                },
+              },
+            },
+          },
           responses: {
             201: { description: 'Created', content: { 'application/json': { schema: ref('Order') } } },
             ...errorResponses(400, 401, 403, 409, 422, 429),
@@ -161,15 +198,16 @@ export function buildOpenApi(serverUrl) {
           parameters: [
             { name: 'status', in: 'query', schema: { type: 'string', enum: PUBLIC_ORDER_STATUSES } },
             { name: 'external_id', in: 'query', schema: { type: 'string' } },
+            { name: 'number', in: 'query', description: 'Order number, e.g. SM-2026-000123.', schema: { type: 'string' } },
+            { name: 'customer_email', in: 'query', description: 'Exact match, case-insensitive.', schema: { type: 'string' } },
+            { name: 'sku', in: 'query', description: 'Orders with a line for this SKU (yours or ours).', schema: { type: 'string' } },
+            { name: 'created_from', in: 'query', schema: { type: 'string', format: 'date-time' } },
+            { name: 'created_to', in: 'query', schema: { type: 'string', format: 'date-time' } },
             { name: 'updated_since', in: 'query', schema: { type: 'string', format: 'date-time' } },
-            { name: 'starting_after', in: 'query', description: 'Cursor: `next_cursor` from the previous page.', schema: { type: 'string' } },
-            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 } },
+            ...paging(100, 20),
           ],
           responses: {
-            200: {
-              description: 'A page of orders',
-              content: { 'application/json': { schema: { type: 'object', properties: { object: { const: 'list' }, data: { type: 'array', items: ref('Order') }, has_more: { type: 'boolean' }, next_cursor: { type: ['string', 'null'] } } } } },
-            },
+            200: json(listOf(ref('Order')), 'A page of orders'),
             ...errorResponses(400, 401, 403, 429),
           },
         },
@@ -183,13 +221,86 @@ export function buildOpenApi(serverUrl) {
         },
         patch: {
           tags: ['Orders'],
-          summary: 'Update address, customer, notes or metadata (only while `received`)',
+          summary: 'Update address, customer, notes, metadata or items (only while `received`)',
+          description: '`items` replaces all lines and is validated like a new order (stock, variants, print_areas). Line ids change; use `reference` to match lines.',
           parameters: [{ $ref: '#/components/parameters/IdempotencyKeyOptional' }],
           requestBody: {
             required: true,
-            content: { 'application/json': { schema: { type: 'object', properties: { customer: Customer, shipping_address: { ...Address, required: [] }, notes: { type: ['string', 'null'] }, metadata: ref('Metadata') } } } },
+            content: { 'application/json': { schema: { type: 'object', properties: { customer: Customer, shipping_address: { ...Address, required: [] }, notes: { type: ['string', 'null'] }, metadata: ref('Metadata'), items: { type: 'array', minItems: 1, maxItems: 100, items: ref('OrderLineInput') } } } } },
           },
           responses: { 200: { description: 'Updated order', content: { 'application/json': { schema: ref('Order') } } }, ...errorResponses(400, 401, 404, 409, 422) },
+        },
+      },
+      '/files': {
+        post: {
+          tags: ['Orders'],
+          summary: 'Register a print file',
+          description: 'Upload a PNG, JPEG, WebP or PDF (multipart field `file`, max 25 MB), or register a remote one with `{"url": "https://…"}`. We record its format and pixel size once; reference it as `print_areas[].file_id` so placing an order never has to download your artwork.',
+          requestBody: {
+            required: true,
+            content: {
+              'multipart/form-data': { schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' } } } },
+              'application/json': { schema: { type: 'object', required: ['url'], properties: { url: { type: 'string', format: 'uri' }, filename: { type: 'string' } } } },
+            },
+          },
+          responses: { 201: json(ref('File'), 'Registered file'), ...errorResponses(400, 401, 403, 422, 429) },
+        },
+      },
+      '/files/{id}': {
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        get: { tags: ['Orders'], summary: 'Retrieve a file', responses: { 200: json(ref('File'), 'File'), ...errorResponses(401, 403, 404) } },
+      },
+      '/shipping/validate-address': {
+        post: {
+          tags: ['Orders'],
+          summary: 'Check that we can deliver to a pincode',
+          description: 'Courier serviceability for an Indian pincode, plus the pincode\'s city/state. `checked: false` means the check could not be made right now (orders are not blocked in that case). Orders to a pincode we cannot serve fail with `pincode_not_serviceable`.',
+          requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['pincode'], properties: { pincode: { type: 'string' }, city: { type: 'string' }, state: { type: 'string' }, country: { type: 'string' } } } } } },
+          responses: { 200: json(ref('AddressValidation'), 'Result'), ...errorResponses(400, 401, 403, 429) },
+        },
+      },
+      '/orders/quote': {
+        post: {
+          tags: ['Orders'],
+          summary: 'Quote an order without creating it',
+          description: 'Runs every check `POST /orders` runs (products, variants, print_areas, address) and returns the priced lines, amounts and estimated ship date. Nothing is stored and no stock is taken. `external_id` is optional.',
+          requestBody: { required: true, content: { 'application/json': { schema: ref('CreateOrder') } } },
+          responses: { 200: json(ref('Quote'), 'Quote'), ...errorResponses(400, 401, 403, 422, 429) },
+        },
+      },
+      '/orders/bulk': {
+        post: {
+          tags: ['Orders'],
+          summary: 'Create up to 50 orders',
+          description: 'Each order is created or rejected on its own; check `summary` and each row. Re-sending is safe: an order whose `external_id` already exists comes back as `exists`.',
+          parameters: [param('IdempotencyKeyOptional')],
+          requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['orders'], properties: { orders: { type: 'array', minItems: 1, maxItems: 50, items: ref('CreateOrder') } } } } } },
+          responses: { 200: json(ref('OrderBulkResult'), 'Per-order results'), ...errorResponses(400, 401, 403, 429) },
+        },
+      },
+      '/orders/{id}/items/{item_id}/cancel': {
+        parameters: [param('OrderId'), { name: 'item_id', in: 'path', required: true, description: 'The line `id` from `items[]`.', schema: { type: 'string' } }],
+        post: {
+          tags: ['Orders'],
+          summary: 'Cancel one line (only while `received`)',
+          description: 'Removes the line, recalculates amounts and gives back its stock; it is listed in `cancelled_items`. Cancelling the last line cancels the order. Sends `order.updated`.',
+          parameters: [param('IdempotencyKeyOptional')],
+          requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { reason: { type: 'string', maxLength: 500 } } } } } },
+          responses: { 200: json(ref('Order'), 'Updated order'), ...errorResponses(400, 401, 404, 409) },
+        },
+      },
+      '/orders/{id}/issues': {
+        parameters: [param('OrderId')],
+        post: {
+          tags: ['Orders'],
+          summary: 'Report a problem with an order',
+          description: 'Opens a ticket with ShelfMerch support (damaged or wrong item, print quality, missing item, not delivered). If a replacement is sent it appears as a new order with `replacement_of` set and `external_id` suffixed `-R1`.',
+          parameters: [param('IdempotencyKeyOptional')],
+          requestBody: {
+            required: true,
+            content: { 'application/json': { schema: { type: 'object', required: ['type', 'description'], properties: { type: { type: 'string', enum: ['damaged', 'wrong_item', 'print_quality', 'missing_item', 'not_delivered', 'other'] }, description: { type: 'string', maxLength: 2000 }, photo_urls: { type: 'array', maxItems: 5, items: { type: 'string', format: 'uri' } } } } } },
+          },
+          responses: { 201: json(ref('OrderIssue'), 'Issue reported'), ...errorResponses(400, 401, 404) },
         },
       },
       '/orders/{id}/cancel': {
@@ -207,12 +318,9 @@ export function buildOpenApi(serverUrl) {
           tags: ['SKU mappings'],
           summary: 'List your SKU mappings',
           description: 'Sorted by `sku`. Requires `sku_mappings:read`.',
-          parameters: [
-            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
-            { name: 'starting_after', in: 'query', description: 'The `next_cursor` of the previous page.', schema: { type: 'string' } },
-          ],
+          parameters: paging(100, 50),
           responses: {
-            200: { description: 'Mappings', content: { 'application/json': { schema: { type: 'object', properties: { object: { const: 'list' }, data: { type: 'array', items: ref('SkuMapping') }, has_more: { type: 'boolean' }, next_cursor: { type: ['string', 'null'] } } } } } },
+            200: json(listOf(ref('SkuMapping')), 'Mappings'),
             ...errorResponses(401, 403, 429),
           },
         },
@@ -253,8 +361,43 @@ export function buildOpenApi(serverUrl) {
         delete: {
           tags: ['SKU mappings'],
           summary: 'Delete a mapping',
-          description: 'Orders sent with this SKU afterwards fail with `sku_not_found` unless it is a ShelfMerch SKU or listing id.',
-          responses: { 200: { description: 'Deleted', content: { 'application/json': { schema: { type: 'object', properties: { object: { const: 'sku_mapping' }, sku: { type: 'string' }, deleted: { const: true } } } } } }, ...errorResponses(401, 403, 404) },
+          description: 'Orders sent with this SKU afterwards fail with `unknown_sku` unless it is a ShelfMerch SKU or listing id.',
+          responses: { 200: json(ref('SkuMappingDeleted'), 'Deleted'), ...errorResponses(401, 403, 404) },
+        },
+      },
+      '/events': {
+        get: {
+          tags: ['Events'],
+          summary: 'List events (newest first, last 30 days)',
+          description: 'Order events need orders:read; catalog events need catalog:read. Only events that were sent to at least one of your webhook endpoints are recorded.',
+          parameters: [
+            ...paging(100, 25).filter((p) => p.$ref !== '#/components/parameters/StartingAfter'),
+            { name: 'type', in: 'query', schema: { type: 'string', enum: WEBHOOK_EVENT_TYPES } },
+            { name: 'created_from', in: 'query', schema: { type: 'string', format: 'date-time' } },
+            { name: 'created_to', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          ],
+          responses: { 200: json(listOf(ref('Event')), 'Events'), ...errorResponses(400, 401, 403) },
+        },
+      },
+      '/events/{id}': {
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', example: 'evt_8c1e…' } }],
+        get: { tags: ['Events'], summary: 'Retrieve an event', responses: { 200: json(ref('Event'), 'Event'), ...errorResponses(401, 403, 404) } },
+      },
+      '/customers/redact': {
+        post: {
+          tags: ['Account'],
+          summary: 'Erase an end customer\u2019s personal data',
+          description: 'Removes name, email, phone and street address from your delivered or cancelled orders for this email (city, state and pincode are kept for tax records). Open orders are counted in open_orders and left intact until they close — repeat the request then.',
+          requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['email'], properties: { email: { type: 'string', format: 'email' } } } } } },
+          responses: { 200: json(ref('CustomerRedaction'), 'Done'), ...errorResponses(400, 401, 403) },
+        },
+      },
+      '/status': {
+        get: {
+          tags: ['Account'],
+          summary: 'Service status (no API key needed)',
+          security: [],
+          responses: { 200: json(ref('Status'), 'Status') },
         },
       },
       '/orders/{id}/simulate': {
@@ -287,6 +430,8 @@ export function buildOpenApi(serverUrl) {
         IdempotencyKeyOptional: { name: 'Idempotency-Key', in: 'header', required: false, schema: { type: 'string', maxLength: 255 } },
         OrderId: { name: 'id', in: 'path', required: true, description: 'ShelfMerch order id or order number (SM-2026-000123).', schema: { type: 'string' } },
         Sku: { name: 'sku', in: 'path', required: true, description: 'Your SKU, URL-encoded (e.g. `ACME%2FTEE-01`).', schema: { type: 'string', maxLength: 120 } },
+        Cursor: { name: 'cursor', in: 'query', description: 'The `next_cursor` of the previous page. Opaque — do not build it yourself.', schema: { type: 'string', maxLength: 300 } },
+        StartingAfter: { name: 'starting_after', in: 'query', deprecated: true, description: 'Deprecated alias of `cursor`.', schema: { type: 'string', maxLength: 300 } },
       },
       schemas: {
         CatalogProduct: {
@@ -299,15 +444,52 @@ export function buildOpenApi(serverUrl) {
             status: { type: 'string', enum: ['active', 'discontinued'] },
             brand: { type: ['string', 'null'] },
             description: { type: 'string' },
+            key_features: { type: 'string' },
+            size_guide: { type: 'string' },
+            url_slug: { type: ['string', 'null'] },
             category: { type: 'object', properties: { path: { type: 'array', items: { type: 'string' } }, ids: { type: 'array', items: { type: 'string' } }, labels: { type: 'array', items: { type: 'string' } } } },
             images: { type: 'array', items: { type: 'object', properties: { url: { type: 'string' }, position: { type: 'integer' }, primary: { type: 'boolean' } } } },
             price: { type: 'object', properties: { amount: { type: 'number' }, currency: { const: 'INR' }, tax_inclusive: { type: 'boolean' }, gst_rate: { type: 'number' } } },
             availability: { type: 'object', properties: { status: { type: 'string', enum: ['in_stock', 'out_of_stock', 'made_to_order', 'discontinued'] }, quantity: { type: ['integer', 'null'] } } },
-            specifications: { type: 'object', description: 'material, hsn_code, gst_rate, min_order_quantity, production_days, dimensions_in, printable_areas, customization_methods' },
+            specifications: {
+              type: 'object',
+              properties: {
+                material: { type: ['string', 'null'] },
+                hsn_code: { type: ['string', 'null'] },
+                gst_rate: { type: 'number' },
+                min_order_quantity: { type: 'integer' },
+                production_days: { type: ['integer', 'null'] },
+                dimensions_in: { type: ['object', 'null'], properties: { width: { type: ['number', 'null'] }, height: { type: ['number', 'null'] } } },
+                printable_areas: { type: 'array', items: { type: 'string' } },
+                customization_methods: {
+                  type: 'array',
+                  items: { type: 'object', properties: { method: { type: 'string' }, printable_area: { type: ['string', 'null'] }, extra_cost: { type: 'number' } } },
+                },
+              },
+            },
             print_areas: {
               type: 'array',
               description: 'Where artwork can be printed. Use key as items[].print_areas[].area.',
               items: { type: 'object', properties: { key: { type: 'string' }, label: { type: 'string' }, width_in: { type: 'number' }, height_in: { type: 'number' }, dpi: { type: 'integer' }, methods: { type: 'array', items: { type: 'string' } } } },
+            },
+            mockup: {
+              type: ['object', 'null'],
+              description: 'Where each print area sits on the blank product, per view, in inches within the view frame. The image shows the frame scaled to fit (contain) and centred: ppi = min(imageW/frame.width, imageH/frame.height).',
+              properties: {
+                views: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      view: { type: 'string', enum: ['front', 'back', 'left', 'right'] },
+                      image_url: { type: ['string', 'null'] },
+                      frame_in: { type: 'object', properties: { width: { type: 'number' }, height: { type: 'number' } } },
+                      fit: { const: 'contain' },
+                      areas: { type: 'array', items: { type: 'object', properties: { key: { type: 'string' }, x_in: { type: 'number' }, y_in: { type: 'number' }, width_in: { type: 'number' }, height_in: { type: 'number' }, rotation_deg: { type: 'number' } } } },
+                    },
+                  },
+                },
+              },
             },
             variants: {
               type: 'array',
@@ -320,6 +502,7 @@ export function buildOpenApi(serverUrl) {
                   size: { type: ['string', 'null'] },
                   color: { type: ['string', 'null'] },
                   color_hex: { type: ['string', 'null'] },
+                  material: { type: ['string', 'null'] },
                   price: { type: 'object', properties: { amount: { type: 'number' }, currency: { const: 'INR' }, tax_inclusive: { type: 'boolean' } } },
                   available: { type: 'boolean' },
                 },
@@ -329,23 +512,65 @@ export function buildOpenApi(serverUrl) {
             updated_at: { type: 'string', format: 'date-time' },
           },
         },
+        Category: {
+          type: 'object',
+          properties: {
+            object: { const: 'category' },
+            id: { type: 'string' },
+            name: { type: 'string' },
+            slug: { type: 'string' },
+            parent_id: { type: ['string', 'null'] },
+            depth: { type: 'integer' },
+          },
+        },
         CatalogImport: {
           type: 'object',
           properties: {
             object: { const: 'catalog_import' },
             id: { type: 'string' },
-            status: { type: 'string', enum: ['completed', 'failed'] },
+            status: { type: 'string', enum: ['running', 'completed', 'failed'] },
+            mode: { type: 'string', enum: ['live', 'test'] },
+            scope: { type: 'object', properties: { all: { type: 'boolean' }, product_ids: { type: ['array', 'null'], items: { type: 'string' } }, category: { type: ['string', 'null'] } } },
             summary: { type: 'object', properties: { requested: { type: 'integer' }, imported: { type: 'integer' }, updated: { type: 'integer' }, skipped: { type: 'integer' }, failed: { type: 'integer' } } },
+            error: { type: ['string', 'null'] },
             created_at: { type: 'string', format: 'date-time' },
             finished_at: { type: ['string', 'null'], format: 'date-time' },
           },
+        },
+        CatalogImportItem: {
+          type: 'object',
+          properties: {
+            object: { const: 'catalog_import_item' },
+            product_id: { type: ['string', 'null'] },
+            sku: { type: ['string', 'null'] },
+            name: { type: ['string', 'null'] },
+            result: { type: 'string', enum: ['imported', 'updated', 'skipped', 'failed'] },
+            reason: { type: ['string', 'null'], description: '`unchanged_since_last_import`, `product_not_found` or `product_discontinued`.' },
+          },
+        },
+        ImportedProduct: {
+          type: 'object',
+          properties: {
+            object: { const: 'imported_product' },
+            product_id: { type: 'string' },
+            first_imported_at: { type: 'string', format: 'date-time' },
+            last_imported_at: { type: 'string', format: 'date-time' },
+          },
+        },
+        ImportedProductRemoved: {
+          type: 'object',
+          properties: { object: { const: 'imported_product' }, product_id: { type: 'string' }, removed: { const: true } },
+        },
+        SkuMappingDeleted: {
+          type: 'object',
+          properties: { object: { const: 'sku_mapping' }, sku: { type: 'string' }, deleted: { const: true } },
         },
         SkuMappingInput: {
           type: 'object',
           required: ['catalog_sku'],
           additionalProperties: false,
           properties: {
-            catalog_sku: { type: 'string', description: 'A ShelfMerch product SKU, or a variant SKU to fix size/colour (see `GET /products?type=catalog`).' },
+            catalog_sku: { type: 'string', description: 'A ShelfMerch product SKU, or a variant SKU to fix size/colour (see `GET /catalog/products`).' },
             size: { type: 'string', description: 'Fix the size (with a product SKU). Omit to take size from each order line.' },
             color: { type: 'string', description: 'Fix the colour (with a product SKU). Omit to take colour from each order line.' },
             artwork_url: { type: ['string', 'null'], format: 'uri', description: 'https URL of print-ready artwork used for every order of this SKU.' },
@@ -395,16 +620,19 @@ export function buildOpenApi(serverUrl) {
             external_id: { type: 'string', maxLength: 100, description: 'Your order id. Unique per mode; a duplicate returns 409 `order_exists`.' },
             customer: Customer,
             shipping_address: Address,
-            items: {
-              type: 'array',
-              minItems: 1,
-              maxItems: 100,
-              items: {
+            items: { type: 'array', minItems: 1, maxItems: 100, items: ref('OrderLineInput') },
+            shipping_method: { type: 'string', enum: ['standard', 'express'], default: 'standard', description: 'Courier service: standard (surface) or express (air).' },
+            notes: { type: 'string', maxLength: 1000 },
+            metadata: ref('Metadata'),
+          },
+        },
+        OrderLineInput: {
                 type: 'object',
                 required: ['quantity'],
                 description: 'Identify the product with exactly one of `sku`, `product_id` or `variant_id`.',
                 properties: {
                   sku: { type: 'string', description: 'Your mapped SKU, a branded listing id (`collectionId:productId`), or a ShelfMerch catalog/variant SKU.' },
+                  reference: { type: 'string', maxLength: 100, description: 'Your own line reference (e.g. cart line id), echoed back on the order line.' },
                   product_id: { type: 'string', description: 'A catalog product `id` (GET /catalog/products); pick the variant with size/color.' },
                   variant_id: { type: 'string', description: 'A catalog variant `id` — the exact size/colour, no size/color needed.' },
                   print_areas: {
@@ -415,11 +643,14 @@ export function buildOpenApi(serverUrl) {
                       'Validated: the area exists, the artwork fits, its shape matches width × height (±3%), and it prints at ≥30 DPI. Artwork under 150 DPI is accepted but flagged (low_resolution: true in the response). The file must be a direct PNG, JPEG, WebP or PDF URL (no redirects).',
                     items: {
                       type: 'object',
-                      required: ['area', 'artwork_url', 'width_in'],
+                      required: ['area', 'width_in'],
+                      description: 'Send exactly one of `artwork_url` or `file_id`.',
                       additionalProperties: false,
                       properties: {
                         area: { type: 'string', description: 'Print area key, e.g. "front".' },
                         artwork_url: { type: 'string', format: 'uri' },
+                        file_id: { type: 'string', description: 'A file registered with POST /files.' },
+                        rotation_deg: { type: 'number', minimum: -180, maximum: 180, description: 'Clockwise, about the artwork centre. The rotated box must fit the area.' },
                         width_in: { type: 'number', exclusiveMinimum: 0 },
                         height_in: { type: 'number', exclusiveMinimum: 0, description: 'Optional for images (derived from the file); required for PDF.' },
                         left_in: { type: 'number', minimum: 0, description: 'Default: centred.' },
@@ -432,11 +663,6 @@ export function buildOpenApi(serverUrl) {
                   color: { type: 'string' },
                   artwork_url: { type: 'string', format: 'uri', description: 'https URL of print-ready artwork. Overrides mapped/listing artwork.' },
                 },
-              },
-            },
-            notes: { type: 'string', maxLength: 1000 },
-            metadata: ref('Metadata'),
-          },
         },
         Order: {
           type: 'object',
@@ -449,29 +675,227 @@ export function buildOpenApi(serverUrl) {
             test: { type: 'boolean' },
             customer: Customer,
             shipping_address: Address,
-            items: {
+            items: { type: 'array', items: ref('OrderItem') },
+            cancelled_items: {
               type: 'array',
-              items: { type: 'object', properties: { sku: { type: 'string' }, name: { type: 'string' }, quantity: { type: 'integer' }, size: { type: ['string', 'null'] }, color: { type: ['string', 'null'] }, unit_price: { type: 'number' }, image_url: { type: ['string', 'null'] }, artwork_url: { type: ['string', 'null'] } } },
+              description: 'Lines cancelled individually.',
+              items: { type: 'object', properties: { id: { type: ['string', 'null'] }, reference: { type: ['string', 'null'] }, sku: { type: 'string' }, name: { type: 'string' }, quantity: { type: 'integer' }, size: { type: ['string', 'null'] }, color: { type: ['string', 'null'] }, reason: { type: ['string', 'null'] }, cancelled_at: { type: ['string', 'null'], format: 'date-time' } } },
             },
-            amounts: { type: 'object', properties: { currency: { const: 'INR' }, subtotal: { type: 'number' }, shipping: { type: 'number' }, tax: { type: 'number' }, total: { type: 'number' } } },
-            tracking: { type: ['object', 'null'], properties: { courier: { type: ['string', 'null'] }, awb: { type: ['string', 'null'] }, url: { type: ['string', 'null'] } } },
+            shipping_method: { type: 'string', enum: ['standard', 'express'] },
+            shipments: { type: 'array', items: ref('Shipment'), description: 'One entry per parcel (today one per order).' },
+            estimated_ship_date: { type: ['string', 'null'], format: 'date-time', description: 'While open: when we expect to dispatch (production time, or a date set by our team).' },
+            estimated_delivery_date: { type: ['string', 'null'], format: 'date-time', description: 'Courier ETA once shipped, when known.' },
+            replacement_of: { type: ['string', 'null'], description: 'For a replacement order: the id of the order it replaces.' },
+            amounts: ref('Amounts'),
+            tracking: {
+              type: ['object', 'null'],
+              properties: {
+                courier: { type: ['string', 'null'] },
+                awb: { type: ['string', 'null'] },
+                url: { type: ['string', 'null'] },
+                status: { type: ['string', 'null'], description: 'pending, shipped, in_transit, out_for_delivery, delivered, delayed, rto, lost, damaged' },
+                estimated_delivery: { type: ['string', 'null'], format: 'date-time' },
+                events: { type: 'array', items: ref('TrackingEvent') },
+              },
+            },
             notes: { type: ['string', 'null'] },
             metadata: ref('Metadata'),
             created_at: { type: 'string', format: 'date-time' },
             updated_at: { type: 'string', format: 'date-time' },
           },
         },
-        Product: {
+        OrderItem: {
           type: 'object',
           properties: {
+            id: { type: ['string', 'null'], description: 'Line id (null on quotes). Use it to cancel a single line.' },
+            reference: { type: ['string', 'null'], description: 'Your line reference, if you sent one.' },
+            requested: {
+              type: ['object', 'null'],
+              description: 'What you sent for this line, so any difference from what is produced is visible.',
+              properties: { sku: { type: ['string', 'null'] }, product_id: { type: ['string', 'null'] }, variant_id: { type: ['string', 'null'] }, size: { type: ['string', 'null'] }, color: { type: ['string', 'null'] } },
+            },
+            sku: { type: 'string', description: 'The ShelfMerch SKU that will be produced (your SKU is resolved to it).' },
+            product_id: { type: ['string', 'null'], description: 'Catalog product id.' },
+            name: { type: 'string' },
+            quantity: { type: 'integer' },
+            size: { type: ['string', 'null'] },
+            color: { type: ['string', 'null'] },
+            unit_price: { type: 'number', description: 'GST-inclusive.' },
+            image_url: { type: ['string', 'null'] },
+            artwork_url: { type: ['string', 'null'] },
+            print_areas: { type: 'array', items: ref('PrintPlacement'), description: 'Placements you sent; empty when none.' },
+          },
+        },
+        Amounts: {
+          type: 'object',
+          description: 'Prices include GST. `tax` (added on top) is 0; the GST inside the total is `tax_included`.',
+          properties: {
+            currency: { const: 'INR' },
+            subtotal: { type: 'number' },
+            shipping: { type: 'number' },
+            tax: { type: 'number', deprecated: true, description: 'Always 0 (prices are GST-inclusive). Use tax_included.' },
+            tax_inclusive: { const: true },
+            tax_included: { type: ['number', 'null'], description: 'GST contained in the total (null for orders created before this field existed).' },
+            taxable_amount: { type: ['number', 'null'], description: 'Total excluding GST.' },
+            total: { type: 'number' },
+          },
+        },
+        File: {
+          type: 'object',
+          properties: {
+            object: { const: 'file' },
+            id: { type: 'string' },
+            url: { type: 'string' },
+            filename: { type: ['string', 'null'] },
+            format: { type: 'string', enum: ['png', 'jpeg', 'webp', 'gif', 'pdf'] },
+            width_px: { type: ['integer', 'null'] },
+            height_px: { type: ['integer', 'null'] },
+            size_bytes: { type: ['integer', 'null'] },
+            source: { type: 'string', enum: ['upload', 'url'] },
+            created_at: { type: 'string', format: 'date-time' },
+          },
+        },
+        TrackingEvent: {
+          type: 'object',
+          properties: { status: { type: 'string' }, description: { type: ['string', 'null'] }, location: { type: ['string', 'null'] }, at: { type: ['string', 'null'], format: 'date-time' } },
+        },
+        Shipment: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            courier: { type: ['string', 'null'] },
+            awb: { type: ['string', 'null'] },
+            url: { type: ['string', 'null'] },
+            status: { type: 'string' },
+            estimated_delivery: { type: ['string', 'null'], format: 'date-time' },
+            delivered_at: { type: ['string', 'null'], format: 'date-time' },
+            events: { type: 'array', items: ref('TrackingEvent'), description: 'Newest first.' },
+          },
+        },
+        AddressValidation: {
+          type: 'object',
+          properties: {
+            object: { const: 'address_validation' },
+            pincode: { type: 'string' },
+            checked: { type: 'boolean', description: 'false: the check could not be made (non-IN address, or courier unavailable).' },
+            serviceable: { type: ['boolean', 'null'] },
+            city: { type: ['string', 'null'] },
+            state: { type: ['string', 'null'] },
+            district: { type: ['string', 'null'] },
+            matches: { type: ['boolean', 'null'], description: 'Whether the city you sent matches the pincode (a hint).' },
+          },
+        },
+        Quote: {
+          type: 'object',
+          properties: {
+            object: { const: 'quote' },
+            test: { type: 'boolean' },
+            shipping_method: { type: 'string', enum: ['standard', 'express'] },
+            items: { type: 'array', items: ref('OrderItem') },
+            amounts: ref('Amounts'),
+            estimated_ship_date: { type: ['string', 'null'], format: 'date-time' },
+          },
+        },
+        OrderBulkResult: {
+          type: 'object',
+          properties: {
+            object: { const: 'order_bulk_result' },
+            summary: { type: 'object', properties: { created: { type: 'integer' }, exists: { type: 'integer' }, failed: { type: 'integer' } } },
+            data: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  index: { type: 'integer' },
+                  external_id: { type: 'string' },
+                  result: { type: 'string', enum: ['created', 'exists', 'failed'] },
+                  order: ref('Order'),
+                  order_id: { type: ['string', 'null'], description: 'For `exists`: the existing order.' },
+                  error: { type: 'object', properties: { code: { type: 'string' }, message: { type: 'string' }, param: { type: ['string', 'null'] }, details: { type: ['array', 'null'], items: { type: 'object', properties: { param: { type: 'string' }, code: { type: 'string' }, message: { type: 'string' } } } } } },
+                },
+              },
+            },
+          },
+        },
+        OrderIssue: {
+          type: 'object',
+          properties: {
+            object: { const: 'order_issue' },
+            id: { type: 'string' },
+            order_id: { type: 'string' },
+            type: { type: 'string' },
+            status: { type: 'string' },
+            created_at: { type: 'string', format: 'date-time' },
+          },
+        },
+        PrintPlacement: {
+          type: 'object',
+          properties: {
+            area: { type: 'string' },
+            artwork_url: { type: ['string', 'null'] },
+            file_id: { type: ['string', 'null'] },
+            rotation_deg: { type: 'number' },
+            width_in: { type: 'number' },
+            height_in: { type: 'number' },
+            left_in: { type: 'number' },
+            top_in: { type: 'number' },
+            effective_dpi: { type: ['integer', 'null'], description: 'Artwork pixels ÷ printed inches. null for PDF.' },
+            low_resolution: { type: 'boolean', description: 'true under 150 DPI: accepted, but prints soft.' },
+          },
+        },
+        Product: {
+          type: 'object',
+          description: 'Something this key can order (`items[].sku`). For the full catalog use GET /catalog/products.',
+          properties: {
             object: { const: 'product' },
-            sku: { type: 'string' },
+            product_id: { type: 'string', description: 'Catalog product id — same as GET /catalog/products.' },
+            sku: { type: 'string', description: 'What to send as items[].sku.' },
+            catalog_sku: { type: 'string' },
             type: { type: 'string', enum: ['listing', 'mapped', 'catalog'] },
             name: { type: 'string' },
+            collection: { type: 'string', description: 'Listings only.' },
+            has_artwork: { type: 'boolean', description: 'Listings only.' },
             image_url: { type: ['string', 'null'] },
             unit_price: { type: 'number' },
             currency: { const: 'INR' },
-            variants: { type: 'array', items: { type: 'object', properties: { sku: { type: ['string', 'null'] }, size: { type: ['string', 'null'] }, color: { type: ['string', 'null'] }, unit_price: { type: 'number' } } } },
+            fixed_variant: { type: 'object', description: 'Mapped SKUs that pin a variant.', properties: { size: { type: ['string', 'null'] }, color: { type: ['string', 'null'] } } },
+            variants: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: ['string', 'null'], description: 'Variant id — usable as variant_id.' },
+                  sku: { type: ['string', 'null'] },
+                  size: { type: ['string', 'null'] },
+                  color: { type: ['string', 'null'] },
+                  unit_price: { type: 'number' },
+                },
+              },
+            },
+          },
+        },
+        Status: {
+          type: 'object',
+          properties: {
+            object: { const: 'status' },
+            status: { type: 'string', enum: ['operational', 'degraded'] },
+            components: {
+              type: 'object',
+              properties: {
+                api: { type: 'string', enum: ['operational'] },
+                webhooks: { type: 'string', enum: ['operational', 'degraded', 'unknown'], description: 'degraded = webhook deliveries are delayed; use GET /events to catch up.' },
+              },
+            },
+            checked_at: { type: 'string', format: 'date-time' },
+          },
+        },
+        CustomerRedaction: {
+          type: 'object',
+          properties: {
+            object: { const: 'customer_redaction' },
+            redacted_orders: { type: 'integer' },
+            open_orders: { type: 'integer', description: 'Orders still in progress for this email; not redacted yet.' },
+            redacted_at: { type: 'string', format: 'date-time' },
           },
         },
         Event: {
@@ -482,7 +906,13 @@ export function buildOpenApi(serverUrl) {
             type: { type: 'string', enum: WEBHOOK_EVENT_TYPES },
             livemode: { type: 'boolean' },
             created_at: { type: 'string', format: 'date-time' },
-            data: { type: 'object', properties: { object: ref('Order') } },
+            data: {
+              type: 'object',
+              properties: {
+                object: { oneOf: [ref('Order'), ref('CatalogProduct')], description: '`order.*` events carry an Order; `catalog.product.*` events a CatalogProduct.' },
+                previous_attributes: { type: ['object', 'null'], description: 'Catalog events: the values before the change.', additionalProperties: true },
+              },
+            },
           },
         },
         Error: {

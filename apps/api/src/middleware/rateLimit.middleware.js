@@ -27,6 +27,7 @@ export function rateLimit(scopes) {
       res.set('Retry-After', String(result.retryAfterSec));
       res.set('X-RateLimit-Limit', String(result.limit));
       res.set('X-RateLimit-Remaining', '0');
+      res.set('X-RateLimit-Reset', String(result.retryAfterSec));
       return next(
         new ApiError(429, 'Too many requests — try again later', 'RATE_LIMITED', {
           retryAfterSec: result.retryAfterSec,
@@ -35,7 +36,10 @@ export function rateLimit(scopes) {
     }
 
     if (result.remaining !== undefined) {
+      res.set('X-RateLimit-Limit', String(result.limit));
       res.set('X-RateLimit-Remaining', String(result.remaining));
+      // Seconds until the current window resets (absent when the limiter is unavailable).
+      if (result.resetSec) res.set('X-RateLimit-Reset', String(result.resetSec));
     }
     next();
   };

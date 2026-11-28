@@ -263,6 +263,7 @@ export function OrderFulfillmentView({
                         </div>
                       ) : null}
                     </div>
+                    <RequestedMismatch item={item} variant={variant} />
 
                     {/* Asset strip + print spec */}
                     <div style={{ padding: 18 }}>
@@ -345,5 +346,29 @@ export function OrderFulfillmentView({
         </>
       )}
     </>
+  );
+}
+
+/**
+ * Public-API orders: flag when what the client sent (size/colour) differs from what will be produced,
+ * so ops can check before approving.
+ */
+function RequestedMismatch({
+  item,
+  variant,
+}: {
+  item: { sku?: string; requested?: { sku?: string; size?: string; color?: string } | null };
+  variant?: { size?: string; color?: string } | null;
+}) {
+  const req = item.requested;
+  const norm = (v?: string) => String(v ?? "").trim().toLowerCase().replace(/^2x/, "xx");
+  const colorDiffers = Boolean(req?.color) && norm(req?.color) !== norm(variant?.color);
+  const sizeDiffers = Boolean(req?.size) && Boolean(variant?.size) && norm(req?.size) !== norm(variant?.size);
+  if (!req || (!colorDiffers && !sizeDiffers)) return null;
+  return (
+    <p style={{ margin: 0, padding: "8px 18px", fontSize: 12.5, color: "var(--danger)", borderBottom: "1px solid var(--line)" }}>
+      Client sent: {[req.sku, req.size, req.color].filter(Boolean).join(" · ")} — producing{" "}
+      {[item.sku, variant?.size, variant?.color].filter(Boolean).join(" · ")}. Check before approving.
+    </p>
   );
 }

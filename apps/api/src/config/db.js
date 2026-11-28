@@ -1,12 +1,20 @@
 import mongoose from 'mongoose';
 import { env } from './env.js';
 import { logger } from './logger.js';
+import { appEnv, assertDatabaseAllowed } from './deployment.js';
 
 mongoose.set('strictQuery', true);
 
 export async function connectDb(uri = env.MONGODB_URI) {
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 10_000 });
-  logger.info({ db: mongoose.connection.name }, 'MongoDB connected');
+  try {
+    // A local process must not write into a shared (staging/production) database by accident.
+    assertDatabaseAllowed(mongoose.connection.name);
+  } catch (err) {
+    await mongoose.disconnect();
+    throw err;
+  }
+  logger.info({ db: mongoose.connection.name, appEnv: appEnv() }, 'MongoDB connected');
   // Drop the old tenantId+email unique index (no deletedAt filter) and apply the
   // partial unique index so soft-deleted contacts do not block re-add/import.
   try {

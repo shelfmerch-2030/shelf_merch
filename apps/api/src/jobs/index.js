@@ -20,7 +20,7 @@ async function main() {
     await startScheduledCampaignWorker(),
     startMergeHrisSyncWorker(),
     await startSeoGrowthWorker(),
-    startWebhookDeliveryWorker(),
+    startWebhookDeliveryWorker({ label: 'worker' }),
   ];
   logger.info(
     'Background workers running (csv-import, shopify-import, notifications, analytics, scheduled-campaigns, merge-hris-sync, seo-growth, webhook-delivery)',

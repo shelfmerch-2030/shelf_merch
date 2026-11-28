@@ -321,6 +321,11 @@ export async function updateOrderStatus({ tenantId, user, orderId, status, note,
   await assertOrderFulfillmentTransition(order, status);
   transitionState('order', order, status, { userId: user.userId }, note);
   if (trackingNumber) order.trackingNumber = trackingNumber;
+  // A cancelled order gives back the physical stock it took (public-API orders track this per line).
+  if (status === 'cancelled' && priorStatus !== 'cancelled') {
+    const { restoreStock } = await import('../publicApi/orderStock.js');
+    await restoreStock(order, order.items, { reason: `Order ${order.orderNumber} cancelled` });
+  }
   await order.save();
   const becameShipped = priorStatus !== 'shipped' && order.status === 'shipped';
   scheduleOrderDispatchedSlackNotification(order, becameShipped);

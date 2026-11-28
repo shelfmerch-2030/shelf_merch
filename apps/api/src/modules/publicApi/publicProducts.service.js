@@ -3,11 +3,14 @@ import { Collection } from '../collections/collection.model.js';
 import { SkuMapping } from '../orderSources/skuMapping.model.js';
 import { listingKey } from '../shops/listingKeys.js';
 import { resolveBrandedListingSnapshot } from '../storefront/brandedShopProducts.js';
+import { cursorOf, decodeOpaque, encodeOpaque, invalidCursor, limitOf, listResponse } from './pagination.js';
 
 function variantsOf(product) {
   return (product.variants ?? [])
     .filter((v) => v.enabled !== false)
     .map((v) => ({
+      // Same id as variants[].id on GET /catalog/products — usable as variant_id when ordering.
+      id: v._id ? String(v._id) : null,
       sku: v.sku || null,
       size: v.size || null,
       color: v.color || null,
@@ -18,6 +21,8 @@ function variantsOf(product) {
 function base(product) {
   return {
     object: 'product',
+    // Same id as GET /catalog/products — usable as product_id when ordering.
+    product_id: String(product._id),
     catalog_sku: product.sku,
     unit_price: product.basePriceInr,
     currency: 'INR',
@@ -29,28 +34,32 @@ function base(product) {
  * GET /products — what this tenant can put in `items[].sku`:
  *   type=listing — its branded designs (collection × product), with artwork baked in
  *   type=mapped  — its own SKUs mapped to ShelfMerch products (tenant-wide mappings)
- *   type=catalog — the active ShelfMerch catalog (paged; plain blanks, send artwork_url)
+ *   type=catalog — DEPRECATED: the active ShelfMerch catalog. Use GET /catalog/products instead.
  * Default (no type): listings + mapped.
  */
 export async function listApiProducts({ apiKey, query }) {
   const tenantId = apiKey.tenantId;
   if (query.type === 'catalog') {
-    // Coerce: query values may arrive as raw strings (Express 5 req.query).
-    const page = Math.max(1, Number(query.page) || 1);
-    const limit = Math.min(100, Math.max(1, Number(query.limit) || 50));
+    const limit = limitOf(query, { fallback: 50, max: 100 });
+    // Position: an opaque cursor ("o:<offset>"), or the deprecated ?page.
+    let offset = (Math.max(1, Number(query.page) || 1) - 1) * limit;
+    const cur = cursorOf(query);
+    if (cur.value) {
+      const m = /^o:(\d+)$/.exec(decodeOpaque(cur.value));
+      if (!m) throw invalidCursor(cur.param);
+      offset = Number(m[1]);
+    }
     const filter = { status: 'active' };
     const [rows, total] = await Promise.all([
-      CatalogProduct.find(filter).sort({ name: 1 }).skip((page - 1) * limit).limit(limit)
+      CatalogProduct.find(filter).sort({ name: 1, _id: 1 }).skip(offset).limit(limit)
         .select('sku name basePriceInr variants primaryImageUrl imageUrls').lean(),
       CatalogProduct.countDocuments(filter),
     ]);
-    return {
-      object: 'list',
-      data: rows.map((p) => ({ ...base(p), sku: p.sku, type: 'catalog', name: p.name, image_url: p.primaryImageUrl || p.imageUrls?.[0] || null })),
-      has_more: page * limit < total,
-      page,
-      total,
-    };
+    const hasMore = offset + rows.length < total;
+    return listResponse(
+      rows.map((p) => ({ ...base(p), sku: p.sku, type: 'catalog', name: p.name, image_url: p.primaryImageUrl || p.imageUrls?.[0] || null })),
+      { hasMore, nextCursor: encodeOpaque(`o:${offset + rows.length}`), page: Math.floor(offset / limit) + 1, total },
+    );
   }
 
   const data = [];
@@ -104,5 +113,5 @@ export async function listApiProducts({ apiKey, query }) {
       });
     }
   }
-  return { object: 'list', data, has_more: false };
+  return listResponse(data);
 }

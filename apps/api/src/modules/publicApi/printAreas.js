@@ -164,12 +164,19 @@ export function buildPlacements({ product, printAreas, artworkInfoByUrl, paramPr
 
     const leftIn = req.left_in != null ? Number(req.left_in) : round((area.widthIn - widthIn) / 2);
     const topIn = req.top_in != null ? Number(req.top_in) : round((area.heightIn - heightIn) / 2);
-    if (leftIn < -FIT_TOLERANCE_IN || topIn < -FIT_TOLERANCE_IN || leftIn + widthIn > area.widthIn + FIT_TOLERANCE_IN || topIn + heightIn > area.heightIn + FIT_TOLERANCE_IN) {
+    // Rotation is about the artwork's centre; the rotated bounding box must fit the area.
+    const rotationDeg = Number(req.rotation_deg) || 0;
+    const rad = (rotationDeg * Math.PI) / 180;
+    const bw = Math.abs(widthIn * Math.cos(rad)) + Math.abs(heightIn * Math.sin(rad));
+    const bh = Math.abs(widthIn * Math.sin(rad)) + Math.abs(heightIn * Math.cos(rad));
+    const bl = leftIn + widthIn / 2 - bw / 2;
+    const bt = topIn + heightIn / 2 - bh / 2;
+    if (bl < -FIT_TOLERANCE_IN || bt < -FIT_TOLERANCE_IN || bl + bw > area.widthIn + FIT_TOLERANCE_IN || bt + bh > area.heightIn + FIT_TOLERANCE_IN) {
       return fail(
         j,
         null,
         'artwork_out_of_bounds',
-        `A ${widthIn}×${round(heightIn, 2)} in print at ${round(leftIn, 2)} in from left / ${round(topIn, 2)} in from top does not fit the ${area.label} area (${area.widthIn}×${area.heightIn} in)`,
+        `A ${widthIn}×${round(heightIn, 2)} in print at ${round(leftIn, 2)} in from left / ${round(topIn, 2)} in from top${rotationDeg ? ` rotated ${rotationDeg}°` : ''} does not fit the ${area.label} area (${area.widthIn}×${area.heightIn} in)`,
       );
     }
 
@@ -189,12 +196,13 @@ export function buildPlacements({ product, printAreas, artworkInfoByUrl, paramPr
     const pxPerInY = stage.h / area.heightIn;
     const cx = stage.x + (leftIn + widthIn / 2) * pxPerInX;
     const cy = stage.y + (topIn + heightIn / 2) * pxPerInY;
-    const pl = stagePixelsToArtworkPlacement(cx, cy, widthIn * pxPerInX, 0, stage);
+    const pl = stagePixelsToArtworkPlacement(cx, cy, widthIn * pxPerInX, rotationDeg, stage);
 
     placements.push({
       key: area.key,
       ...pl,
       artworkUrl: req.artwork_url,
+      fileId: req.file_id || undefined,
       widthIn: round(widthIn),
       heightIn: round(heightIn),
       leftIn: round(leftIn),
@@ -208,4 +216,47 @@ export function buildPlacements({ product, printAreas, artworkInfoByUrl, paramPr
     });
   });
   return { placements, errors };
+}
+
+/** Blank-product image for a view (front/back/left/right). Production masks are internal and never exposed. */
+function viewImage(product, key) {
+  const k = String(key || '').toLowerCase();
+  const pick = (...urls) => urls.find(Boolean) || null;
+  if (k.includes('back')) return pick(product.baseBackImageUrl);
+  if (k.includes('left')) return pick(product.baseLeftImageUrl);
+  if (k.includes('right')) return pick(product.baseRightImageUrl);
+  return pick(product.baseImageUrl, product.primaryImageUrl);
+}
+
+/**
+ * Mockup template: where each print area sits on the product, in inches within the product's physical
+ * frame for that view. The view image shows that frame scaled to fit ("contain") and centred, so a
+ * client can composite artwork onto any rendering: ppi = min(imageW / frame.width, imageH / frame.height),
+ * offset = ((imageW - frame.width·ppi) / 2, (imageH - frame.height·ppi) / 2).
+ */
+export function serializeMockupTemplate(product) {
+  const areas = publicPrintAreas(product);
+  if (!areas.length) return null;
+  const views = new Map();
+  for (const a of areas) {
+    const view = String(a.key).toLowerCase().includes('back') ? 'back' : String(a.key).toLowerCase().includes('left') ? 'left' : String(a.key).toLowerCase().includes('right') ? 'right' : 'front';
+    if (!views.has(view)) {
+      views.set(view, {
+        view,
+        image_url: viewImage(product, view),
+        frame_in: { width: a.phys.width, height: a.phys.height },
+        fit: 'contain',
+        areas: [],
+      });
+    }
+    views.get(view).areas.push({
+      key: a.key,
+      x_in: a.ph.xIn,
+      y_in: a.ph.yIn,
+      width_in: a.widthIn,
+      height_in: a.heightIn,
+      rotation_deg: a.ph.rotationDeg || 0,
+    });
+  }
+  return { views: [...views.values()] };
 }

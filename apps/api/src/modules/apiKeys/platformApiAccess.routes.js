@@ -9,8 +9,10 @@ import { validate } from '../../middleware/validate.middleware.js';
 import { writeAudit } from '../../services/audit.service.js';
 import { objectId } from '../users/users.validation.js';
 import { Order } from '../orders/order.model.js';
-import { ApiKey } from './apiKey.model.js';
-import { listApiKeys, revokeApiKey } from './apiKeys.service.js';
+import { Tenant } from '../tenants/tenant.model.js';
+import { API_KEY_MODES, API_KEY_SCOPES, ApiKey } from './apiKey.model.js';
+import { createApiKey, listApiKeys, revokeApiKey } from './apiKeys.service.js';
+import { requestStatsByKey } from './apiRequestLog.service.js';
 import { WebhookEndpoint } from '../webhooks/webhook.models.js';
 import { listEndpoints } from '../webhooks/webhooks.service.js';
 import { ImportedProduct } from '../catalogSync/catalogSync.models.js';
@@ -30,13 +32,39 @@ platformApiAccessRouter.get(
   asyncHandler(async (req, res) => {
     const tenantId = req.query.tenantId;
     const since = new Date(Date.now() - 30 * 24 * 3600 * 1000);
-    const [keys, endpoints, orders30d, importedProducts] = await Promise.all([
+    const [keys, endpoints, orders30d, importedProducts, stats] = await Promise.all([
       listApiKeys({ tenantId, includeRevoked: true }),
       listEndpoints({ tenantId }),
       Order.countDocuments({ tenantId, source: 'api', testMode: false, createdAt: { $gte: since } }),
       ImportedProduct.countDocuments({ tenantId, removedAt: null }),
+      requestStatsByKey({ tenantId }),
     ]);
-    res.json({ keys, endpoints, liveApiOrdersLast30Days: orders30d, importedProducts });
+    // requestStats: per key over the last 24 hours (requests, 4xx, 5xx, error rate %, p95 ms).
+    res.json({ keys, endpoints, liveApiOrdersLast30Days: orders30d, importedProducts, requestStats: stats.byKey });
+  }),
+);
+
+// Ops-issued key (e.g. onboarding a client without a dashboard login). The token is shown once and audited.
+platformApiAccessRouter.post(
+  '/keys',
+  platformArea('tenants', 'write'),
+  validate({
+    body: z.object({
+      tenantId: objectId,
+      name: z.string().trim().min(1).max(80),
+      mode: z.enum(API_KEY_MODES),
+      scopes: z.array(z.enum(API_KEY_SCOPES)).min(1).optional(),
+      expiresAt: z.coerce.date().refine((d) => d > new Date(), 'Expiry must be in the future').optional(),
+    }),
+  }),
+  asyncHandler(async (req, res) => {
+    const tenant = await Tenant.findOne({ _id: req.body.tenantId }).select('status').lean();
+    if (!tenant) throw new NotFoundError('Tenant not found');
+    const { tenantId, ...rest } = req.body;
+    const result = await createApiKey({ tenantId, userId: req.user.userId, ...rest });
+    writeAudit({ req, tenantId, action: 'api_key.create_by_platform', entityType: 'ApiKey', entityId: result.apiKey.id, after: { name: result.apiKey.name, mode: result.apiKey.mode, scopes: result.apiKey.scopes } });
+    res.set('Cache-Control', 'no-store');
+    res.status(201).json(result);
   }),
 );
 

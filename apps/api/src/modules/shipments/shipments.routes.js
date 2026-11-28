@@ -24,7 +24,7 @@ const shipmentsWrite = platformArea('shipments', 'write');
 router.get('/', shipmentsRead, validate({ query: listShipmentsQuery }), asyncHandler(controller.list));
 router.post('/', shipmentsWrite, validate({ body: createShipmentSchema }), asyncHandler(controller.create));
 router.post('/bulk-awb', shipmentsWrite, validate({ body: bulkAwbSchema }), asyncHandler(controller.bulkAwb));
-// TODO: Shiprocket/Delhivery webhook integration (post-MVP) — manual events for now.
+// Delhivery shipments are also updated automatically by the tracking sync job (trackingSync.service.js).
 router.post(
   '/:id/events',
   shipmentsWrite,
@@ -36,6 +36,12 @@ router.patch(
   shipmentsWrite,
   validate({ params: shipmentIdParam, body: updateShipmentSchema }),
   asyncHandler(controller.update),
+);
+router.post(
+  '/:id/cancel',
+  shipmentsWrite,
+  validate({ params: shipmentIdParam }),
+  asyncHandler(controller.cancel),
 );
 router.post(
   '/:id/resend-tracking',

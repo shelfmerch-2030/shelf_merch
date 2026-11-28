@@ -3,6 +3,7 @@ import { Collection } from '../collections/collection.model.js';
 import { parseListingKey } from '../shops/listingKeys.js';
 import { resolveBrandedListingSnapshot } from '../storefront/brandedShopProducts.js';
 import { SkuMapping } from '../orderSources/skuMapping.model.js';
+import { gstProfileForCategory, priceFor } from '../../services/pricing.service.js';
 
 /**
  * Turn client order lines into ShelfMerch Order items (full product snapshot).
@@ -241,7 +242,18 @@ export async function resolveLineItems({ tenantId, connectionId = null, lines, r
         color: catalogVariant?.color || variantHint.color || undefined,
       },
       qty,
-      unitPriceInr: mapping?.unitPriceInr ?? catalogVariant?.priceOverrideInr ?? product.basePriceInr,
+      unitPriceInr: priceFor({ tenantId, product, variant: catalogVariant, mapping }),
+      taxProfile: gstProfileForCategory(product.category),
+      productionDays: Number(product.productionDays) || undefined,
+      reference: line.reference || undefined,
+      // What the client sent, so a mismatch with what is produced is visible.
+      requested: {
+        sku: sku || undefined,
+        productId: line.productId ? String(line.productId) : undefined,
+        variantId: line.variantId ? String(line.variantId) : undefined,
+        size: line.variant?.size || undefined,
+        color: line.variant?.color || undefined,
+      },
       costPriceInr: product.costPriceInr ?? 0,
       gstRate: product.gstRate ?? 18,
       hsnCode: product.hsnCode ?? '',

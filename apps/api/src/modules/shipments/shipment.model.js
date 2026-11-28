@@ -36,8 +36,13 @@ const shipmentSchema = new mongoose.Schema(
         location: { type: String, default: '' },
         note: { type: String, default: '' },
         at: { type: Date, default: Date.now },
+        /** Courier scan identity (tracking sync) — the same scan is never recorded twice. */
+        providerEventId: { type: String, default: undefined },
       },
     ],
+    /** Courier's own latest status text (e.g. Delhivery "In Transit"), and when we last asked. */
+    providerStatus: { type: String, default: '' },
+    lastSyncedAt: { type: Date, default: null },
   },
   { timestamps: true },
 );
@@ -45,5 +50,7 @@ const shipmentSchema = new mongoose.Schema(
 shipmentSchema.plugin(tenantScopePlugin);
 shipmentSchema.plugin(softDeletePlugin);
 shipmentSchema.index({ tenantId: 1, status: 1 });
+// One live shipment per order: makes concurrent "request shipment" calls safe (no double AWB booking).
+shipmentSchema.index({ orderId: 1 }, { unique: true, partialFilterExpression: { deletedAt: { $type: 'null' } }, name: 'one_live_shipment_per_order' });
 
 export const Shipment = mongoose.model('Shipment', shipmentSchema);

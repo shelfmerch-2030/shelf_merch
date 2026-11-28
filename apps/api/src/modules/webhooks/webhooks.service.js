@@ -9,7 +9,7 @@ import { Shipment } from '../shipments/shipment.model.js';
 import { serializePublicOrder } from '../publicApi/publicOrder.serializer.js';
 import { WebhookDelivery, WebhookEndpoint, WebhookEvent, publicEndpoint } from './webhook.models.js';
 import {
-  CATALOG_EVENT_TYPES,
+  OPT_IN_EVENT_TYPES,
   DELIVERY_LOCK_MS,
   DELIVERY_TIMEOUT_MS,
   DISABLE_AFTER_MS,
@@ -60,7 +60,7 @@ async function enqueue(deliveryId, delayMs = 0) {
 /** Create the event + one delivery per subscribed endpoint, then queue them. */
 async function fanOut({ tenantId, mode, type, orderId = null, data, endpointFilter = {} }) {
   const endpoints = await WebhookEndpoint.find({ tenantId, mode, enabled: true, ...endpointFilter }).lean();
-  const optIn = CATALOG_EVENT_TYPES.includes(type); // catalog events need an explicit subscription
+  const optIn = OPT_IN_EVENT_TYPES.includes(type); // catalog/tracking events need an explicit subscription
   const subscribed = endpoints.filter(
     (e) => type === WEBHOOK_TEST_EVENT || (!optIn && !e.events?.length) || e.events?.includes(type),
   );
@@ -85,7 +85,8 @@ export async function emitOrderEvent({ tenantId, orderId, type }) {
   const order = await Order.findOne({ _id: orderId, tenantId }).lean();
   if (!order || order.source !== 'api') return null;
   const target = type.replace(/^order\./, '');
-  if (!['received', 'updated'].includes(target) && !(order.statusHistory ?? []).some((h) => publicStatus(h.status) === target)) {
+  const always = ['received', 'updated', 'tracking_updated', 'delivery_failed'];
+  if (!always.includes(target) && !(order.statusHistory ?? []).some((h) => publicStatus(h.status) === target)) {
     return null;
   }
   const shipment = await Shipment.findOne({ orderId: order._id, tenantId }).lean();

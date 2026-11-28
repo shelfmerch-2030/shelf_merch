@@ -2,6 +2,12 @@ import mongoose from 'mongoose';
 import { tenantScopePlugin } from '../../plugins/tenantScope.plugin.js';
 
 export const API_KEY_MODES = ['live', 'test'];
+/**
+ * The API version a key was created on. Today there is one; recording it now lets dated versions be
+ * introduced later (keys keep the behaviour they were built against) without a migration.
+ */
+export const CURRENT_API_VERSION = '2026-11-28';
+export const MAX_ALLOWED_IPS = 20;
 export const API_KEY_SCOPES = [
   'orders:read',
   'orders:write',
@@ -28,6 +34,11 @@ const apiKeySchema = new mongoose.Schema(
     createdByUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     lastUsedAt: { type: Date, default: null },
     expiresAt: { type: Date, default: null },
+    /** IPs / CIDR ranges allowed to use this key; empty = any. */
+    allowedIps: { type: [String], default: () => [] },
+    apiVersion: { type: String, default: CURRENT_API_VERSION },
+    /** Set on a key created by rolling another one. */
+    rolledFromId: { type: mongoose.Schema.Types.ObjectId, ref: 'ApiKey', default: null },
     revokedAt: { type: Date, default: null },
     revokedByUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
@@ -50,6 +61,9 @@ export function publicApiKey(doc) {
     mode: k.mode,
     prefix: keyPrefix(k),
     scopes: k.scopes,
+    allowedIps: k.allowedIps ?? [],
+    apiVersion: k.apiVersion ?? CURRENT_API_VERSION,
+    rolledFromId: k.rolledFromId ? String(k.rolledFromId) : null,
     lastUsedAt: k.lastUsedAt,
     expiresAt: k.expiresAt,
     revokedAt: k.revokedAt,

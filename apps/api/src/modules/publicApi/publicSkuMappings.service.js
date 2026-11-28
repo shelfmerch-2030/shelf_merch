@@ -3,6 +3,7 @@ import { CatalogProduct } from '../catalog/catalogProduct.model.js';
 import { SkuMapping } from '../orderSources/skuMapping.model.js';
 import { pickCatalogVariant, sizeKey } from '../orders/orderItemResolver.js';
 import { PublicApiError } from './publicApi.errors.js';
+import { cursorOf, limitOf, listResponse } from './pagination.js';
 
 /**
  * Public API: the client's own SKUs → ShelfMerch products (tenant-wide mappings, the ones `items[].sku`
@@ -127,20 +128,21 @@ function toPublicError(error) {
 }
 
 export async function listSkuMappings({ tenantId, query }) {
-  const limit = Math.min(100, Math.max(1, Number(query.limit) || 50));
+  const limit = limitOf(query, { fallback: 50, max: 100 });
   const filter = tenantWide(tenantId);
-  if (query.starting_after) filter.externalSku = { $gt: String(query.starting_after) };
+  // The cursor is the last SKU on the previous page (mappings are ordered by SKU).
+  const cur = cursorOf(query);
+  if (cur.value) filter.externalSku = { $gt: cur.value };
   const rows = await SkuMapping.find(filter).sort({ externalSku: 1 }).limit(limit + 1).lean();
   const page = rows.slice(0, limit);
   const ids = [...new Set(page.map((r) => String(r.catalogProductId)))];
   const products = ids.length ? await CatalogProduct.find({ _id: { $in: ids } }).select('sku name').lean() : [];
   const byId = new Map(products.map((p) => [String(p._id), p]));
-  return {
-    object: 'list',
-    data: page.map((m) => serialize(m, byId.get(String(m.catalogProductId)))),
-    has_more: rows.length > limit,
-    next_cursor: rows.length > limit ? page[page.length - 1].externalSku : null,
-  };
+  const hasMore = rows.length > limit;
+  return listResponse(page.map((m) => serialize(m, byId.get(String(m.catalogProductId)))), {
+    hasMore,
+    nextCursor: hasMore ? page[page.length - 1].externalSku : null,
+  });
 }
 
 async function findOne(tenantId, sku) {

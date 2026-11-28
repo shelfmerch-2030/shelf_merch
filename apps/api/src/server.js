@@ -7,6 +7,8 @@ import { getOidcProvider } from './modules/oauth/createOidcProvider.js';
 import { mcpResourceUrl, oauthIssuer } from './modules/oauth/oauth.config.js';
 import { startScheduledCampaignWorker } from './jobs/scheduledCampaign.worker.js';
 import { startNotificationWorker } from './jobs/notification.worker.js';
+import { startWebhookDeliveryWorker } from './jobs/webhookDelivery.worker.js';
+import { startOpsWatch } from './services/opsWatch.service.js';
 import { ensureRedisReady } from './config/redis.js';
 import { ensureBuiltInPlatformTeam } from './modules/platform/team.service.js';
 
@@ -27,7 +29,12 @@ async function main() {
   // Ensure overdue scheduled sends are recovered even when the dedicated
   // worker process is not running (common in local / single-node deploys).
   const scheduleWorker = await startScheduledCampaignWorker();
-  const notificationWorker = (await ensureRedisReady()) ? startNotificationWorker() : null;
+  const redisReady = await ensureRedisReady();
+  const notificationWorker = redisReady ? startNotificationWorker() : null;
+  // Webhook deliveries must not depend on a separately started worker process: if nothing consumes
+  // the queue, clients silently stop receiving order events. Safe alongside `npm run worker`.
+  const webhookWorker = redisReady && env.API_RUNS_WEBHOOK_WORKER === 'true' ? startWebhookDeliveryWorker({ label: 'api' }) : null;
+  const stopOpsWatch = startOpsWatch();
 
   getOidcProvider();
   const app = createApp();
@@ -79,6 +86,8 @@ async function main() {
     server.close(async () => {
       await scheduleWorker.close();
       if (notificationWorker) await notificationWorker.close();
+      if (webhookWorker) await webhookWorker.close();
+      stopOpsWatch();
       await disconnectDb();
       process.exit(0);
     });

@@ -130,3 +130,31 @@ export async function notify(payload, { durableInvitation = false } = {}) {
     setImmediate(deliver);
   }
 }
+
+/** Platform roles that receive operational alerts (stuck webhooks, API error spikes, …). */
+export const OPS_ALERT_ROLES = ['platform_super_admin', 'platform_ops_admin'];
+
+/**
+ * Alert ShelfMerch's own operators (never tenants or their customers). In-app + email to every
+ * active super admin / ops admin. Never throws: alerts are best-effort from background checks.
+ */
+export async function notifyPlatformAdmins({ type = 'ops_alert', title, body = '', link = '' }) {
+  try {
+    const { RoleAssignment } = await import('../roles/roleAssignment.model.js');
+    const { User } = await import('../users/user.model.js');
+    const assignments = await RoleAssignment.find({ role: { $in: OPS_ALERT_ROLES }, scopeType: 'platform' })
+      .setOptions({ skipTenantGuard: true })
+      .select('userId')
+      .lean();
+    const userIds = [...new Set(assignments.map((a) => String(a.userId)))];
+    if (!userIds.length) return { notified: 0 };
+    const users = await User.find({ _id: { $in: userIds }, status: 'active' }).select('_id email').lean();
+    for (const u of users) {
+      await notify({ tenantId: null, userId: u._id, email: u.email || undefined, type, title, body, link });
+    }
+    return { notified: users.length };
+  } catch (err) {
+    logger.error({ err: err?.message, title }, 'Platform admin alert failed');
+    return { notified: 0 };
+  }
+}

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import net from 'node:net';
 import { ApiError, NotFoundError } from '../../utils/errors.js';
 import { resolveEncryptionKey } from '../../utils/tokenEncryption.js';
 import { ApiKey, publicApiKey } from './apiKey.model.js';
@@ -21,7 +22,7 @@ export function parseToken(token) {
 }
 
 /** Creates a key. Returns { apiKey (public), token } — the token is never retrievable again. */
-export async function createApiKey({ tenantId, name, mode, scopes, expiresAt = null, userId = null }) {
+export async function createApiKey({ tenantId, name, mode, scopes, expiresAt = null, allowedIps = [], userId = null, rolledFromId = null }) {
   const active = await ApiKey.countDocuments({ tenantId, revokedAt: null });
   if (active >= MAX_ACTIVE_KEYS) {
     throw new ApiError(422, `A workspace can have at most ${MAX_ACTIVE_KEYS} active API keys`, 'API_KEY_LIMIT');
@@ -37,6 +38,8 @@ export async function createApiKey({ tenantId, name, mode, scopes, expiresAt = n
     last4: secret.slice(-4),
     ...(scopes?.length ? { scopes } : {}),
     expiresAt,
+    allowedIps: normalizeAllowedIps(allowedIps),
+    rolledFromId,
     createdByUserId: userId,
   });
   return { apiKey: publicApiKey(doc), token: `smk_${mode}_${publicId}_${secret}` };
@@ -76,6 +79,80 @@ export async function revokeApiKey({ tenantId, apiKeyId, userId = null }) {
   );
   if (!doc) throw new NotFoundError('API key not found or already revoked');
   return publicApiKey(doc);
+}
+
+/**
+ * Roll a key: a new key with the same name, mode, scopes and IP allowlist. The old key keeps working for
+ * `overlapHours` (0 = revoked now) so the new one can be deployed without downtime.
+ * → { apiKey (new, public), token, previous (old, public) }
+ */
+export async function rollApiKey({ tenantId, apiKeyId, overlapHours = 24, userId = null, now = new Date() }) {
+  const old = await ApiKey.findOne({ _id: apiKeyId, tenantId, revokedAt: null });
+  if (!old || (old.expiresAt && old.expiresAt <= now)) throw new NotFoundError('API key not found, expired or revoked');
+  const created = await createApiKey({
+    tenantId,
+    name: old.name,
+    mode: old.mode,
+    scopes: old.scopes,
+    allowedIps: old.allowedIps,
+    userId,
+    rolledFromId: old._id,
+  });
+  const set = overlapHours > 0
+    ? { expiresAt: new Date(Math.min(old.expiresAt?.getTime() ?? Infinity, now.getTime() + overlapHours * 3600_000)) }
+    : { revokedAt: now, revokedByUserId: userId };
+  const previous = await ApiKey.findOneAndUpdate({ _id: old._id, tenantId }, { $set: set }, { returnDocument: 'after' });
+  return { ...created, previous: publicApiKey(previous) };
+}
+
+/** Rename a key or change its IP allowlist. */
+export async function updateApiKey({ tenantId, apiKeyId, patch }) {
+  const set = {};
+  if (patch.name !== undefined) set.name = patch.name;
+  if (patch.allowedIps !== undefined) set.allowedIps = normalizeAllowedIps(patch.allowedIps);
+  const doc = await ApiKey.findOneAndUpdate({ _id: apiKeyId, tenantId, revokedAt: null }, { $set: set }, { returnDocument: 'after' });
+  if (!doc) throw new NotFoundError('API key not found or revoked');
+  return publicApiKey(doc);
+}
+
+// ---- IP allowlist ----
+
+/** "1.2.3.4", "1.2.3.0/24", "2001:db8::/32" → { address, prefix, family } or null. */
+export function parseIpRange(entry) {
+  const [address, bits, extra] = String(entry ?? '').trim().split('/');
+  if (extra !== undefined) return null;
+  const family = net.isIP(address);
+  if (!family) return null;
+  const max = family === 4 ? 32 : 128;
+  const prefix = bits === undefined ? max : Number(bits);
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > max || (bits !== undefined && !/^\d+$/.test(bits))) return null;
+  return { address, prefix, family: family === 4 ? 'ipv4' : 'ipv6' };
+}
+
+export function normalizeAllowedIps(list = []) {
+  const out = [];
+  for (const raw of list) {
+    const r = parseIpRange(raw);
+    if (!r) throw new ApiError(422, `"${raw}" is not an IP address or CIDR range`, 'INVALID_IP_RANGE');
+    const max = r.family === 'ipv4' ? 32 : 128;
+    out.push(r.prefix === max ? r.address : `${r.address}/${r.prefix}`);
+  }
+  return [...new Set(out)];
+}
+
+/** Is `ip` inside any of the key's ranges? Empty list = any IP. IPv4-mapped IPv6 is treated as IPv4. */
+export function ipAllowed(ip, ranges = []) {
+  if (!ranges.length) return true;
+  let addr = String(ip ?? '');
+  if (addr.startsWith('::ffff:') && net.isIPv4(addr.slice(7))) addr = addr.slice(7);
+  const family = net.isIP(addr);
+  if (!family) return false;
+  const list = new net.BlockList();
+  for (const entry of ranges) {
+    const r = parseIpRange(entry);
+    if (r) list.addSubnet(r.address, r.prefix, r.family);
+  }
+  return list.check(addr, family === 4 ? 'ipv4' : 'ipv6');
 }
 
 /** Record use at most once a minute per key (avoids a write per request). */

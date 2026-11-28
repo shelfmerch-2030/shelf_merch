@@ -12,9 +12,16 @@ import * as orders from './publicOrders.service.js';
 import { listApiProducts } from './publicProducts.service.js';
 import * as skuMappings from './publicSkuMappings.service.js';
 import * as catalog from './publicCatalog.service.js';
+import * as apiFiles from './apiFiles.service.js';
+import { uploader } from '../../middleware/upload.middleware.js';
 import * as catalogImports from '../catalogSync/catalogImport.service.js';
 import { writeAudit } from '../../services/audit.service.js';
 import { buildOpenApi } from './openapi.js';
+import * as events from './publicEvents.service.js';
+import { redactCustomer } from './customerRedaction.service.js';
+import { logApiRequests } from '../apiKeys/apiRequestLog.service.js';
+import { CURRENT_API_VERSION } from '../apiKeys/apiKey.model.js';
+import { webhookHealth } from '../../services/opsWatch.service.js';
 
 /**
  * ShelfMerch public API v1 — /api/public/v1
@@ -36,7 +43,33 @@ publicApiRouter.get('/openapi.json', (req, res) => {
   res.json(buildOpenApi(`${origin}/api/public/v1`));
 });
 
+// Public status for status pages and client health checks (no key needed, no internals exposed).
+publicApiRouter.get(
+  '/status',
+  asyncHandler(async (_req, res) => {
+    let webhooks = 'operational';
+    try {
+      const h = await webhookHealth();
+      if (h.overdueDeliveries > 0 || h.worker === 'down') webhooks = 'degraded';
+    } catch {
+      webhooks = 'unknown';
+    }
+    res.set('Cache-Control', 'public, max-age=30');
+    res.json({
+      object: 'status',
+      status: webhooks === 'operational' ? 'operational' : 'degraded',
+      components: { api: 'operational', webhooks },
+      checked_at: new Date().toISOString(),
+    });
+  }),
+);
+
+publicApiRouter.use(logApiRequests);
 publicApiRouter.use(apiKeyAuth);
+publicApiRouter.use((req, res, next) => {
+  res.set('ShelfMerch-Version', req.apiKey.apiVersion || CURRENT_API_VERSION);
+  next();
+});
 publicApiRouter.use(
   rateLimit([
     // Per key: generous for normal checkout traffic, protects production from runaway loops.
@@ -45,6 +78,9 @@ publicApiRouter.use(
 );
 
 const str = (max) => z.string().trim().min(1).max(max);
+/** Pagination: `cursor` = next_cursor of the previous page. `starting_after` is a deprecated alias. */
+const cursorParam = z.string().trim().min(1).max(300).optional();
+const objectIdStr = z.string().regex(/^[a-f\d]{24}$/i, 'must be a catalog product id');
 const optStr = (max) => z.string().trim().max(max).optional();
 const orderId = z.object({ id: z.string().trim().min(1).max(40) });
 const metadata = z
@@ -62,15 +98,12 @@ const address = {
   country: optStr(56),
 };
 
-const createOrderBody = z.object({
-  external_id: z.string().trim().min(1).max(100).regex(/^[\w.:#/-]+$/, 'Use letters, digits and . _ : # / -'),
-  customer: z.object({ name: optStr(120), email: z.string().trim().email().max(200).optional(), phone: optStr(20) }).optional(),
-  shipping_address: z.object(address),
-  items: z
-    .array(
-      z.object({
+const orderLine = z
+      .object({
         // Exactly one of: sku (yours, a listing id or a ShelfMerch SKU), product_id (+ size/color), variant_id.
         sku: str(120).optional(),
+        // Your own line reference, echoed back on the order (e.g. your cart line id).
+        reference: optStr(100),
         product_id: z.string().regex(/^[a-f\d]{24}$/i, 'product_id must be a catalog product id').optional(),
         variant_id: z.string().regex(/^[a-f\d]{24}$/i, 'variant_id must be a catalog variant id').optional(),
         quantity: z.number().int().min(1).max(10000),
@@ -83,13 +116,17 @@ const createOrderBody = z.object({
             z
               .object({
                 area: str(60),
-                artwork_url: z.string().trim().url().max(2000).refine((u) => u.startsWith('https://'), 'artwork_url must be https'),
+                // The artwork: a direct https URL, or a file registered with POST /files.
+                artwork_url: z.string().trim().url().max(2000).refine((u) => u.startsWith('https://'), 'artwork_url must be https').optional(),
+                file_id: z.string().regex(/^[a-f\d]{24}$/i, 'file_id must be a file id').optional(),
+                rotation_deg: z.number().min(-180).max(180).optional(),
                 width_in: z.number().positive().max(100),
                 height_in: z.number().positive().max(100).optional(),
                 left_in: z.number().min(0).max(100).optional(),
                 top_in: z.number().min(0).max(100).optional(),
               })
-              .strict(),
+              .strict()
+              .refine((a) => Boolean(a.artwork_url) !== Boolean(a.file_id), { message: 'Send exactly one of artwork_url or file_id', path: ['artwork_url'] }),
           )
           .min(1)
           .max(10)
@@ -102,10 +139,23 @@ const createOrderBody = z.object({
       .refine((i) => !(i.artwork_url && i.print_areas), {
         message: 'Send artwork per print area in print_areas[].artwork_url, not artwork_url as well',
         path: ['artwork_url'],
-      }),
-    )
-    .min(1)
-    .max(100),
+      });
+const orderLines = z.array(orderLine).min(1).max(100);
+
+const createOrderBody = z.object({
+  external_id: z.string().trim().min(1).max(100).regex(/^[\w.:#/-]+$/, 'Use letters, digits and . _ : # / -'),
+  customer: z.object({ name: optStr(120), email: z.string().trim().email().max(200).optional(), phone: optStr(20) }).optional(),
+  shipping_address: z.object(address),
+  items: orderLines,
+  // standard (surface) or express (air) courier service.
+  shipping_method: z.enum(['standard', 'express']).optional(),
+  notes: optStr(1000),
+  metadata: metadata.optional(),
+});
+
+/** Same as create, without external_id: nothing is stored. */
+const quoteOrderBody = createOrderBody.omit({ external_id: true, notes: true, metadata: true }).extend({
+  external_id: optStr(100),
   notes: optStr(1000),
   metadata: metadata.optional(),
 });
@@ -116,6 +166,8 @@ const updateOrderBody = z
     shipping_address: z.object(Object.fromEntries(Object.entries(address).map(([k, v]) => [k, v.optional()]))).optional(),
     notes: optStr(1000).nullable(),
     metadata: metadata.nullable().optional(),
+    // Replaces all lines (only while received); validated like a new order.
+    items: orderLines.optional(),
   })
   .refine((b) => Object.keys(b).length > 0, 'Send at least one field to update');
 
@@ -126,11 +178,19 @@ publicApiRouter.get(
   validate({
     query: z.object({
       type: z.enum(['listing', 'mapped', 'catalog']).optional(),
-      page: z.coerce.number().int().min(1).default(1),
+      cursor: cursorParam,
+      page: z.coerce.number().int().min(1).optional(),
       limit: z.coerce.number().int().min(1).max(100).default(50),
     }),
   }),
-  asyncHandler(async (req, res) => res.json(await listApiProducts({ apiKey: req.apiKey, query: req.query }))),
+  asyncHandler(async (req, res) => {
+    if (req.query.type === 'catalog') {
+      // Superseded by GET /catalog/products (same products, stable ids, sync support).
+      res.set('Deprecation', 'true');
+      res.set('Link', '</api/public/v1/catalog/products>; rel="successor-version"');
+    }
+    res.json(await listApiProducts({ apiKey: req.apiKey, query: req.query }));
+  }),
 );
 
 // ---- catalog (import ShelfMerch's catalog into the client's platform and keep it in sync) ----
@@ -140,7 +200,8 @@ publicApiRouter.get(
   validate({
     query: z.object({
       limit: z.coerce.number().int().min(1).max(250).default(100),
-      cursor: optStr(200),
+      cursor: cursorParam,
+      starting_after: cursorParam,
       updated_since: z.coerce.date().optional(),
       status: z.enum(['active', 'discontinued', 'all']).optional(),
       category: optStr(120),
@@ -154,7 +215,6 @@ publicApiRouter.get(
   }),
 );
 
-const objectIdStr = z.string().regex(/^[a-f\d]{24}$/i, 'must be a catalog product id');
 
 publicApiRouter.post(
   '/catalog/imports',
@@ -181,7 +241,7 @@ publicApiRouter.post(
 publicApiRouter.get(
   '/catalog/imports',
   requireApiScope('catalog:read'),
-  validate({ query: z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) }) }),
+  validate({ query: z.object({ limit: z.coerce.number().int().min(1).max(100).default(20), cursor: cursorParam, starting_after: cursorParam }) }),
   asyncHandler(async (req, res) => res.json(await catalogImports.listImports({ tenantId: req.tenantId, query: req.query }))),
 );
 
@@ -200,7 +260,8 @@ publicApiRouter.get(
     query: z.object({
       result: z.string().regex(/^(imported|updated|skipped|failed)(,(imported|updated|skipped|failed))*$/).optional(),
       limit: z.coerce.number().int().min(1).max(1000).default(100),
-      starting_after: z.string().regex(/^\d+$/).optional(),
+      cursor: cursorParam,
+      starting_after: cursorParam,
     }),
   }),
   asyncHandler(async (req, res) => res.json(await catalogImports.listImportItems({ tenantId: req.tenantId, id: req.params.id, query: req.query }))),
@@ -209,7 +270,7 @@ publicApiRouter.get(
 publicApiRouter.get(
   '/catalog/imported',
   requireApiScope('catalog:read'),
-  validate({ query: z.object({ limit: z.coerce.number().int().min(1).max(1000).default(100), starting_after: objectIdStr.optional() }) }),
+  validate({ query: z.object({ limit: z.coerce.number().int().min(1).max(1000).default(100), cursor: cursorParam, starting_after: cursorParam }) }),
   asyncHandler(async (req, res) => res.json(await catalogImports.listImported({ tenantId: req.tenantId, query: req.query }))),
 );
 
@@ -241,7 +302,8 @@ publicApiRouter.get(
   requireApiScope('sku_mappings:read'),
   validate({
     query: z.object({
-      starting_after: optStr(120),
+      cursor: cursorParam,
+      starting_after: cursorParam,
       limit: z.coerce.number().int().min(1).max(100).default(50),
     }),
   }),
@@ -296,6 +358,43 @@ publicApiRouter.delete(
   }),
 );
 
+// ---- files (register print files once; reference them as print_areas[].file_id) ----
+const fileUpload = uploader({
+  allow: { mimes: new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'application/pdf', 'application/octet-stream']), exts: new Set(['.png', '.jpg', '.jpeg', '.webp', '.pdf']) },
+  maxSizeMb: 25,
+});
+
+publicApiRouter.post(
+  '/files',
+  requireApiScope('orders:write'),
+  fileUpload.single('file'),
+  asyncHandler(async (req, res) => {
+    if (req.file) return res.status(201).json(await apiFiles.createUploadedFile({ apiKey: req.apiKey, file: req.file }));
+    const body = z
+      .object({ url: z.string().trim().url().max(2000).refine((u) => u.startsWith('https://'), 'url must be https'), filename: optStr(200) })
+      .safeParse(req.body ?? {});
+    if (!body.success) {
+      throw new PublicApiError(400, 'validation_failed', 'Upload a file (multipart field "file") or send {"url": "https://…"}', { param: 'file' });
+    }
+    res.status(201).json(await apiFiles.createFileFromUrl({ apiKey: req.apiKey, url: body.data.url, filename: body.data.filename }));
+  }),
+);
+
+publicApiRouter.get(
+  '/files/:id',
+  requireApiScope('orders:read'),
+  validate({ params: z.object({ id: str(40) }) }),
+  asyncHandler(async (req, res) => res.json(await apiFiles.getFile({ apiKey: req.apiKey, id: req.params.id }))),
+);
+
+// ---- shipping ----
+publicApiRouter.post(
+  '/shipping/validate-address',
+  requireApiScope('orders:read'),
+  validate({ body: z.object({ pincode: str(12), city: optStr(80), state: optStr(80), country: optStr(56) }) }),
+  asyncHandler(async (req, res) => res.json(await orders.validateAddress(req.body))),
+);
+
 // ---- orders ----
 publicApiRouter.post(
   '/orders',
@@ -305,6 +404,21 @@ publicApiRouter.post(
   asyncHandler(async (req, res) => res.status(201).json(await orders.createApiOrder({ apiKey: req.apiKey, body: req.body }))),
 );
 
+publicApiRouter.post(
+  '/orders/quote',
+  requireApiScope('orders:write'),
+  validate({ body: quoteOrderBody }),
+  asyncHandler(async (req, res) => res.json(await orders.quoteApiOrder({ apiKey: req.apiKey, body: req.body }))),
+);
+
+publicApiRouter.post(
+  '/orders/bulk',
+  requireApiScope('orders:write'),
+  idempotency({ recover: true, matchRequest: true }),
+  validate({ body: z.object({ orders: z.array(createOrderBody).min(1).max(orders.BULK_ORDERS_MAX) }) }),
+  asyncHandler(async (req, res) => res.json(await orders.bulkCreateApiOrders({ apiKey: req.apiKey, orders: req.body.orders }))),
+);
+
 publicApiRouter.get(
   '/orders',
   requireApiScope('orders:read'),
@@ -312,8 +426,14 @@ publicApiRouter.get(
     query: z.object({
       status: z.enum(PUBLIC_ORDER_STATUSES).optional(),
       external_id: optStr(100),
+      number: optStr(40),
+      customer_email: optStr(200),
+      sku: optStr(120),
+      created_from: z.coerce.date().optional(),
+      created_to: z.coerce.date().optional(),
       updated_since: z.coerce.date().optional(),
-      starting_after: z.string().regex(/^[a-f\d]{24}$/i, 'starting_after must be an order id').optional(),
+      cursor: cursorParam,
+      starting_after: cursorParam,
       limit: z.coerce.number().int().min(1).max(100).default(20),
     }),
   }),
@@ -346,12 +466,69 @@ publicApiRouter.post(
 );
 
 publicApiRouter.post(
+  '/orders/:id/items/:item_id/cancel',
+  requireApiScope('orders:write'),
+  idempotency({ recover: true, matchRequest: true }),
+  validate({
+    params: orderId.extend({ item_id: z.string().regex(/^[a-f\d]{24}$/i, 'item_id must be an order line id') }),
+    body: z.object({ reason: optStr(500) }).optional().default({}),
+  }),
+  asyncHandler(async (req, res) =>
+    res.json(await orders.cancelApiOrderItem({ apiKey: req.apiKey, id: req.params.id, itemId: req.params.item_id, reason: req.body?.reason })),
+  ),
+);
+
+publicApiRouter.post(
+  '/orders/:id/issues',
+  requireApiScope('orders:write'),
+  idempotency({ recover: true, matchRequest: true }),
+  validate({
+    params: orderId,
+    body: z.object({
+      type: z.enum(['damaged', 'wrong_item', 'print_quality', 'missing_item', 'not_delivered', 'other']),
+      description: str(2000),
+      photo_urls: z.array(z.string().trim().url().max(2000).refine((u) => u.startsWith('https://'), 'photo_urls must be https')).max(5).optional(),
+    }),
+  }),
+  asyncHandler(async (req, res) => res.status(201).json(await orders.reportApiOrderIssue({ apiKey: req.apiKey, id: req.params.id, body: req.body }))),
+);
+
+publicApiRouter.post(
   '/orders/:id/simulate',
   requireApiScope('orders:write'),
   validate({ params: orderId, body: z.object({ status: z.enum(['in_production', 'shipped', 'delivered']) }) }),
   asyncHandler(async (req, res) =>
     res.json(await orders.simulateApiOrder({ apiKey: req.apiKey, id: req.params.id, status: req.body.status })),
   ),
+);
+
+// ---- events (catch up on webhooks) ----
+publicApiRouter.get(
+  '/events',
+  validate({
+    query: z.object({
+      limit: z.coerce.number().int().min(1).max(100).optional(),
+      cursor: cursorParam,
+      type: z.string().trim().max(60).optional(),
+      created_from: z.coerce.date().optional(),
+      created_to: z.coerce.date().optional(),
+    }),
+  }),
+  asyncHandler(async (req, res) => res.json(await events.listEvents({ apiKey: req.apiKey, query: req.query }))),
+);
+
+publicApiRouter.get(
+  '/events/:id',
+  validate({ params: z.object({ id: str(60) }) }),
+  asyncHandler(async (req, res) => res.json(await events.getEvent({ apiKey: req.apiKey, id: req.params.id }))),
+);
+
+// ---- data protection ----
+publicApiRouter.post(
+  '/customers/redact',
+  requireApiScope('orders:write'),
+  validate({ body: z.object({ email: z.string().trim().email().max(200) }) }),
+  asyncHandler(async (req, res) => res.json(await redactCustomer({ apiKey: req.apiKey, email: req.body.email, req }))),
 );
 
 publicApiRouter.use(publicNotFound);

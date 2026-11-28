@@ -80,3 +80,10 @@ export async function resendTracking(req, res) {
   });
   res.json(result);
 }
+
+/** Cancel a shipment before pickup (cancels the Delhivery waybill) so a new one can be booked. */
+export async function cancel(req, res) {
+  const shipment = await shipmentsService.cancelShipment({ shipmentId: req.params.id, reason: req.body?.reason ?? '', actor: req.user });
+  writeAudit({ req, action: 'shipment.cancel', entityType: 'Shipment', entityId: req.params.id, after: { awb: shipment.awb } });
+  res.json(shipment);
+}

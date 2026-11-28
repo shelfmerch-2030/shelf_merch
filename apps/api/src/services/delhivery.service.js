@@ -66,7 +66,8 @@ export async function createDelhiveryShipment(order) {
     total_amount: Number(order.amountBreakdown?.total ?? 0),
     cod_amount: 0,
     quantity: String(quantity),
-    shipping_mode: 'Surface',
+    // Express when the client chose it on the order (shipping_method); Surface otherwise.
+    shipping_mode: order.shippingMethod === 'express' ? 'Express' : 'Surface',
   };
 
   const payload = {
@@ -111,4 +112,130 @@ export async function createDelhiveryShipment(order) {
   }
 
   return { waybill: String(pkg.waybill), raw: data };
+}
+
+// ---------------------------------------------------------------------------
+// Tracking, cancellation and serviceability (Delhivery One APIs).
+// Response shapes follow Delhivery's documented JSON; parsing is defensive because
+// field presence varies by account/plan. Verify against a staging account.
+// ---------------------------------------------------------------------------
+
+function baseUrl() {
+  return env.DELHIVERY_BASE_URL.replace(/\/$/, '');
+}
+
+async function delhiveryRequest(path, { method = 'GET', json } = {}) {
+  let res;
+  try {
+    res = await fetch(`${baseUrl()}${path}`, {
+      method,
+      headers: {
+        Authorization: `Token ${env.DELHIVERY_API_TOKEN}`,
+        Accept: 'application/json',
+        ...(json ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: json ? JSON.stringify(json) : undefined,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (err) {
+    throw new ApiError(502, `Could not reach Delhivery: ${err.message}`, 'DELHIVERY_UNREACHABLE');
+  }
+  const text = await res.text();
+  let data = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = null;
+  }
+  if (!res.ok || data === null) {
+    throw new ApiError(502, `Delhivery returned HTTP ${res.status}: ${text.slice(0, 200)}`, 'DELHIVERY_ERROR');
+  }
+  return data;
+}
+
+const toDate = (v) => {
+  const d = v ? new Date(v) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+};
+
+/**
+ * Track up to 50 waybills. → Map<awb, { status, statusType, at, location, expectedDelivery, scans: [...] }>
+ * scans: [{ status, type, code, at, location, note }] oldest first.
+ */
+export async function trackDelhiveryShipments(awbs) {
+  const list = [...new Set(awbs.filter(Boolean).map(String))].slice(0, 50);
+  const out = new Map();
+  if (!list.length) return out;
+  const data = await delhiveryRequest(`/api/v1/packages/json/?waybill=${encodeURIComponent(list.join(','))}`);
+  for (const row of data?.ShipmentData ?? []) {
+    const s = row?.Shipment ?? {};
+    const awb = String(s.AWB ?? s.Waybill ?? '');
+    if (!awb) continue;
+    const scans = (s.Scans ?? [])
+      .map((x) => x?.ScanDetail ?? x)
+      .map((d) => ({
+        status: String(d?.Scan ?? '').trim(),
+        type: String(d?.ScanType ?? '').trim(),
+        code: String(d?.StatusCode ?? '').trim(),
+        at: toDate(d?.ScanDateTime ?? d?.StatusDateTime),
+        location: String(d?.ScannedLocation ?? '').trim(),
+        note: String(d?.Instructions ?? '').trim(),
+      }))
+      .filter((d) => d.status || d.type)
+      .sort((a, b) => (a.at?.getTime() ?? 0) - (b.at?.getTime() ?? 0));
+    out.set(awb, {
+      status: String(s.Status?.Status ?? '').trim(),
+      statusType: String(s.Status?.StatusType ?? '').trim(),
+      at: toDate(s.Status?.StatusDateTime),
+      location: String(s.Status?.StatusLocation ?? '').trim(),
+      expectedDelivery: toDate(s.ExpectedDeliveryDate ?? s.PromisedDeliveryDate),
+      scans,
+    });
+  }
+  return out;
+}
+
+/** Cancel a manifested waybill (only possible before pickup). → true when Delhivery confirms. */
+export async function cancelDelhiveryShipment(awb) {
+  const data = await delhiveryRequest('/api/p/edit', { method: 'POST', json: { waybill: String(awb), cancellation: 'true' } });
+  if (data?.status === true || data?.status === 'true' || /cancel/i.test(String(data?.remark ?? data?.remarks ?? ''))) return true;
+  throw new ApiError(502, `Delhivery did not cancel ${awb}: ${String(data?.remark ?? data?.error ?? 'unknown reason').slice(0, 200)}`, 'DELHIVERY_CANCEL_FAILED');
+}
+
+const pincodeCache = new Map(); // pin → { at, result }
+const PINCODE_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Is this pincode serviceable for prepaid delivery? → { serviceable, city, state, district, prepaid, cod }
+ * or null when the lookup could not be made (callers must then fail open).
+ */
+export async function checkDelhiveryPincode(pin) {
+  const p = String(pin ?? '').trim();
+  if (!/^\d{6}$/.test(p) || !isDelhiveryConfigured()) return null;
+  const cached = pincodeCache.get(p);
+  if (cached && Date.now() - cached.at < PINCODE_TTL_MS) return cached.result;
+  let data;
+  try {
+    data = await delhiveryRequest(`/c/api/pin-codes/json/?filter_codes=${p}`);
+  } catch {
+    return null;
+  }
+  const code = data?.delivery_codes?.[0]?.postal_code ?? null;
+  const result = code
+    ? {
+        serviceable: String(code.pre_paid ?? 'Y').toUpperCase() === 'Y',
+        city: code.city ?? null,
+        state: code.state_code ?? null,
+        district: code.district ?? null,
+        prepaid: String(code.pre_paid ?? '').toUpperCase() === 'Y',
+        cod: String(code.cod ?? '').toUpperCase() === 'Y',
+      }
+    : { serviceable: false, city: null, state: null, district: null, prepaid: false, cod: false };
+  pincodeCache.set(p, { at: Date.now(), result });
+  return result;
+}
+
+/** For tests. */
+export function clearPincodeCache() {
+  pincodeCache.clear();
 }
