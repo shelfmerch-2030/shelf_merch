@@ -1,0 +1,665 @@
+import { CATALOG_PRODUCT_CARD_MIME, catalogProductCardResourceDomains, officialCatalogImageUrl, rupeeLabel } from './catalogProductCard.js';
+
+export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v1.html';
+
+export const COLLECTION_PICKER_APP_MIME = CATALOG_PRODUCT_CARD_MIME;
+
+/** Model-visible prepare tool. ChatGPT renders this resource instead of sending the user to the browser page. */
+export function collectionPickerToolMeta() {
+  return {
+    ui: {
+      resourceUri: COLLECTION_PICKER_APP_URI,
+      visibility: ['model', 'app'],
+    },
+    'openai/outputTemplate': COLLECTION_PICKER_APP_URI,
+  };
+}
+
+/** Hidden from the model. The widget calls these through tools/call, with ChatGPT's callTool alias. */
+export function collectionPickerAppToolMeta() {
+  return {
+    ui: { visibility: ['app'] },
+    'openai/widgetAccessible': true,
+    'openai/visibility': 'private',
+  };
+}
+
+export function collectionPickerAppResourceMeta() {
+  return {
+    ui: {
+      prefersBorder: true,
+      csp: {
+        resourceDomains: catalogProductCardResourceDomains(),
+      },
+    },
+  };
+}
+
+const PICKER_APP_SOURCE = String.raw`
+const ROW_HEIGHT = 96;
+const LOAD_CAP = 500;
+const pending = new Map();
+let nextId = 1;
+let ticketId = '';
+let products = [];
+let pagination = { page: 0, limit: 24, total: 0, totalPages: 0 };
+let shops = [];
+let shopLocked = false;
+let shopId = '';
+let shopName = '';
+let productLimit = 50;
+let browserUrl = '';
+let selected = new Map();
+let loading = false;
+let stalled = false;
+let mode = 'grid';
+let paintedKey = '';
+
+function post(message) {
+  window.parent.postMessage(message, '*');
+}
+
+function request(method, params, timeoutMs) {
+  const id = nextId;
+  nextId += 1;
+  return new Promise((resolve, reject) => {
+    const timer = timeoutMs
+      ? setTimeout(() => {
+        if (!pending.has(id)) return;
+        pending.delete(id);
+        reject(new Error('The picker timed out.'));
+      }, timeoutMs)
+      : null;
+    pending.set(id, {
+      resolve(value) {
+        if (timer) clearTimeout(timer);
+        resolve(value);
+      },
+      reject(error) {
+        if (timer) clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error('The picker could not reach ChatGPT.'));
+      },
+    });
+    post({ jsonrpc: '2.0', id, method, params: params || {} });
+  });
+}
+
+function unwrap(result) {
+  if (!result || typeof result !== 'object') return {};
+  if (result.structuredContent || result.isError || Array.isArray(result.content)) return result;
+  if (result.result && typeof result.result === 'object') return unwrap(result.result);
+  return result;
+}
+
+function errorText(result) {
+  const block = Array.isArray(result.content)
+    ? result.content.find((item) => item && item.type === 'text' && item.text)
+    : null;
+  return block && block.text ? block.text : 'The product picker could not update.';
+}
+
+async function callServerTool(name, args) {
+  let bridged;
+  try {
+    bridged = await request('tools/call', { name, arguments: args }, 8000);
+  } catch (error) {
+    bridged = null;
+    if (!(window.openai && typeof window.openai.callTool === 'function')) throw error;
+  }
+  if (!bridged && window.openai && typeof window.openai.callTool === 'function') {
+    bridged = await window.openai.callTool(name, args);
+  }
+  const result = unwrap(bridged);
+  if (result.isError) throw new Error(errorText(result));
+  return result.structuredContent && typeof result.structuredContent === 'object'
+    ? result.structuredContent
+    : result;
+}
+
+function applyTheme(result) {
+  const variables = result && result.hostContext && result.hostContext.styles
+    ? result.hostContext.styles.variables
+    : null;
+  if (!variables || typeof variables !== 'object') return;
+  for (const [key, value] of Object.entries(variables)) {
+    if (typeof key === 'string' && key.startsWith('--') && typeof value === 'string') {
+      document.documentElement.style.setProperty(key, value);
+    }
+  }
+}
+
+function reportSize() {
+  const width = document.documentElement.clientWidth || 360;
+  const height = 680;
+  post({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { width, height } });
+  if (window.openai && typeof window.openai.notifyIntrinsicHeight === 'function') {
+    window.openai.notifyIntrinsicHeight(height);
+  }
+}
+
+function pickerPayload(params) {
+  const result = params && typeof params === 'object' ? params : {};
+  const meta = result._meta && typeof result._meta === 'object' ? result._meta : {};
+  if (meta.picker && typeof meta.picker === 'object') return meta.picker;
+  const openai = window.openai && window.openai.toolResponseMetadata;
+  if (openai && typeof openai === 'object') {
+    const envelope = openai.mcp_tool_result || openai.call_tool_result || openai;
+    const hidden = envelope._meta && envelope._meta.picker;
+    if (hidden && typeof hidden === 'object') return hidden;
+    if (openai.picker && typeof openai.picker === 'object') return openai.picker;
+  }
+  return null;
+}
+
+function ticketFrom(params) {
+  const result = params && typeof params === 'object' ? params : {};
+  const body = result.structuredContent && typeof result.structuredContent === 'object'
+    ? result.structuredContent
+    : result;
+  if (window.openai && window.openai.toolOutput && typeof window.openai.toolOutput === 'object' && window.openai.toolOutput.ticketId) {
+    return window.openai.toolOutput;
+  }
+  return body && body.ticketId ? body : null;
+}
+
+function httpsImage(value) {
+  return officialCatalogImageUrl(value);
+}
+
+function priceLabel(amount) {
+  return rupeeLabel(amount);
+}
+
+function setStatus(message) {
+  document.getElementById('status').textContent = message;
+}
+
+function progressText() {
+  const total = Number(pagination.total) || products.length;
+  document.getElementById('progress').textContent = products.length + ' of ' + total;
+}
+
+function persist() {
+  if (!(window.openai && typeof window.openai.setWidgetState === 'function')) return;
+  const name = document.getElementById('name');
+  window.openai.setWidgetState({
+    ticketId,
+    selected: [...selected.values()],
+    name: name ? name.value : '',
+    shopId,
+    mode,
+  });
+}
+
+function restore() {
+  const state = window.openai && window.openai.widgetState;
+  if (!state || typeof state !== 'object' || state.ticketId !== ticketId) return;
+  if (Array.isArray(state.selected)) {
+    selected = new Map(state.selected.filter((item) => item && item.id).map((item) => [item.id, item]));
+  }
+  if (typeof state.name === 'string') document.getElementById('name').value = state.name;
+  if (typeof state.shopId === 'string') shopId = state.shopId;
+  if (state.mode === 'review' || state.mode === 'done') mode = state.mode;
+}
+
+function showBrowserFallback(message) {
+  setStatus(message);
+  const fallback = document.getElementById('fallback');
+  fallback.hidden = !browserUrl;
+  if (!browserUrl) return;
+  fallback.textContent = 'Open in browser';
+  fallback.onclick = () => {
+    if (window.openai && typeof window.openai.openExternal === 'function') {
+      window.openai.openExternal({ href: browserUrl });
+      return;
+    }
+    request('ui/open-link', { url: browserUrl }).catch(() => {
+      setStatus('The browser picker could not be opened from this chat.');
+    });
+  };
+}
+
+function appendProducts(items) {
+  const seen = new Set(products.map((item) => item.id));
+  let added = 0;
+  for (const item of items || []) {
+    if (!item || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    products.push({
+      id: String(item.id),
+      name: typeof item.name === 'string' ? item.name : '',
+      category: typeof item.category === 'string' ? item.category : '',
+      subcategory: typeof item.subcategory === 'string' ? item.subcategory : '',
+      sellingPriceInr: Math.round(Number(item.sellingPriceInr) || 0),
+      primaryImageUrl: httpsImage(item.primaryImageUrl),
+    });
+    added += 1;
+  }
+  return added;
+}
+
+function applyPage(body) {
+  if (!body || typeof body !== 'object') return 0;
+  if (body.pagination && typeof body.pagination === 'object') {
+    pagination = {
+      page: Number(body.pagination.page) || pagination.page,
+      limit: Number(body.pagination.limit) || pagination.limit || 24,
+      total: Number(body.pagination.total) || pagination.total,
+      totalPages: Number(body.pagination.totalPages) || pagination.totalPages,
+    };
+  }
+  if (Array.isArray(body.shops) && body.shops.length) shops = body.shops;
+  if (typeof body.shopLocked === 'boolean') shopLocked = body.shopLocked;
+  if (typeof body.productLimit === 'number') productLimit = body.productLimit;
+  if (typeof body.collectionName === 'string' && body.collectionName && !document.getElementById('name').value) {
+    document.getElementById('name').value = body.collectionName;
+  }
+  if (typeof body.shopId === 'string' && body.shopId) shopId = body.shopId;
+  if (typeof body.shopName === 'string' && body.shopName) shopName = body.shopName;
+  if (typeof body.pickerPageUrl === 'string') browserUrl = body.pickerPageUrl;
+  return appendProducts(body.products || body.items);
+}
+
+function fillShopControl() {
+  const slot = document.getElementById('shop-slot');
+  slot.replaceChildren();
+  if (shopLocked) {
+    const label = document.createElement('p');
+    label.className = 'shop';
+    label.textContent = shopName || 'Selected store';
+    slot.append(label);
+    return;
+  }
+  const select = document.createElement('select');
+  select.id = 'shop';
+  const empty = document.createElement('option');
+  empty.value = '';
+  empty.textContent = 'Choose a store';
+  select.append(empty);
+  for (const shop of shops) {
+    if (!shop || !shop.id) continue;
+    const option = document.createElement('option');
+    option.value = String(shop.id);
+    option.textContent = shop.name || 'Store';
+    if (String(shop.id) === shopId) option.selected = true;
+    select.append(option);
+  }
+  select.addEventListener('change', () => {
+    shopId = select.value;
+    paint(true);
+    persist();
+  });
+  slot.append(select);
+}
+
+function visibleRange() {
+  const list = document.getElementById('list');
+  const height = list ? list.clientHeight : 0;
+  if (!height) return { start: 0, end: products.length };
+  const start = Math.max(0, Math.floor(list.scrollTop / ROW_HEIGHT) - 2);
+  const count = Math.ceil(height / ROW_HEIGHT) + 6;
+  return { start, end: Math.min(products.length, start + count) };
+}
+
+function productCard(product) {
+  const article = document.createElement('article');
+  article.className = 'card';
+  article.style.height = ROW_HEIGHT + 'px';
+  const media = document.createElement('div');
+  media.className = 'media';
+  if (product.primaryImageUrl) {
+    const image = document.createElement('img');
+    image.alt = '';
+    image.src = product.primaryImageUrl;
+    media.append(image);
+  } else {
+    const empty = document.createElement('p');
+    empty.className = 'image-fallback';
+    empty.textContent = 'No catalog image';
+    media.append(empty);
+  }
+  const body = document.createElement('div');
+  body.className = 'body';
+  const name = document.createElement('h2');
+  name.className = 'name';
+  name.textContent = product.name;
+  const category = document.createElement('p');
+  category.className = 'category';
+  category.textContent = product.subcategory
+    ? product.category + ' · ' + product.subcategory
+    : product.category;
+  const price = document.createElement('p');
+  price.className = 'price';
+  price.textContent = priceLabel(product.sellingPriceInr);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'select';
+  const chosen = selected.has(product.id);
+  button.textContent = chosen ? 'Remove' : 'Select';
+  button.setAttribute('aria-pressed', chosen ? 'true' : 'false');
+  button.addEventListener('click', () => toggle(product));
+  body.append(name, category, price, button);
+  article.append(media, body);
+  return article;
+}
+
+function toggle(product) {
+  if (selected.has(product.id)) selected.delete(product.id);
+  else if (selected.size >= productLimit) {
+    setStatus('A draft can include ' + productLimit + ' products. Remove one to choose another. Every match stays in the list.');
+    return;
+  } else selected.set(product.id, product);
+  paint(true);
+  persist();
+}
+
+function reviewCard(product) {
+  const row = document.createElement('article');
+  row.className = 'card review-row';
+  const name = document.createElement('h2');
+  name.className = 'name';
+  name.textContent = product.name;
+  const meta = document.createElement('p');
+  meta.className = 'category';
+  meta.textContent = (product.category || '') + (priceLabel(product.sellingPriceInr) ? ' · ' + priceLabel(product.sellingPriceInr) : '');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'select';
+  button.textContent = 'Remove';
+  button.addEventListener('click', () => toggle(product));
+  row.append(name, meta, button);
+  return row;
+}
+
+function canConfirm() {
+  const name = document.getElementById('name').value.trim();
+  return Boolean(name) && Boolean(shopId) && selected.size > 0 && selected.size <= productLimit;
+}
+
+function paint(force) {
+  progressText();
+  document.getElementById('count').textContent = selected.size + ' selected';
+  const review = document.getElementById('review');
+  const list = document.getElementById('list');
+  const reviewButton = document.getElementById('review-button');
+  const back = document.getElementById('back');
+  const confirm = document.getElementById('confirm');
+  reviewButton.hidden = mode !== 'grid';
+  back.hidden = mode !== 'review';
+  confirm.hidden = mode !== 'review';
+  confirm.disabled = !canConfirm() || loading;
+  reviewButton.disabled = selected.size === 0;
+  if (mode === 'done') {
+    list.hidden = true;
+    review.hidden = true;
+    return;
+  }
+  if (mode === 'review') {
+    list.hidden = true;
+    review.hidden = false;
+    review.replaceChildren();
+    const heading = document.createElement('h2');
+    heading.textContent = 'Review ' + selected.size + ' products';
+    const note = document.createElement('p');
+    note.textContent = 'Confirming saves a draft collection. It is not published.';
+    review.append(heading, note);
+    for (const product of selected.values()) review.append(reviewCard(product));
+    return;
+  }
+  review.hidden = true;
+  list.hidden = false;
+  const range = visibleRange();
+  const key = range.start + ':' + range.end + ':' + selected.size + ':' + products.length + ':' + (loading ? 1 : 0);
+  if (!force && key === paintedKey) return;
+  paintedKey = key;
+  const top = document.createElement('div');
+  top.style.height = (range.start * ROW_HEIGHT) + 'px';
+  const bottom = document.createElement('div');
+  bottom.style.height = ((products.length - range.end) * ROW_HEIGHT) + 'px';
+  list.replaceChildren(top);
+  for (const product of products.slice(range.start, range.end)) list.append(productCard(product));
+  list.append(bottom);
+  if (products.length < pagination.total && products.length < LOAD_CAP) {
+    const more = document.createElement('button');
+    more.id = 'more';
+    more.type = 'button';
+    more.className = 'more';
+    more.textContent = loading ? 'Loading products…' : 'Show more products';
+    more.disabled = loading;
+    more.addEventListener('click', () => loadNext());
+    list.append(more);
+  }
+}
+
+async function loadNext() {
+  if (loading || stalled || !ticketId) return;
+  if (pagination.total > 0 && products.length >= pagination.total) return;
+  if (products.length >= LOAD_CAP) return;
+  const limit = pagination.limit || 24;
+  const nextPage = products.length ? Math.floor(products.length / limit) + 1 : Math.max(pagination.page, 1);
+  if (products.length > 0 && nextPage <= pagination.page) return;
+  loading = true;
+  paint(true);
+  try {
+    const body = await callServerTool('collections_list_picker_products', { ticketId, page: nextPage });
+    const added = applyPage(body);
+    if (!added) stalled = true;
+    fillShopControl();
+    document.getElementById('fallback').hidden = true;
+  } catch (error) {
+    stalled = true;
+    showBrowserFallback(error.message || 'More products could not be loaded in this chat.');
+  } finally {
+    loading = false;
+    paint(true);
+    if (!stalled) maybeLoadMore();
+  }
+}
+
+function maybeLoadMore() {
+  if (loading || stalled) return;
+  if ((pagination.total > 0 && products.length >= pagination.total) || products.length >= LOAD_CAP) return;
+  const list = document.getElementById('list');
+  const height = list.clientHeight;
+  const near = height > 0 && list.scrollTop + height >= list.scrollHeight - ROW_HEIGHT * 2;
+  const short = height === 0 || list.scrollHeight <= height + 4;
+  if (near || short) loadNext();
+}
+
+async function confirmDraft() {
+  if (!canConfirm() || loading) return;
+  loading = true;
+  paint(true);
+  setStatus('Saving draft…');
+  const name = document.getElementById('name').value.trim();
+  try {
+    await callServerTool('collections_stage_picker_selection', {
+      ticketId,
+      catalogProductIds: [...selected.keys()],
+      name,
+      ...(shopId ? { shopId } : {}),
+    });
+    const saved = await callServerTool('collections_confirm_picker_draft', { ticketId });
+    mode = 'done';
+    document.getElementById('done').hidden = false;
+    document.getElementById('done').textContent = 'Draft saved. ' + (saved.name || name) + ' is not published.';
+    setStatus('Draft saved. It is not published.');
+    paint(true);
+    persist();
+  } catch (error) {
+    setStatus(error.message || 'The draft was not saved.');
+  } finally {
+    loading = false;
+    paint(true);
+  }
+}
+
+function boot(params) {
+  const ticket = ticketFrom(params);
+  const picker = pickerPayload(params) || {};
+  if (!ticket || !ticket.ticketId) {
+    setStatus('Waiting for ShelfMerch products…');
+    return;
+  }
+  ticketId = String(ticket.ticketId);
+  if (typeof picker.pickerPageUrl === 'string') browserUrl = picker.pickerPageUrl;
+  applyPage({
+    products: picker.products || [],
+    pagination: picker.pagination,
+    shops: picker.shops || [],
+    shopLocked: picker.shopLocked,
+    productLimit: picker.productLimit,
+    collectionName: picker.collectionName || ticket.collectionName || '',
+    shopId: picker.shopId || ticket.shopId || '',
+    shopName: picker.shopName || ticket.shopName || '',
+  });
+  if (!products.length && Array.isArray(ticket.selectedProducts)) appendProducts(ticket.selectedProducts);
+  restore();
+  fillShopControl();
+  document.getElementById('picker').hidden = false;
+  document.getElementById('message').hidden = true;
+  paint(true);
+  reportSize();
+  if (!products.length) loadNext();
+  else maybeLoadMore();
+}
+
+function startCollectionProductPicker() {
+  document.getElementById('review-button').addEventListener('click', () => {
+    mode = 'review';
+    paint(true);
+    persist();
+  });
+  document.getElementById('back').addEventListener('click', () => {
+    mode = 'grid';
+    paint(true);
+    persist();
+  });
+  document.getElementById('confirm').addEventListener('click', () => confirmDraft());
+  document.getElementById('name').addEventListener('input', () => {
+    paint(true);
+    persist();
+  });
+  document.getElementById('list').addEventListener('scroll', () => {
+    paint(false);
+    maybeLoadMore();
+  });
+  window.addEventListener('message', (event) => {
+    const data = event.data;
+    if (!data || data.jsonrpc !== '2.0') return;
+    if (data.id != null && pending.has(data.id)) {
+      const waiter = pending.get(data.id);
+      pending.delete(data.id);
+      if (data.error) waiter.reject(data.error);
+      else waiter.resolve(data.result);
+      return;
+    }
+    if (data.method === 'ui/notifications/tool-result') boot(data.params);
+    if (data.method === 'ui/notifications/host-context-changed') applyTheme({ hostContext: data.params });
+  });
+  request('ui/initialize', {
+    protocolVersion: '2026-01-26',
+    appInfo: { name: 'shelfmerch-collection-product-picker', version: '1.0.0' },
+    appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
+  }).then((result) => {
+    applyTheme(result);
+    post({ jsonrpc: '2.0', method: 'ui/notifications/initialized' });
+    const modes = result && result.hostContext && result.hostContext.availableDisplayModes;
+    if (Array.isArray(modes) && modes.includes('fullscreen')) {
+      request('ui/request-display-mode', { mode: 'fullscreen' }).catch(() => {});
+    }
+    const output = window.openai && (window.openai.toolResponseMetadata || window.openai.toolOutput);
+    if (output) boot(output);
+    reportSize();
+  }).catch(() => {
+    const output = window.openai && (window.openai.toolResponseMetadata || window.openai.toolOutput);
+    if (output) boot(output);
+  });
+}
+`;
+
+export function collectionPickerAppHtml() {
+  const script = [
+    officialCatalogImageUrl.toString(),
+    rupeeLabel.toString(),
+    PICKER_APP_SOURCE,
+    'startCollectionProductPicker();',
+  ].join('\n');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShelfMerch product picker</title>
+<style>
+  html, body { height: 100%; }
+  body { margin: 0; font: 14px/1.4 "Segoe UI", system-ui, sans-serif; color: var(--color-text-primary, #1c1d24); background: var(--color-background-primary, #fff); }
+  button, input, select { font: inherit; }
+  button { cursor: pointer; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #3D5FD9; outline-offset: 2px; }
+  #message, .app { padding: 12px; }
+  .app { display: flex; flex-direction: column; height: 680px; max-height: 100%; box-sizing: border-box; gap: 8px; }
+  header, .fields, .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  h1 { margin: 0; font-size: 1.05rem; }
+  #count, #progress, #status, .shop { margin: 0; color: var(--color-text-secondary, #5c6370); }
+  input, select, .more, #review-button, #back, #confirm, #fallback { border: 1px solid var(--color-border-primary, #d5dbe8); background: var(--color-background-primary, #fff); color: inherit; border-radius: 999px; padding: 7px 12px; }
+  input { flex: 1 1 160px; min-width: 0; }
+  #confirm { background: #3D5FD9; color: #fff; border-color: #3D5FD9; }
+  #confirm:disabled, .select:disabled, .more:disabled { opacity: 0.55; }
+  #list { flex: 1 1 auto; min-height: 240px; overflow: auto; }
+  #review { overflow: auto; }
+  .card { display: flex; gap: 10px; align-items: center; box-sizing: border-box; padding: 8px 0; border-bottom: 1px solid var(--color-border-primary, #e7ebf3); }
+  .review-row { height: auto; }
+  .media { position: relative; width: 72px; height: 72px; flex: 0 0 auto; overflow: hidden; border-radius: 8px; background: var(--color-background-secondary, #f4f6fb); }
+  .media img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .image-fallback { margin: 0; padding: 8px; font-size: 11px; text-align: center; color: var(--color-text-secondary, #5c6370); }
+  .body { min-width: 0; flex: 1 1 auto; }
+  h2, p { margin: 0; overflow-wrap: anywhere; }
+  .name { font-size: 0.95rem; }
+  .category { color: var(--color-text-secondary, #5c6370); font-size: 12px; }
+  .price { font-weight: 700; }
+  .select { margin-top: 4px; border: 0; background: transparent; color: #3D5FD9; padding: 2px 0; text-decoration: underline; text-underline-offset: 2px; }
+  .select[aria-pressed="true"] { color: #8a2b2b; }
+  #done { font-weight: 700; }
+</style>
+</head>
+<body>
+<p id="message">Loading ShelfMerch products…</p>
+<div id="picker" class="app" hidden>
+  <header>
+    <h1>ShelfMerch products</h1>
+    <p id="count">0 selected</p>
+    <p id="progress"></p>
+  </header>
+  <div class="fields">
+    <input id="name" type="text" maxlength="160" placeholder="Collection name" aria-label="Collection name">
+    <div id="shop-slot"></div>
+  </div>
+  <div id="list"></div>
+  <div id="review" hidden></div>
+  <p id="done" hidden></p>
+  <p id="status" aria-live="polite"></p>
+  <div class="actions">
+    <button id="review-button" type="button">Review selection</button>
+    <button id="back" type="button" hidden>Back</button>
+    <button id="confirm" type="button" hidden>Confirm and save draft</button>
+    <button id="fallback" type="button" hidden>Open in browser</button>
+  </div>
+</div>
+<script>${script}</script>
+</body>
+</html>`;
+}
+
+export function readCollectionPickerApp() {
+  return {
+    contents: [
+      {
+        uri: COLLECTION_PICKER_APP_URI,
+        mimeType: COLLECTION_PICKER_APP_MIME,
+        text: collectionPickerAppHtml(),
+        _meta: collectionPickerAppResourceMeta(),
+      },
+    ],
+  };
+}

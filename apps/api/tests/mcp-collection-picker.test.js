@@ -9,9 +9,14 @@ import { Shop } from '../src/modules/shops/shop.model.js';
 import { CATALOG_SEARCH_DESCRIPTION } from '../src/modules/mcp/catalogSearch.js';
 import { COPILOT_MCP_TOOL_NAMES } from '../src/modules/copilot/copilotMcpCatalog.js';
 import { pickerPageHtml } from '../src/modules/mcp/collectionPicker.routes.js';
+import { collectionPickerAppHtml, collectionPickerAppToolMeta, collectionPickerToolMeta } from '../src/modules/mcp/collectionPickerApp.js';
 import {
+  collectionPickerToolResult,
+  confirmPickerDraftForCaller,
   getCollectionProductPicker,
+  listPickerProductsForCaller,
   prepareCollectionProductPicker,
+  stagePickerSelectionForCaller,
 } from '../src/modules/mcp/collectionPicker.js';
 import { makeTenant, makeUser } from './helpers.js';
 
@@ -65,14 +70,48 @@ describe('collection product picker', () => {
   it('keeps the picker off the embedded copilot catalog and points search at it', () => {
     expect(COPILOT_MCP_TOOL_NAMES).not.toContain('collections_prepare_product_picker');
     expect(COPILOT_MCP_TOOL_NAMES).not.toContain('collections_get_product_picker');
+    expect(COPILOT_MCP_TOOL_NAMES).not.toContain('collections_list_picker_products');
+    expect(COPILOT_MCP_TOOL_NAMES).not.toContain('collections_stage_picker_selection');
+    expect(COPILOT_MCP_TOOL_NAMES).not.toContain('collections_confirm_picker_draft');
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('do not repeat the product list');
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('collections_prepare_product_picker');
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('no Select control');
+    expect(collectionPickerToolMeta()['openai/outputTemplate']).toBe('ui://shelfmerch/collection-product-picker-v1.html');
+    expect(collectionPickerAppToolMeta().ui.visibility).toEqual(['app']);
     const html = pickerPageHtml();
     expect(html).toContain('Continue with selected products');
     expect(html).toContain('Confirm and save draft');
     expect(html).toContain('Select');
     expect(html).not.toContain('Apparel Item');
+    const app = collectionPickerAppHtml();
+    expect(app).toContain('ui/notifications/tool-result');
+    expect(app).toContain('tools/call');
+    expect(app).toContain('Confirm and save draft');
+    expect(app).toContain('Review selection');
+    expect(app).toContain('Select');
+    expect(app).not.toContain('Apparel Item');
+    const linked = collectionPickerToolResult({
+      ticketId: 'abc12345',
+      status: 'pending',
+      matchCount: 30,
+      categories: ['Apparel'],
+      pickerPageUrl: 'https://example.test/picker#pickerToken=secret',
+      collectionName: '',
+      shopId: '',
+      shopName: '',
+      selectedProducts: [],
+      collectionId: '',
+      published: false,
+      instructions: 'Choose products.',
+    });
+    expect(linked.content[0].text).toContain('https://example.test/picker#pickerToken=secret');
+    const inline = collectionPickerToolResult(linked.structuredContent, {
+      cardVisible: true,
+      picker: { products: [{ id: 'a'.repeat(24), name: 'Hidden from the model', primaryImageUrl: 'https://cdn.shopify.com/polo.png' }] },
+    });
+    expect(inline.content[0].text).not.toContain('http');
+    expect(inline.structuredContent.pickerPageUrl).toBeUndefined();
+    expect(inline._meta.picker.products[0].primaryImageUrl).toContain('https://cdn.shopify.com/polo.png');
   });
 
   it('shows every matching product and saves a draft from the confirmed selection', async () => {
@@ -280,5 +319,186 @@ describe('collection product picker', () => {
     expect(JSON.parse(prepare.body).catalogProductIds).toEqual([apparelId, mugId]);
     expect(calls.some((call) => call.url.endsWith('/confirm') && call.token === 'secure-token')).toBe(true);
     await window.happyDOM.abort();
+  });
+
+  it('loads later pages and saves the draft inside the ChatGPT picker', async () => {
+    const apparelId = 'a'.repeat(24);
+    const mugId = 'b'.repeat(24);
+    const toteId = 'c'.repeat(24);
+    const notebookId = 'd'.repeat(24);
+    const shopId = 'e'.repeat(24);
+    const pageOne = [
+      { id: apparelId, name: 'Apparel Item 01', category: 'Apparel', sellingPriceInr: 840, primaryImageUrl: 'https://cdn.shopify.com/s/files/1/picker/polo.png' },
+      { id: mugId, name: 'Desk Mug', category: 'Drinkware', sellingPriceInr: 300, primaryImageUrl: 'https://cdn.shopify.com/s/files/1/picker/mug.png' },
+    ];
+    const pageTwo = [
+      { id: toteId, name: 'Day Tote', category: 'Bags', sellingPriceInr: 450, primaryImageUrl: 'https://cdn.shopify.com/s/files/1/picker/tote.png' },
+      { id: notebookId, name: 'Field Notebook', category: 'Stationery', subcategory: 'Notes', sellingPriceInr: 120, primaryImageUrl: 'javascript:alert(1)' },
+    ];
+    const calls = [];
+    const view = new Window({ url: 'https://chatgpt.com/picker' });
+    const deliver = (data) => {
+      view.dispatchEvent(new view.MessageEvent('message', { data }));
+    };
+    const host = {
+      postMessage(data) {
+        calls.push(data);
+        if (data.method === 'ui/initialize') {
+          deliver({
+            jsonrpc: '2.0',
+            id: data.id,
+            result: {
+              protocolVersion: '2026-01-26',
+              hostCapabilities: { serverTools: {} },
+              hostContext: { availableDisplayModes: ['inline', 'fullscreen'], displayMode: 'inline' },
+            },
+          });
+          deliver({
+            jsonrpc: '2.0',
+            method: 'ui/notifications/tool-result',
+            params: {
+              structuredContent: {
+                ticketId: 'ticket1234',
+                status: 'pending',
+                matchCount: 4,
+                categories: ['Apparel', 'Drinkware', 'Bags', 'Stationery'],
+                collectionName: 'Office kit',
+                shopId,
+                shopName: 'HQ Store',
+              },
+              _meta: {
+                picker: {
+                  products: pageOne,
+                  pagination: { page: 1, limit: 2, total: 4, totalPages: 2 },
+                  shops: [{ id: shopId, name: 'HQ Store' }],
+                  shopLocked: true,
+                  productLimit: 50,
+                  collectionName: 'Office kit',
+                  shopId,
+                  shopName: 'HQ Store',
+                  pickerPageUrl: 'https://example.test/picker#pickerToken=secret',
+                },
+              },
+            },
+          });
+        } else if (data.method === 'ui/request-display-mode') {
+          deliver({ jsonrpc: '2.0', id: data.id, result: { mode: 'inline' } });
+        } else if (data.method === 'tools/call' && data.params.name === 'collections_list_picker_products') {
+          deliver({
+            jsonrpc: '2.0',
+            id: data.id,
+            result: {
+              structuredContent: {
+                items: pageTwo,
+                pagination: { page: 2, limit: 2, total: 4, totalPages: 2 },
+                shops: [{ id: shopId, name: 'HQ Store' }],
+                shopLocked: true,
+                productLimit: 50,
+                collectionName: 'Office kit',
+                shopId,
+                shopName: 'HQ Store',
+                status: 'pending',
+              },
+            },
+          });
+        } else if (data.method === 'tools/call' && data.params.name === 'collections_stage_picker_selection') {
+          deliver({
+            jsonrpc: '2.0',
+            id: data.id,
+            result: { structuredContent: { status: 'ready', published: false, preview: { name: 'Office kit', shopId, shopName: 'HQ Store', products: [] } } },
+          });
+        } else if (data.method === 'tools/call' && data.params.name === 'collections_confirm_picker_draft') {
+          deliver({
+            jsonrpc: '2.0',
+            id: data.id,
+            result: { structuredContent: { id: 'collection', name: 'Office kit', status: 'draft', published: false, productCount: 2 } },
+          });
+        }
+      },
+    };
+    Object.defineProperty(view, 'parent', { configurable: true, value: host });
+    view.document.write(collectionPickerAppHtml());
+    const script = view.document.querySelector('script')?.textContent;
+    if (!script) throw new Error('picker app script missing');
+    view.eval(script);
+    const ready = async (predicate) => {
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        if (predicate()) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error(`picker app did not update: ${view.document.body.textContent}`);
+    };
+    await ready(() => view.document.getElementById('progress')?.textContent === '4 of 4');
+    expect(calls.some((call) => call.method === 'ui/request-display-mode' && call.params.mode === 'fullscreen')).toBe(true);
+    expect(view.document.body.textContent).not.toContain('pickerToken');
+    const names = new Set();
+    const list = view.document.getElementById('list');
+    for (const top of [0, 96, 192, 288, 384]) {
+      list.scrollTop = top;
+      list.dispatchEvent(new view.Event('scroll'));
+      for (const node of view.document.querySelectorAll('.name')) names.add(node.textContent);
+    }
+    expect([...names]).toEqual(expect.arrayContaining(['Apparel Item 01', 'Desk Mug', 'Day Tote', 'Field Notebook']));
+    const notebook = [...view.document.querySelectorAll('article.card')].find((card) => card.querySelector('.name')?.textContent === 'Field Notebook');
+    expect(notebook?.querySelector('img')).toBeFalsy();
+    list.scrollTop = 0;
+    list.dispatchEvent(new view.Event('scroll'));
+    const polo = [...view.document.querySelectorAll('article.card')].find((card) => card.querySelector('.name')?.textContent === 'Apparel Item 01');
+    const mug = [...view.document.querySelectorAll('article.card')].find((card) => card.querySelector('.name')?.textContent === 'Desk Mug');
+    expect(polo.querySelector('img').getAttribute('src')).toBe('https://cdn.shopify.com/s/files/1/picker/polo.png');
+    expect(polo.querySelector('.price').textContent).toBe('₹840');
+    expect(mug.querySelector('.category').textContent).toBe('Drinkware');
+    polo.querySelector('button.select').click();
+    mug.querySelector('button.select').click();
+    expect(view.document.getElementById('count').textContent).toBe('2 selected');
+    view.document.getElementById('review-button').click();
+    expect(view.document.getElementById('review').textContent).toContain('Review 2 products');
+    expect(view.document.getElementById('review').textContent).toContain('not published');
+    view.document.getElementById('confirm').click();
+    await ready(() => view.document.getElementById('done')?.textContent.includes('Draft saved'));
+    expect(view.document.getElementById('done').textContent).toContain('not published');
+    const stage = calls.find((call) => call.method === 'tools/call' && call.params.name === 'collections_stage_picker_selection');
+    expect(stage.params.arguments).toEqual({
+      ticketId: 'ticket1234',
+      catalogProductIds: [apparelId, mugId],
+      name: 'Office kit',
+      shopId,
+    });
+    expect(calls.some((call) => call.method === 'tools/call' && call.params.name === 'collections_confirm_picker_draft' && call.params.arguments.ticketId === 'ticket1234')).toBe(true);
+    await view.happyDOM.abort();
+  });
+
+  it('saves a draft from the in-chat picker tools without the browser token', async () => {
+    const polo = await catalog('Apparel', 'Chat Polo', { primaryImageUrl: 'https://cdn.shopify.com/s/files/1/picker/polo.png', basePriceInr: 840 });
+    const mug = await catalog('Drinkware', 'Chat Mug', { basePriceInr: 300 });
+    const opened = await prepareCollectionProductPicker({
+      tenantId: tenant._id,
+      actorUserId: admin.user._id,
+      input: { categories: ['Apparel', 'Drinkware'], shopId: String(shop._id), name: 'Chat kit' },
+    });
+    const caller = { authInfo: { extra: { tenantId: tenant._id, userId: admin.user._id } } };
+    const other = { authInfo: { extra: { tenantId: otherTenant._id, userId: otherAdmin.user._id } } };
+    const managerCaller = { authInfo: { extra: { tenantId: tenant._id, userId: manager.user._id } } };
+    await expect(listPickerProductsForCaller(managerCaller, { ticketId: opened.ticketId, page: 1 })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(listPickerProductsForCaller(other, { ticketId: opened.ticketId, page: 1 })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const page = await listPickerProductsForCaller(caller, { ticketId: opened.ticketId, page: 1 });
+    expect(page.items.map((item) => item.name).sort()).toEqual(['Chat Mug', 'Chat Polo']);
+    expect(page.items.find((item) => item.name === 'Chat Polo').primaryImageUrl).toBe('https://cdn.shopify.com/s/files/1/picker/polo.png');
+    expect(page.shopLocked).toBe(true);
+    const ids = page.items.map((item) => item.id);
+    await stagePickerSelectionForCaller(caller, {
+      ticketId: opened.ticketId,
+      catalogProductIds: [String(polo._id), String(mug._id)],
+      name: 'Chat kit',
+      shopId: String(shop._id),
+    });
+    const saved = await confirmPickerDraftForCaller(caller, { ticketId: opened.ticketId });
+    expect(saved).toMatchObject({ status: 'draft', published: false, productCount: 2, name: 'Chat kit' });
+    const stored = await Collection.findOne({ _id: saved.id, tenantId: tenant._id });
+    expect(stored.status).toBe('draft');
+    expect(stored.shopId).toBeNull();
+    expect(stored.shopIds).toEqual([]);
+    expect(stored.productRefs.map((ref) => String(ref.catalogProductId))).toEqual([String(polo._id), String(mug._id)]);
+    expect(ids).toEqual(expect.arrayContaining([String(polo._id), String(mug._id)]));
   });
 });

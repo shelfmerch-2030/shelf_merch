@@ -385,16 +385,40 @@ import {
   collectionText,
 } from './shopsCollectionWrite.js';
 import {
+  COLLECTION_PICKER_CONFIRM_DESCRIPTION,
   COLLECTION_PICKER_GET_DESCRIPTION,
+  COLLECTION_PICKER_LIST_DESCRIPTION,
   COLLECTION_PICKER_PREPARE_DESCRIPTION,
+  COLLECTION_PICKER_STAGE_DESCRIPTION,
+  collectionPickerConfirmInputSchema,
+  collectionPickerConfirmOutputSchema,
+  collectionPickerConfirmText,
   collectionPickerError,
   collectionPickerGetInputSchema,
+  collectionPickerListInputSchema,
+  collectionPickerListOutputSchema,
+  collectionPickerListText,
   collectionPickerOutputSchema,
   collectionPickerPrepareInputSchema,
-  collectionPickerText,
+  collectionPickerStageInputSchema,
+  collectionPickerStageOutputSchema,
+  collectionPickerStageText,
+  collectionPickerToolResult,
+  confirmPickerDraftForCaller,
   getCollectionProductPickerForCaller,
+  listPickerProductsForCaller,
+  pickerAppMetaForCaller,
   prepareCollectionProductPickerForCaller,
+  stagePickerSelectionForCaller,
 } from './collectionPicker.js';
+import {
+  COLLECTION_PICKER_APP_MIME,
+  COLLECTION_PICKER_APP_URI,
+  collectionPickerAppResourceMeta,
+  collectionPickerAppToolMeta,
+  collectionPickerToolMeta,
+  readCollectionPickerApp,
+} from './collectionPickerApp.js';
 import {
   MERCHANDISE_EXECUTE_DRAFT_DESCRIPTION,
   MERCHANDISE_EXECUTE_LAUNCH_DESCRIPTION,
@@ -478,6 +502,19 @@ export const shelfMerchMcpHandler = createMcpHandler(
         _meta: kitCatalogCardResourceMeta(),
       },
       async () => readKitCatalogCard(),
+    );
+    server.registerResource(
+      'collection_product_picker',
+      COLLECTION_PICKER_APP_URI,
+      {
+        title: 'Collection product picker',
+        description:
+          'In-chat picker for collections_prepare_product_picker. It loads catalog products through picker tools and does not publish a collection.',
+        mimeType: COLLECTION_PICKER_APP_MIME,
+        scopeChallenge: requireScopes('shops:publish'),
+        _meta: collectionPickerAppResourceMeta(),
+      },
+      async () => readCollectionPickerApp(),
     );
     server.registerTool(
       'catalog_search',
@@ -1638,13 +1675,73 @@ export const shelfMerchMcpHandler = createMcpHandler(
           scopeChallenge: requireScopes('shops:publish'),
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['shops:publish'] }],
+            ...(name === 'collections_prepare_product_picker' ? collectionPickerToolMeta() : {}),
+          },
+        },
+        async (args, ctx) => {
+          try {
+            const output = await call(ctx, args);
+            const cardVisible = name === 'collections_prepare_product_picker' && catalogCardVisibleFromContext(ctx);
+            let picker = null;
+            if (cardVisible) {
+              try {
+                picker = await pickerAppMetaForCaller(ctx, output);
+              } catch (err) {
+                logger.error({ errName: err?.name, errCode: err?.code }, 'MCP product picker view failed');
+                picker = {
+                  pickerPageUrl: output.pickerPageUrl || '',
+                  products: [],
+                  pagination: { page: 1, limit: 24, total: output.matchCount || 0, totalPages: 0 },
+                  shops: [],
+                  shopLocked: Boolean(output.shopId),
+                  productLimit: 50,
+                  collectionName: output.collectionName || '',
+                  shopId: output.shopId || '',
+                  shopName: output.shopName || '',
+                };
+              }
+            }
+            return collectionPickerToolResult(output, { cardVisible, picker });
+          } catch (err) {
+            logger.error({ errName: err?.name, errCode: err?.code }, `MCP ${name} failed`);
+            return {
+              isError: true,
+              content: [{ type: 'text', text: collectionPickerError(err, fallback) }],
+            };
+          }
+        },
+      );
+    }
+    const pickerAppTools = [
+      ['collections_list_picker_products', 'List picker products', COLLECTION_PICKER_LIST_DESCRIPTION, collectionPickerListInputSchema, collectionPickerListOutputSchema, true, listPickerProductsForCaller, collectionPickerListText, 'Product list failed.'],
+      ['collections_stage_picker_selection', 'Review picker selection', COLLECTION_PICKER_STAGE_DESCRIPTION, collectionPickerStageInputSchema, collectionPickerStageOutputSchema, false, stagePickerSelectionForCaller, collectionPickerStageText, 'Product review failed.'],
+      ['collections_confirm_picker_draft', 'Save picker draft', COLLECTION_PICKER_CONFIRM_DESCRIPTION, collectionPickerConfirmInputSchema, collectionPickerConfirmOutputSchema, true, confirmPickerDraftForCaller, collectionPickerConfirmText, 'Draft save failed.'],
+    ];
+    for (const [name, title, description, inputSchema, outputSchema, idempotent, call, textFor, fallback] of pickerAppTools) {
+      server.registerTool(
+        name,
+        {
+          title,
+          description,
+          inputSchema,
+          outputSchema,
+          annotations: {
+            readOnlyHint: name.includes('_list_'),
+            destructiveHint: false,
+            idempotentHint: idempotent,
+            openWorldHint: false,
+          },
+          scopeChallenge: requireScopes('shops:publish'),
+          _meta: {
+            securitySchemes: [{ type: 'oauth2', scopes: ['shops:publish'] }],
+            ...collectionPickerAppToolMeta(),
           },
         },
         async (args, ctx) => {
           try {
             const output = await call(ctx, args);
             return {
-              content: [{ type: 'text', text: collectionPickerText(output, title) }],
+              content: [{ type: 'text', text: textFor(output) }],
               structuredContent: output,
             };
           } catch (err) {

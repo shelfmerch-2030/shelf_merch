@@ -68,23 +68,97 @@ export const collectionPickerGetInputSchema = z.object({
   ticketId: z.string().trim().min(8).max(80),
 }).strict();
 
+const ticketIdSchema = z.string().trim().min(8).max(80);
+
+export const collectionPickerListInputSchema = z.object({
+  ticketId: ticketIdSchema,
+  page: z.number().int().min(1).max(100).optional(),
+}).strict();
+
+export const collectionPickerStageInputSchema = z.object({
+  ticketId: ticketIdSchema,
+  catalogProductIds: z.array(z.string().trim().min(1).max(40)).min(1).max(COLLECTION_DRAFT_PRODUCT_LIMIT),
+  name: z.string().trim().min(1).max(160).optional(),
+  shopId: objectId.optional(),
+}).strict();
+
+export const collectionPickerConfirmInputSchema = z.object({
+  ticketId: ticketIdSchema,
+}).strict();
+
+const shopOutSchema = z.object({ id: z.string(), name: z.string() });
+const paginationOutSchema = z.object({
+  page: z.number().int(),
+  limit: z.number().int(),
+  total: z.number().int(),
+  totalPages: z.number().int(),
+});
+
+export const collectionPickerListOutputSchema = z.object({
+  items: z.array(productOutSchema),
+  pagination: paginationOutSchema,
+  shops: z.array(shopOutSchema),
+  shopLocked: z.boolean(),
+  productLimit: z.number().int(),
+  collectionName: z.string(),
+  shopId: z.string(),
+  shopName: z.string(),
+  status: z.string(),
+});
+
+export const collectionPickerStageOutputSchema = z.object({
+  status: z.string(),
+  published: z.boolean(),
+  preview: z.object({
+    name: z.string(),
+    shopId: z.string(),
+    shopName: z.string(),
+    products: z.array(productOutSchema),
+  }),
+});
+
+export const collectionPickerConfirmOutputSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  status: z.string(),
+  published: z.boolean(),
+  productCount: z.number().int(),
+});
+
 export const COLLECTION_PICKER_PREPARE_DESCRIPTION = [
   'Open a ShelfMerch product picker for a new draft collection.',
-  'ChatGPT cannot show every matching catalog product with a Select control. catalog_search reports pagination.total but its card is one page and cannot select products.',
-  'Pass the category names the user chose. Show pickerPageUrl as a clickable link. The token stays in the URL fragment.',
-  'The page lists every matching ShelfMerch product with its catalog image, name, category, and price.',
-  'The user selects products, can remove any, then confirms. That confirmation saves a draft and does not publish it.',
-  'Do not invent product ids, names, images, or prices. Do not ask the user to type product ids.',
-  'After the user returns, call collections_get_product_picker.',
+  'When this client supports MCP Apps, the result renders an in-chat picker with every matching product image, name, category, and price, plus Select and Remove.',
+  'The user reviews the selection and confirms inside that picker. Do not list the products, do not ask for product ids, and do not send the user to another page.',
+  'Pass the category names the user chose. One picker covers every matching product in those categories.',
+  'If the result includes pickerPageUrl, this client cannot show the in-chat picker. Show that link. The token stays in the URL fragment.',
+  'Confirming saves a draft collection and does not publish it.',
+  'Do not invent product ids, names, images, or prices.',
+  'After the user finishes, call collections_get_product_picker if you need the saved draft id.',
   'Company admins only.',
 ].join(' ');
 
 export const COLLECTION_PICKER_GET_DESCRIPTION = [
   'Read a product picker started by collections_prepare_product_picker.',
-  'status=pending means the user is still choosing on the picker page.',
+  'status=pending means the user is still choosing in the picker.',
   'status=ready means they are reviewing and have not confirmed the draft.',
   'status=consumed means a draft collection was saved. Use collectionId and selectedProducts from this response.',
   'Do not invent products that are not in selectedProducts.',
+].join(' ');
+
+export const COLLECTION_PICKER_LIST_DESCRIPTION = [
+  'App-only page of ShelfMerch products for the in-chat collection picker.',
+  'The picker calls this. Do not call it from the conversation and do not list the products.',
+].join(' ');
+
+export const COLLECTION_PICKER_STAGE_DESCRIPTION = [
+  'App-only review step for the in-chat collection picker.',
+  'The picker calls this before saving. Do not call it from the conversation.',
+].join(' ');
+
+export const COLLECTION_PICKER_CONFIRM_DESCRIPTION = [
+  'App-only save step for the in-chat collection picker.',
+  'Saves the reviewed selection as a draft collection and does not publish it.',
+  'The picker calls this. Do not call it from the conversation.',
 ].join(' ');
 
 let indexesReady;
@@ -162,6 +236,27 @@ async function loadTicket(ticketId, token) {
       await ticket.save();
     }
     throw new ApiError(410, 'This product picker link has expired. Ask for a new picker link.', 'PICKER_EXPIRED');
+  }
+  return ticket;
+}
+
+async function loadOwnedTicket(caller, ticketId) {
+  const actor = await loadMcpActor({ tenantId: caller.tenantId, actorUserId: caller.user.userId });
+  assertAdmin(actor);
+  const parsed = collectionPickerGetInputSchema.safeParse({ ticketId });
+  if (!parsed.success) throw invalid('Product picker id is not valid');
+  const ticket = await McpCollectionPickerTicket.findOne({
+    tenantId: caller.tenantId,
+    ticketId: parsed.data.ticketId,
+    userId: caller.user.userId,
+  });
+  if (!ticket) throw new NotFoundError('Product picker not found');
+  if (ticket.expiresAt <= new Date() && ticket.status === 'pending') {
+    ticket.status = 'expired';
+    await ticket.save();
+  }
+  if (ticket.expiresAt <= new Date() || ticket.status === 'expired') {
+    throw new ApiError(410, 'This product picker has expired. Ask for a new one.', 'PICKER_EXPIRED');
   }
   return ticket;
 }
@@ -297,8 +392,7 @@ export async function getPickerContext({ ticketId, token }) {
   };
 }
 
-export async function listPickerProducts({ ticketId, token, page }) {
-  const ticket = await loadTicket(ticketId, token);
+async function listProductsForTicket(ticket, page) {
   const { page: current, limit, skip } = getPagination(
     { page, limit: PAGE_LIMIT },
     { defaultLimit: PAGE_LIMIT, maxLimit: PAGE_LIMIT },
@@ -314,6 +408,11 @@ export async function listPickerProducts({ ticketId, token, page }) {
     CatalogProduct.countDocuments(filter),
   ]);
   return paginatedResponse(rows.map(presentProduct), total, { page: current, limit });
+}
+
+export async function listPickerProducts({ ticketId, token, page }) {
+  const ticket = await loadTicket(ticketId, token);
+  return listProductsForTicket(ticket, page);
 }
 
 async function assertSelectable(ticket, ids) {
@@ -340,6 +439,10 @@ async function assertSelectable(ticket, ids) {
 
 export async function preparePickerSelection({ ticketId, token, input }) {
   const ticket = await loadTicket(ticketId, token);
+  return stageSelection(ticket, input);
+}
+
+async function stageSelection(ticket, input) {
   if (ticket.status === 'consumed') {
     throw new ApiError(409, 'This picker already saved a draft collection', 'PICKER_CONSUMED');
   }
@@ -389,6 +492,10 @@ export async function preparePickerSelection({ ticketId, token, input }) {
 
 export async function confirmPickerSelection({ ticketId, token }) {
   const ticket = await loadTicket(ticketId, token);
+  return finishPickerSelection(ticket);
+}
+
+async function finishPickerSelection(ticket) {
   if (ticket.status === 'consumed' && ticket.collectionId) {
     const saved = await Collection.findOne({ _id: ticket.collectionId, tenantId: ticket.tenantId }).lean();
     return {
@@ -445,7 +552,102 @@ export async function getCollectionProductPickerForCaller(ctx, args) {
   });
 }
 
-export function collectionPickerText(output) {
+async function pickerPageForTicket(ticket, page) {
+  const listed = await listProductsForTicket(ticket, page);
+  return {
+    ...listed,
+    shops: await shopsForTicket(ticket),
+    shopLocked: Boolean(ticket.shopId),
+    productLimit: COLLECTION_DRAFT_PRODUCT_LIMIT,
+    collectionName: ticket.collectionName || '',
+    shopId: ticket.shopId ? String(ticket.shopId) : '',
+    shopName: ticket.shopName || '',
+    status: ticket.status,
+  };
+}
+
+export async function listPickerProductsForCaller(ctx, args) {
+  const caller = requireCaller(ctx);
+  const parsed = collectionPickerListInputSchema.safeParse(args || {});
+  if (!parsed.success) throw invalid('Product picker id is not valid');
+  const ticket = await loadOwnedTicket(caller, parsed.data.ticketId);
+  return pickerPageForTicket(ticket, parsed.data.page || 1);
+}
+
+export async function stagePickerSelectionForCaller(ctx, args) {
+  const caller = requireCaller(ctx);
+  const parsed = collectionPickerStageInputSchema.safeParse(args || {});
+  if (!parsed.success) throw invalid('Choose a collection name, a store, and at least one product');
+  const ticket = await loadOwnedTicket(caller, parsed.data.ticketId);
+  return stageSelection(ticket, {
+    catalogProductIds: parsed.data.catalogProductIds,
+    name: parsed.data.name,
+    shopId: parsed.data.shopId,
+  });
+}
+
+export async function confirmPickerDraftForCaller(ctx, args) {
+  const caller = requireCaller(ctx);
+  const parsed = collectionPickerConfirmInputSchema.safeParse(args || {});
+  if (!parsed.success) throw invalid('Product picker id is not valid');
+  const ticket = await loadOwnedTicket(caller, parsed.data.ticketId);
+  return finishPickerSelection(ticket);
+}
+
+export async function pickerAppMetaForCaller(ctx, output) {
+  const caller = requireCaller(ctx);
+  const ticket = await loadOwnedTicket(caller, output?.ticketId);
+  const page = await pickerPageForTicket(ticket, 1);
+  return {
+    products: page.items,
+    pagination: page.pagination,
+    shops: page.shops,
+    shopLocked: page.shopLocked,
+    productLimit: page.productLimit,
+    collectionName: page.collectionName,
+    shopId: page.shopId,
+    shopName: page.shopName,
+    pickerPageUrl: output?.pickerPageUrl || '',
+  };
+}
+
+export function collectionPickerToolResult(output, { cardVisible = false, picker = null } = {}) {
+  const structuredContent = cardVisible
+    ? (({ pickerPageUrl, ...rest }) => rest)(output)
+    : output;
+  const result = {
+    content: [{ type: 'text', text: collectionPickerText(output, { cardVisible }) }],
+    structuredContent,
+  };
+  if (picker) result._meta = { picker };
+  return result;
+}
+
+export function collectionPickerListText(output) {
+  const pagination = output?.pagination || {};
+  const shown = Array.isArray(output?.items) ? output.items.length : 0;
+  return `Picker page ${pagination.page || 1} of ${pagination.totalPages || 1}: ${shown} products. The in-chat picker shows them. Do not list products.`;
+}
+
+export function collectionPickerStageText(output) {
+  const count = output?.preview?.products?.length || 0;
+  return `Reviewing ${count} products for ${output?.preview?.name || 'the collection'}. Not published until confirmed.`;
+}
+
+export function collectionPickerConfirmText(output) {
+  return `Draft collection ${output?.name || ''} saved with ${output?.productCount || 0} products. It is not published.`;
+}
+
+export function collectionPickerText(output, options = {}) {
+  const cardVisible = Boolean(options && typeof options === 'object' && options.cardVisible);
+  if (cardVisible) {
+    return [
+      `ShelfMerch product picker is open in this chat. ${output.matchCount} matching products.`,
+      'The picker shows each catalog image, name, category, and price.',
+      'The user selects products in the picker. Do not list the products, do not ask for product ids, and do not send the user to another page.',
+      'Confirming in the picker saves a draft and does not publish it.',
+    ].join('\n');
+  }
   const lines = [
     `Product picker ${output.status}. ${output.matchCount} matching ShelfMerch products.`,
   ];
