@@ -25,10 +25,12 @@ function hasShopSelector(value) {
   return Boolean(value.shopId || value.shopName);
 }
 
+export const COLLECTION_DRAFT_PRODUCT_LIMIT = 50;
+
 const draftSchema = z.object({
   ...shopSelectFields,
   name: z.string().trim().min(1).max(160),
-  catalogProductIds: z.array(objectId).min(1).max(50),
+  catalogProductIds: z.array(objectId).min(1).max(COLLECTION_DRAFT_PRODUCT_LIMIT),
   artworkCollectionId: objectId.optional(),
 }).strict().refine(hasShopSelector, {
   message: 'Provide a store id or an exact store name',
@@ -45,6 +47,8 @@ export const COLLECTION_PREPARE_DRAFT_DESCRIPTION = [
   'Preview a draft product collection for a company store without publishing it.',
   'Company admins only. Resolve the destination store by id or exact name. Checks that the store and catalog products belong to this workspace.',
   'Does not change the master catalog, generate artwork, or add store listings.',
+  'When the user is choosing products, call collections_prepare_product_picker first. Do not ask them to type product ids.',
+  'If collections_get_product_picker already reports a saved draft, do not create another one.',
   'Design files are added in the ShelfMerch swag editor.',
 ].join(' ');
 
@@ -154,7 +158,7 @@ function normalizeShopName(name) {
   return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-async function resolveShop(tenantId, selector) {
+export async function resolveShop(tenantId, selector) {
   if (selector.shopId) {
     const shop = await Shop.findOne({ _id: selector.shopId, tenantId });
     if (!shop) throw new NotFoundError('Store not found');

@@ -33,6 +33,7 @@ import {
 import walletsRoutes from './modules/wallets/wallets.routes.js';
 import mcpWalletDocumentRoutes from './modules/mcp/walletsDocumentUpload.routes.js';
 import mcpShopAssetRoutes from './modules/mcp/shopsAssetUpload.routes.js';
+import mcpCollectionPickerRoutes from './modules/mcp/collectionPicker.routes.js';
 import copilotRoutes from './modules/copilot/copilot.routes.js';
 import entitiesRoutes from './modules/entities/entities.routes.js';
 import shopsRoutes from './modules/shops/shops.routes.js';
@@ -318,6 +319,7 @@ export function createApp() {
   api.use('/mcp/wallet-documents', mcpWalletDocumentRoutes);
   // MCP shop logo/banner upload handoff — ticket token auth (no session required).
   api.use('/mcp/shop-assets', mcpShopAssetRoutes);
+  api.use('/mcp/collection-picker', mcpCollectionPickerRoutes);
   api.use('/entities', entitiesRoutes);
   api.use('/shops', shopsRoutes);
   api.use('/catalog', catalogRoutes);

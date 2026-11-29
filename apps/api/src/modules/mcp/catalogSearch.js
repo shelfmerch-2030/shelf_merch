@@ -31,6 +31,8 @@ export const CATALOG_SEARCH_DESCRIPTION = [
   'Search the ShelfMerch selling catalog.',
   'When the user asks for top/first/show N products, pass limit=N. Results follow existing name order and are not popularity-ranked.',
   'When the host shows the catalog product card, that card is the only product presentation. Reply with one short sentence and do not repeat the product list, prices, images, or variants.',
+  'That card has no Select control and each call returns at most one page. pagination.total is the full match count, not the number of cards on screen.',
+  'To choose products for a collection, call collections_prepare_product_picker. Do not ask the user to type product ids.',
   'Clients without that card should use the text result, which lists every product returned on this page and quotes each primaryImageUrl.',
   'sellingPriceInr is the GST-inclusive catalog selling price in rupees and is not reduced by removing GST.',
   'Every variant uses that same selling price. Selecting a color or size does not change it.',
@@ -264,6 +266,7 @@ export function catalogSearchSummary(output) {
     'The catalog product card is the only product presentation.',
     'Reply with one short sentence.',
     'Do not add a product card, image preview, variant table, price list, or repeated product details.',
+    'The card shows this page only and has no Select button. To choose products for a collection, call collections_prepare_product_picker.',
   ].join(' ');
 }
 

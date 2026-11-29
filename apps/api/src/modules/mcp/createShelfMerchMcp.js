@@ -385,6 +385,17 @@ import {
   collectionText,
 } from './shopsCollectionWrite.js';
 import {
+  COLLECTION_PICKER_GET_DESCRIPTION,
+  COLLECTION_PICKER_PREPARE_DESCRIPTION,
+  collectionPickerError,
+  collectionPickerGetInputSchema,
+  collectionPickerOutputSchema,
+  collectionPickerPrepareInputSchema,
+  collectionPickerText,
+  getCollectionProductPickerForCaller,
+  prepareCollectionProductPickerForCaller,
+} from './collectionPicker.js';
+import {
   MERCHANDISE_EXECUTE_DRAFT_DESCRIPTION,
   MERCHANDISE_EXECUTE_LAUNCH_DESCRIPTION,
   MERCHANDISE_PREPARE_DRAFT_DESCRIPTION,
@@ -1601,6 +1612,46 @@ export const shelfMerchMcpHandler = createMcpHandler(
             return {
               isError: true,
               content: [{ type: 'text', text: kitsError(err, fallback) }],
+            };
+          }
+        },
+      );
+    }
+    const pickerTools = [
+      ['collections_prepare_product_picker', 'Open collection product picker', COLLECTION_PICKER_PREPARE_DESCRIPTION, collectionPickerPrepareInputSchema, collectionPickerOutputSchema, false, prepareCollectionProductPickerForCaller, 'Product picker failed.'],
+      ['collections_get_product_picker', 'Read collection product picker', COLLECTION_PICKER_GET_DESCRIPTION, collectionPickerGetInputSchema, collectionPickerOutputSchema, true, getCollectionProductPickerForCaller, 'Product picker status failed.'],
+    ];
+    for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback] of pickerTools) {
+      server.registerTool(
+        name,
+        {
+          title,
+          description,
+          inputSchema,
+          outputSchema,
+          annotations: {
+            readOnlyHint: name.includes('_get_'),
+            destructiveHint: false,
+            idempotentHint: idempotent,
+            openWorldHint: false,
+          },
+          scopeChallenge: requireScopes('shops:publish'),
+          _meta: {
+            securitySchemes: [{ type: 'oauth2', scopes: ['shops:publish'] }],
+          },
+        },
+        async (args, ctx) => {
+          try {
+            const output = await call(ctx, args);
+            return {
+              content: [{ type: 'text', text: collectionPickerText(output, title) }],
+              structuredContent: output,
+            };
+          } catch (err) {
+            logger.error({ errName: err?.name, errCode: err?.code }, `MCP ${name} failed`);
+            return {
+              isError: true,
+              content: [{ type: 'text', text: collectionPickerError(err, fallback) }],
             };
           }
         },
