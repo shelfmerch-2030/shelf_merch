@@ -420,6 +420,17 @@ import {
   readCollectionPickerApp,
 } from './collectionPickerApp.js';
 import {
+  SWAG_WORKFLOW_CONTINUE_DESCRIPTION,
+  SWAG_WORKFLOW_GET_DESCRIPTION,
+  continueSwagWorkflowForCaller,
+  getSwagWorkflowForCaller,
+  swagWorkflowContinueInputSchema,
+  swagWorkflowError,
+  swagWorkflowGetInputSchema,
+  swagWorkflowOutputSchema,
+  swagWorkflowText,
+} from './swagWorkflow.js';
+import {
   MERCHANDISE_EXECUTE_DRAFT_DESCRIPTION,
   MERCHANDISE_EXECUTE_LAUNCH_DESCRIPTION,
   MERCHANDISE_PREPARE_DRAFT_DESCRIPTION,
@@ -1694,6 +1705,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
                   pagination: { page: 1, limit: 24, total: output.matchCount || 0, totalPages: 0 },
                   shops: [],
                   shopLocked: Boolean(output.shopId),
+                  shopDeferred: false,
                   productLimit: 50,
                   collectionName: output.collectionName || '',
                   shopId: output.shopId || '',
@@ -1749,6 +1761,46 @@ export const shelfMerchMcpHandler = createMcpHandler(
             return {
               isError: true,
               content: [{ type: 'text', text: collectionPickerError(err, fallback) }],
+            };
+          }
+        },
+      );
+    }
+    const swagWorkflowTools = [
+      ['collections_get_swag_workflow', 'Read swag collection workflow', SWAG_WORKFLOW_GET_DESCRIPTION, swagWorkflowGetInputSchema, swagWorkflowOutputSchema, true, getSwagWorkflowForCaller, 'Swag workflow status failed.'],
+      ['collections_continue_swag_workflow', 'Continue swag collection workflow', SWAG_WORKFLOW_CONTINUE_DESCRIPTION, swagWorkflowContinueInputSchema, swagWorkflowOutputSchema, false, continueSwagWorkflowForCaller, 'Swag workflow update failed.'],
+    ];
+    for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback] of swagWorkflowTools) {
+      server.registerTool(
+        name,
+        {
+          title,
+          description,
+          inputSchema,
+          outputSchema,
+          annotations: {
+            readOnlyHint: name.includes('_get_'),
+            destructiveHint: false,
+            idempotentHint: idempotent,
+            openWorldHint: false,
+          },
+          scopeChallenge: requireScopes('shops:publish'),
+          _meta: {
+            securitySchemes: [{ type: 'oauth2', scopes: ['shops:publish'] }],
+          },
+        },
+        async (args, ctx) => {
+          try {
+            const output = await call(ctx, args);
+            return {
+              content: [{ type: 'text', text: swagWorkflowText(output) }],
+              structuredContent: output,
+            };
+          } catch (err) {
+            logger.error({ errName: err?.name, errCode: err?.code }, `MCP ${name} failed`);
+            return {
+              isError: true,
+              content: [{ type: 'text', text: swagWorkflowError(err, fallback) }],
             };
           }
         },

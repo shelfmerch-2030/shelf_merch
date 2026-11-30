@@ -14,6 +14,7 @@ export const SHOPS_LIST_DESCRIPTION = [
   'Company admins and department managers can read stores.',
   'Returns id, name, slug, status (draft or live), currency, categories, branding flags, and active product count.',
   'Use this to resume an unfinished draft store before publishing.',
+  'A swag collection asks which store to use only when collections_get_swag_workflow says the step is store.',
 ].join(' ');
 
 export const SHOPS_GET_DESCRIPTION = [

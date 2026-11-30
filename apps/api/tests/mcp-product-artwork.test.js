@@ -17,6 +17,12 @@ import {
   prepareProductArtworkDesign,
   prepareProductArtworkUpload,
 } from '../src/modules/mcp/productArtworkWrite.js';
+import {
+  executeCollectionDraft,
+  executeCollectionPublish,
+  prepareCollectionDraft,
+  prepareCollectionPublish,
+} from '../src/modules/mcp/shopsCollectionWrite.js';
 import { getProductDesignOptions } from '../src/modules/mcp/productDesignOptions.js';
 import * as swagRenderer from '../src/modules/copilot/swagRenderer.service.js';
 import { COPILOT_MCP_TOOL_NAMES } from '../src/modules/copilot/copilotMcpCatalog.js';
@@ -726,6 +732,193 @@ describe('product artwork MCP', () => {
       });
       expect(failed.preview.bakedMockup).toBe(false);
       expect(failed.preview.mockupUrl).toBeUndefined();
+    } finally {
+      configured.mockRestore();
+      render.mockRestore();
+    }
+  });
+
+  it('saves five product designs onto the collection and publishes only after confirmation', async () => {
+    const { prepared, completed } = await uploadArtwork();
+    const products = [];
+    for (let index = 0; index < 5; index += 1) {
+      products.push(await CatalogProduct.create({
+        sku: `TEAM-${index}-${Date.now()}`,
+        name: `Team Product ${index + 1}`,
+        category: 'Apparel',
+        group: 'tee',
+        basePriceInr: 500 + index,
+        baseImageUrl: completed.assetUrl,
+        physicalDimensions: { width: 20, height: 24, length: 18 },
+        printAreas: [{
+          key: 'front',
+          label: 'Front',
+          xIn: 7,
+          yIn: 6,
+          widthIn: 6,
+          heightIn: 6,
+          dpi: 300,
+          methods: ['dtf'],
+        }],
+        variants: [{ sku: `TEAM-SKU-${index}`, color: `Color ${index}`, colorHex: '#112233', size: `S${index}`, enabled: true }],
+      }));
+    }
+    const actor = actorOf({ ...admin, tenantId: tenant._id });
+    const draftInput = {
+      shopId: String(shop._id),
+      name: 'Team Essential',
+      catalogProductIds: products.map((item) => String(item._id)),
+    };
+    const draftPreview = await prepareCollectionDraft({ ...actor, input: draftInput });
+    const drafted = await executeCollectionDraft({
+      ...actor,
+      input: draftInput,
+      confirmationId: draftPreview.confirmationId,
+      idempotencyKey: 'team-essential-draft',
+    });
+    expect(drafted.productCount).toBe(5);
+    expect(drafted.published).toBe(false);
+    await expect(prepareCollectionPublish({
+      ...actor,
+      input: { collectionId: drafted.id, shopId: String(shop._id) },
+    })).rejects.toMatchObject({ code: 'DESIGN_REQUIRED' });
+
+    await Collection.create({
+      tenantId: otherTenant._id,
+      name: 'Team Essential',
+      code: 'C555000111',
+      status: 'draft',
+      shopId: null,
+      shopIds: [],
+      productRefs: products.map((item) => ({
+        catalogProductId: item._id,
+        name: item.name,
+        mockupUrl: '',
+        placements: [],
+      })),
+    });
+
+    const configured = vi.spyOn(swagRenderer, 'rendererConfigured').mockReturnValue(true);
+    const requests = [];
+    const render = vi.spyOn(swagRenderer, 'withSwagRenderer').mockImplementation(async (run) => {
+      requests.push(1);
+      return run({
+        version: 'test-renderer',
+        evaluate: async () => ({ dataUrl: `data:image/png;base64,${ARTWORK_PNG.toString('base64')}` }),
+      });
+    });
+    try {
+      const savedIds = [];
+      let lastConfirmation = '';
+      for (const [index, item] of products.entries()) {
+        const input = designInput({
+          name: 'Team Essential',
+          catalogProductId: String(item._id),
+          artworkTicketId: prepared.ticketId,
+          decorationArea: 'Front',
+          placement: { centerXPercent: 50, centerYPercent: 40, widthPercent: 30, rotationDeg: 0 },
+          variant: { sku: `TEAM-SKU-${index}`, color: `Color ${index}`, size: `S${index}` },
+        });
+        const preview = await prepareProductArtworkDesign({ ...actor, input });
+        expect(preview.preview.bakedMockup).toBe(true);
+        expect(preview.preview.action).toBe('reuse');
+        lastConfirmation = preview.confirmationId;
+        const saved = await executeProductArtworkDesign({
+          ...actor,
+          input,
+          confirmationId: preview.confirmationId,
+          idempotencyKey: `team-essential-design-${index}`,
+        });
+        expect(saved.id).toBe(drafted.id);
+        expect(saved.catalogProductId).toBe(String(item._id));
+        expect(saved.bakedMockup).toBe(true);
+        savedIds.push(saved.id);
+        if (index === 0) {
+          await expect(prepareCollectionPublish({
+            ...actor,
+            input: { collectionId: drafted.id, shopId: String(shop._id) },
+          })).rejects.toMatchObject({ code: 'DESIGN_REQUIRED' });
+        }
+      }
+      expect(new Set(savedIds).size).toBe(1);
+      expect(requests).toHaveLength(10);
+
+      const stored = await Collection.findOne({ _id: drafted.id, tenantId: tenant._id });
+      expect(stored.artworkUrl || '').toBe('');
+      expect(stored.shopId).toBeFalsy();
+      expect(stored.shopIds).toEqual([]);
+      expect(stored.productRefs).toHaveLength(5);
+      stored.productRefs.forEach((ref, index) => {
+        expect(String(ref.catalogProductId)).toBe(String(products[index]._id));
+        expect(ref.mockupUrl).toMatch(/^\/uploads\//);
+        expect(ref.inheritArtwork).toBe(false);
+        expect(ref.placement).toMatchObject({ printCxPct: 50, printCyPct: 40, printWPct: 30, rot: 0 });
+        expect(ref.placements[0]).toMatchObject({
+          key: 'front',
+          artworkUrl: completed.assetUrl,
+          printWPct: 30,
+        });
+        expect(ref.selectedVariant).toMatchObject({
+          sku: `TEAM-SKU-${index}`,
+          color: `Color ${index}`,
+          size: `S${index}`,
+        });
+      });
+      expect(stored.preferredColors).toEqual(['Color 0', 'Color 1', 'Color 2', 'Color 3', 'Color 4']);
+
+      const foreign = await Collection.findOne({ tenantId: otherTenant._id, name: 'Team Essential' });
+      expect(foreign.productRefs.every((ref) => !ref.mockupUrl)).toBe(true);
+
+      const repeat = await prepareProductArtworkDesign({
+        ...actor,
+        input: designInput({
+          name: 'Team Essential',
+          catalogProductId: String(products[0]._id),
+          artworkTicketId: prepared.ticketId,
+          decorationArea: 'Front',
+          variant: { sku: 'TEAM-SKU-0', color: 'Color 0', size: 'S0' },
+        }),
+      });
+      expect(repeat.preview.action).toBe('reuse');
+      expect(repeat.preview.mockupUrl).toBe(stored.productRefs[0].mockupUrl);
+      expect(requests).toHaveLength(10);
+
+      const replay = await executeProductArtworkDesign({
+        ...actor,
+        input: designInput({
+          name: 'Team Essential',
+          catalogProductId: String(products[4]._id),
+          artworkTicketId: prepared.ticketId,
+          decorationArea: 'Front',
+          variant: { sku: 'TEAM-SKU-4', color: 'Color 4', size: 'S4' },
+        }),
+        confirmationId: lastConfirmation,
+        idempotencyKey: 'team-essential-design-4',
+      });
+      expect(replay.id).toBe(drafted.id);
+      expect(requests).toHaveLength(10);
+
+      const publishPreview = await prepareCollectionPublish({
+        ...actor,
+        input: { collectionId: drafted.id, shopId: String(shop._id) },
+      });
+      expect(publishPreview.preview.becomingVisible).toHaveLength(5);
+      const published = await executeCollectionPublish({
+        ...actor,
+        input: { collectionId: drafted.id, shopId: String(shop._id) },
+        confirmationId: publishPreview.confirmationId,
+        idempotencyKey: 'team-essential-publish',
+      });
+      expect(published.visibleProducts).toHaveLength(5);
+      expect(published.shopId).toBe(String(shop._id));
+      const live = await Collection.findOne({ _id: drafted.id, tenantId: tenant._id });
+      expect(live.status).toBe('ready');
+      expect(live.productRefs.map((ref) => ref.mockupUrl)).toEqual(stored.productRefs.map((ref) => ref.mockupUrl));
+      const target = await Shop.findOne({ _id: shop._id, tenantId: tenant._id });
+      expect(target.activeListingKeys).toEqual(expect.arrayContaining(['keep:listing']));
+      expect(target.activeListingKeys.filter((key) => String(key).startsWith(`${drafted.id}:`))).toHaveLength(5);
+      expect((await Shop.findOne({ _id: otherShop._id, tenantId: otherTenant._id })).activeListingKeys).toEqual(['keep:other']);
+      expect(requests).toHaveLength(10);
     } finally {
       configured.mockRestore();
       render.mockRestore();

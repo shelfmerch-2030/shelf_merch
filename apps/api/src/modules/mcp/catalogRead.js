@@ -130,6 +130,7 @@ export function catalogProductContent(product, options = {}) {
 export const CATALOG_LIST_CATEGORIES_DESCRIPTION = [
   'List the active ShelfMerch catalog category hierarchy.',
   'Archived categories are omitted. The tree is Parent, then category, then sub-category.',
+  'For a new swag collection, call collections_get_swag_workflow first. Show these categories only after that workflow asks for them.',
 ].join(' ');
 
 export const catalogListCategoriesInputSchema = z.object({});

@@ -67,7 +67,7 @@ input,select{font:inherit;padding:.5rem .6rem;border:1px solid #ccc;border-radiu
 <div class="fields">
 <label for="collection-name">Collection name</label>
 <input id="collection-name" maxlength="160" autocomplete="off"/>
-<label for="store">Store</label>
+<label for="store" id="store-label">Store</label>
 <select id="store"></select>
 </div>
 <div class="tray" id="tray"></div>
@@ -101,6 +101,7 @@ input,select{font:inherit;padding:.5rem .6rem;border:1px solid #ccc;border-radiu
   var selected = new Map();
   var limit = 50;
   var shopLocked = false;
+  var deferShop = false;
   var seen = new Set();
   function showError(message) {
     error.hidden = !message;
@@ -131,7 +132,7 @@ input,select{font:inherit;padding:.5rem .6rem;border:1px solid #ccc;border-radiu
   }
   function updateCount() {
     count.textContent = selected.size + ' selected';
-    continueButton.disabled = selected.size < 1 || !nameInput.value.trim() || !storeSelect.value;
+    continueButton.disabled = selected.size < 1 || !nameInput.value.trim() || (!deferShop && !storeSelect.value);
     tray.replaceChildren();
     selected.forEach(function (product) {
       var chip = document.createElement('span');
@@ -317,7 +318,12 @@ input,select{font:inherit;padding:.5rem .6rem;border:1px solid #ccc;border-radiu
   api('/context').then(function (context) {
     limit = context.productLimit || limit;
     shopLocked = Boolean(context.shopLocked);
+    deferShop = Boolean(context.deferShop);
     if (context.collectionName) nameInput.value = context.collectionName;
+    if (deferShop) {
+      storeSelect.hidden = true;
+      document.getElementById('store-label').hidden = true;
+    }
     storeSelect.replaceChildren();
     (context.shops || []).forEach(function (shop) {
       var option = document.createElement('option');

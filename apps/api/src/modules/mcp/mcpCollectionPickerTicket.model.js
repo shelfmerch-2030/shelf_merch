@@ -13,6 +13,7 @@ const mcpCollectionPickerTicketSchema = new mongoose.Schema(
     collectionName: { type: String, default: '' },
     shopId: { type: mongoose.Schema.Types.ObjectId, default: null },
     shopName: { type: String, default: '' },
+    deferShop: { type: Boolean, default: false },
     selectedProductIds: { type: [String], default: [] },
     draftPayload: { type: mongoose.Schema.Types.Mixed, default: undefined },
     confirmationId: { type: String, default: '' },

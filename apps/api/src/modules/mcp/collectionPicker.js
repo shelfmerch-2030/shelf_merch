@@ -18,7 +18,9 @@ import { McpCollectionPickerTicket } from './mcpCollectionPickerTicket.model.js'
 import {
   COLLECTION_DRAFT_PRODUCT_LIMIT,
   executeCollectionDraft,
+  executeUnassignedCollectionDraft,
   prepareCollectionDraft,
+  prepareUnassignedCollectionDraft,
   resolveShop,
 } from './shopsCollectionWrite.js';
 
@@ -31,6 +33,7 @@ const prepareInputSchema = z.object({
   name: z.string().trim().min(1).max(160).optional(),
   shopId: objectId.optional(),
   shopName: z.string().trim().min(1).max(80).optional(),
+  deferShop: z.boolean().optional(),
 }).strict();
 
 const selectionSchema = z.object({
@@ -103,6 +106,7 @@ export const collectionPickerListOutputSchema = z.object({
   collectionName: z.string(),
   shopId: z.string(),
   shopName: z.string(),
+  shopDeferred: z.boolean(),
   status: z.string(),
 });
 
@@ -130,6 +134,7 @@ export const COLLECTION_PICKER_PREPARE_DESCRIPTION = [
   'When this client supports MCP Apps, the result renders an in-chat picker with every matching product image, name, category, and price, plus Select and Remove.',
   'The user reviews the selection and confirms inside that picker. Do not list the products, do not ask for product ids, and do not send the user to another page.',
   'Pass the category names the user chose. One picker covers every matching product in those categories.',
+  'When collections_get_swag_workflow says the step is products, pass deferShop true and do not ask for a store. The store is chosen after review.',
   'If the result includes pickerPageUrl, this client cannot show the in-chat picker. Show that link. The token stays in the URL fragment.',
   'Confirming saves a draft collection and does not publish it.',
   'Do not invent product ids, names, images, or prices.',
@@ -262,6 +267,7 @@ async function loadOwnedTicket(caller, ticketId) {
 }
 
 async function shopsForTicket(ticket) {
+  if (ticket.deferShop && !ticket.shopId) return [];
   if (ticket.shopId) {
     return [{ id: String(ticket.shopId), name: ticket.shopName || '' }];
   }
@@ -287,9 +293,10 @@ function instructionsFor(ticket, matchCount) {
     return `Draft collection ${ticket.collectionName} is saved with ${ticket.selectedProductIds.length} products and is not published.`;
   }
   if (ticket.status === 'ready') {
-    return `The user is reviewing ${ticket.selectedProductIds.length} products. The draft is not saved until they confirm on the picker page.`;
+    return `The user is reviewing ${ticket.selectedProductIds.length} products. The draft is not saved until they confirm in the picker.`;
   }
-  return `${matchCount} matching ShelfMerch products are on the picker page. The user has not confirmed a draft.`;
+  const storeNote = ticket.deferShop && !ticket.shopId ? ' Do not ask for a store.' : '';
+  return `${matchCount} matching ShelfMerch products are in the picker. The user has not confirmed a draft.${storeNote}`;
 }
 
 async function presentTicket(ticket, { pickerPageUrl = '', matchCount } = {}) {
@@ -355,6 +362,7 @@ export async function prepareCollectionProductPicker({ tenantId, actorUserId, in
     collectionName: parsed.data.name || '',
     shopId: shop?._id || null,
     shopName: shop?.name || '',
+    deferShop: Boolean(parsed.data.deferShop) && !shop,
     expiresAt: new Date(Date.now() + TICKET_TTL_MS),
   });
   const pickerPageUrl = `${apiBase()}/api/v1/mcp/collection-picker/${ticketId}#pickerToken=${encodeURIComponent(token)}`;
@@ -385,6 +393,7 @@ export async function getPickerContext({ ticketId, token }) {
     shopId: ticket.shopId ? String(ticket.shopId) : '',
     shopName: ticket.shopName || '',
     shopLocked: Boolean(ticket.shopId),
+    deferShop: Boolean(ticket.deferShop) && !ticket.shopId,
     shops: await shopsForTicket(ticket),
     productLimit: COLLECTION_DRAFT_PRODUCT_LIMIT,
     published: false,
@@ -455,17 +464,26 @@ async function stageSelection(ticket, input) {
   if (ticket.shopId && parsed.data.shopId && String(ticket.shopId) !== String(parsed.data.shopId)) {
     throw new ApiError(422, 'This picker is for a different store', 'SHOP_MISMATCH');
   }
-  if (!shopId && !ticket.shopName) throw invalid('Choose a store');
-  const draftInput = {
-    name,
-    catalogProductIds,
-    ...(shopId ? { shopId } : { shopName: ticket.shopName }),
-  };
-  const prepared = await prepareCollectionDraft({
-    tenantId: ticket.tenantId,
-    actorUserId: ticket.userId,
-    input: draftInput,
-  });
+  const deferred = Boolean(ticket.deferShop) && !shopId && !ticket.shopName;
+  if (!deferred && !shopId && !ticket.shopName) throw invalid('Choose a store');
+  const draftInput = deferred
+    ? { name, catalogProductIds }
+    : {
+      name,
+      catalogProductIds,
+      ...(shopId ? { shopId } : { shopName: ticket.shopName }),
+    };
+  const prepared = deferred
+    ? await prepareUnassignedCollectionDraft({
+      tenantId: ticket.tenantId,
+      actorUserId: ticket.userId,
+      input: draftInput,
+    })
+    : await prepareCollectionDraft({
+      tenantId: ticket.tenantId,
+      actorUserId: ticket.userId,
+      input: draftInput,
+    });
   const shop = shopId
     ? await Shop.findOne({ _id: shopId, tenantId: ticket.tenantId }).select('name').lean()
     : null;
@@ -483,7 +501,7 @@ async function stageSelection(ticket, input) {
     published: false,
     preview: {
       name,
-      shopId: prepared.preview.shopId,
+      shopId: prepared.preview.shopId || '',
       shopName: shop?.name || ticket.shopName || '',
       products: await productsByIds(catalogProductIds),
     },
@@ -509,7 +527,9 @@ async function finishPickerSelection(ticket) {
   if (ticket.status !== 'ready' || !ticket.draftPayload || !ticket.confirmationId || !ticket.idempotencyKey) {
     throw new ApiError(409, 'Review the selected products before confirming the draft', 'CONFIRMATION_REQUIRED');
   }
-  const saved = await executeCollectionDraft({
+  const deferred = Boolean(ticket.deferShop) && !ticket.draftPayload.shopId && !ticket.draftPayload.shopName;
+  const executeDraft = deferred ? executeUnassignedCollectionDraft : executeCollectionDraft;
+  const saved = await executeDraft({
     tenantId: ticket.tenantId,
     actorUserId: ticket.userId,
     input: ticket.draftPayload,
@@ -558,6 +578,7 @@ async function pickerPageForTicket(ticket, page) {
     ...listed,
     shops: await shopsForTicket(ticket),
     shopLocked: Boolean(ticket.shopId),
+    shopDeferred: Boolean(ticket.deferShop) && !ticket.shopId,
     productLimit: COLLECTION_DRAFT_PRODUCT_LIMIT,
     collectionName: ticket.collectionName || '',
     shopId: ticket.shopId ? String(ticket.shopId) : '',
@@ -603,6 +624,7 @@ export async function pickerAppMetaForCaller(ctx, output) {
     pagination: page.pagination,
     shops: page.shops,
     shopLocked: page.shopLocked,
+    shopDeferred: page.shopDeferred,
     productLimit: page.productLimit,
     collectionName: page.collectionName,
     shopId: page.shopId,

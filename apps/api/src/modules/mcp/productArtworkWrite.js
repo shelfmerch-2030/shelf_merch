@@ -58,13 +58,14 @@ export const PRODUCT_ARTWORK_PREPARE_UPLOAD_DESCRIPTION = [
   'Show uploadPageUrl as a clickable link. The token stays in the URL fragment.',
   'PNG only, at least 300 DPI on both axes, maximum 5 MB.',
   'After the browser page succeeds, call products_get_artwork_upload. Nothing is applied to a product by this tool.',
+  'During a swag collection, call this only when collections_get_swag_workflow says the step is artwork. Then pass the ticket id to collections_continue_swag_workflow.',
   'Company admins only.',
 ].join(' ');
 
 export const PRODUCT_ARTWORK_GET_UPLOAD_DESCRIPTION = [
   'Check a product artwork upload started by products_prepare_artwork_upload.',
   'status=ready means the file is stored for this workspace. A pending ticket has no artwork URL.',
-  'Then call products_prepare_design. Do not invent an artwork URL.',
+  'Then call products_prepare_design, or collections_continue_swag_workflow when a swag collection workflow is in progress. Do not invent an artwork URL.',
 ].join(' ');
 
 export const PRODUCT_ARTWORK_PREPARE_DESIGN_DESCRIPTION = [
@@ -78,8 +79,10 @@ export const PRODUCT_ARTWORK_PREPARE_DESIGN_DESCRIPTION = [
 
 export const PRODUCT_ARTWORK_EXECUTE_DESIGN_DESCRIPTION = [
   'Save the product artwork design from products_prepare_design onto a draft collection.',
+  'If a draft collection with this name already contains the catalog product and that product has no design yet, the design is saved on that product. Other products in the collection stay as they are.',
   'Requires the confirmation id and an idempotency key.',
   'The collection stays a draft and is not published to the store.',
+  'When a swag workflow is in progress, save designs through collections_continue_swag_workflow. Do not publish from this tool.',
   'A repeat of the same key returns the original draft.',
 ].join(' ');
 
@@ -438,20 +441,45 @@ function samePlacement(stored, placement) {
     && numbersMatch(stored.rot, placement.rot);
 }
 
+function collectionProductRef(collection, productId) {
+  return (collection?.productRefs || []).find((ref) => String(ref.catalogProductId) === String(productId)) || null;
+}
+
+function refHasSavedDesign(ref) {
+  if (!ref) return false;
+  if (String(ref.mockupUrl || '').trim() || String(ref.designOnlyImageUrl || '').trim()) return true;
+  return (ref.placements || []).some((entry) => String(entry.artworkUrl || '').trim());
+}
+
+function designMatchesRef(ref, resolved) {
+  if (!ref) return false;
+  const areaKey = resolved.area.key || resolved.area.label || '';
+  const placed = (ref.placements || []).find((entry) => entry.artworkUrl === resolved.artworkUrl && entry.key === areaKey);
+  const storedVariant = ref.selectedVariant || {};
+  const sameVariant = (storedVariant.sku || '') === (resolved.variant?.sku || '')
+    && sameText(storedVariant.color, resolved.variant?.color)
+    && sameText(storedVariant.size, resolved.variant?.size);
+  return Boolean(placed) && samePlacement(placed, resolved.placement) && sameVariant;
+}
+
+async function openDrafts(tenantId, name) {
+  const rows = await Collection.find({ tenantId, name: name.trim(), status: 'draft' });
+  return rows.filter((row) => !row.shopId && !(row.shopIds || []).length);
+}
+
 async function findSavedDesign(tenantId, input, resolved) {
-  const rows = await Collection.find({ tenantId, name: input.name.trim(), status: 'draft' });
-  return rows.find((row) => {
-    if (row.shopId || row.shopIds?.length) return false;
-    const ref = (row.productRefs || [])[0];
-    if (!ref || String(ref.catalogProductId) !== String(input.catalogProductId)) return false;
-    const areaKey = resolved.area.key || resolved.area.label || '';
-    const placed = (ref.placements || []).find((entry) => entry.artworkUrl === resolved.artworkUrl && entry.key === areaKey);
-    const storedVariant = ref.selectedVariant || {};
-    const sameVariant = (storedVariant.sku || '') === (resolved.variant?.sku || '')
-      && sameText(storedVariant.color, resolved.variant?.color)
-      && sameText(storedVariant.size, resolved.variant?.size);
-    return Boolean(placed) && samePlacement(placed, resolved.placement) && sameVariant;
-  }) || null;
+  const rows = await openDrafts(tenantId, input.name);
+  return rows.find((row) => designMatchesRef(collectionProductRef(row, input.catalogProductId), resolved)) || null;
+}
+
+async function findCollectionAwaitingDesign(tenantId, input) {
+  const rows = await openDrafts(tenantId, input.name);
+  const holders = rows.filter((row) => {
+    const ref = collectionProductRef(row, input.catalogProductId);
+    return ref && !refHasSavedDesign(ref);
+  });
+  holders.sort((left, right) => (right.productRefs?.length || 0) - (left.productRefs?.length || 0));
+  return holders[0] || null;
 }
 
 function mockupFields(mockup) {
@@ -474,7 +502,7 @@ function previewBody(resolved, mockup) {
 }
 
 function presentSaved(collection, resolved, mockup) {
-  const storedUrl = collection?.productRefs?.[0]?.mockupUrl || '';
+  const storedUrl = collectionProductRef(collection, resolved.product._id)?.mockupUrl || '';
   return {
     id: String(collection._id),
     name: collection.name,
@@ -492,6 +520,87 @@ function ensureClaims() {
   return claimsReady;
 }
 
+async function rememberDesignClaim(tenantId, name, productId, collectionId) {
+  const key = designKey(name, productId);
+  let claim = await McpCollectionClaim.findOne({ tenantId, logicalKey: key });
+  if (!claim) {
+    try {
+      claim = await McpCollectionClaim.create({ tenantId, logicalKey: key, collectionId });
+    } catch (error) {
+      if (error?.code !== 11000 && error?.cause?.code !== 11000) throw error;
+      claim = await McpCollectionClaim.findOne({ tenantId, logicalKey: key });
+    }
+  }
+  if (claim && String(claim.collectionId || '') !== String(collectionId)) {
+    await McpCollectionClaim.updateOne({ _id: claim._id, tenantId }, { $set: { collectionId } });
+  }
+}
+
+function applyDesignToRef(ref, resolved, mockup) {
+  const areaKey = resolved.area.key || resolved.area.label || 'area_1';
+  ref.inheritArtwork = false;
+  ref.brand = ref.brand || resolved.product.brand || '';
+  ref.name = ref.name || resolved.product.name;
+  ref.group = ref.group || resolved.product.group || '';
+  if (mockup.mockupUrl) ref.mockupUrl = mockup.mockupUrl;
+  if (mockup.designOnlyImageUrl) ref.designOnlyImageUrl = mockup.designOnlyImageUrl;
+  ref.placement = resolved.placement;
+  ref.placements = [{ key: areaKey, ...resolved.placement, artworkUrl: resolved.artworkUrl }];
+  if (resolved.variant) {
+    ref.selectedVariant = {
+      sku: resolved.variant.sku || '',
+      color: resolved.variant.color || '',
+      size: resolved.variant.size || '',
+      colorHex: resolved.variant.colorHex || '',
+    };
+  }
+}
+
+async function attachDesign(actor, collection, input, resolved) {
+  const tenantId = actor.tenant._id;
+  const mockup = await renderAppliedMockup({
+    tenantId,
+    product: resolved.product,
+    area: resolved.area,
+    artworkUrl: resolved.artworkUrl,
+    placement: resolved.placement,
+  });
+  const ref = collectionProductRef(collection, resolved.product._id);
+  applyDesignToRef(ref, resolved, mockup);
+  if (resolved.variant?.color && !(collection.preferredColors || []).includes(resolved.variant.color)) {
+    collection.preferredColors = [...(collection.preferredColors || []), resolved.variant.color];
+  }
+  collection.markModified('productRefs');
+  await collection.save();
+  await rememberDesignClaim(tenantId, input.name, input.catalogProductId, collection._id);
+  await resolveShopAssetUrl({
+    tenantId,
+    actorUserId: actor.user.userId,
+    ticketId: input.artworkTicketId,
+    expectedKind: 'product_artwork',
+    assetUrl: resolved.artworkUrl,
+    consume: true,
+  });
+  await writeAudit({
+    tenantId,
+    req: { tenantId, user: { userId: actor.user.userId, role: actor.user.role } },
+    action: 'collection.artwork_design',
+    entityType: 'Collection',
+    entityId: collection._id,
+    after: {
+      name: collection.name,
+      status: collection.status,
+      catalogProductId: String(resolved.product._id),
+      artworkUrl: resolved.artworkUrl,
+    },
+  });
+  const saved = presentSaved(collection, resolved, mockup);
+  if (saved.published || (saved.status !== 'draft' && saved.status !== 'ready')) {
+    throw new ApiError(409, 'The design was not left unpublished', 'CONFLICT');
+  }
+  return saved;
+}
+
 async function saveDesign(actor, input) {
   await ensureClaims();
   const tenantId = actor.tenant._id;
@@ -503,6 +612,13 @@ async function saveDesign(actor, input) {
       throw new ApiError(409, 'A collection with this name already exists', 'COLLECTION_EXISTS');
     }
     return presentSaved(existing, resolved);
+  }
+  const holder = await findCollectionAwaitingDesign(tenantId, input);
+  if (holder) {
+    if (holder.status !== 'draft' || isCollectionLinkedToShop(holder, resolved.shop._id)) {
+      throw new ApiError(409, 'A collection with this name already exists', 'COLLECTION_EXISTS');
+    }
+    return attachDesign(actor, holder, input, resolved);
   }
   const key = designKey(input.name, input.catalogProductId);
   let claim = await McpCollectionClaim.findOne({ tenantId, logicalKey: key });
@@ -634,13 +750,24 @@ export async function prepareProductArtworkDesign({ tenantId, actorUserId, input
       assertAdmin(actor);
       planned.resolved = await resolveDesign(tenantId, actorUserId, requested.data);
       planned.existing = await findSavedDesign(tenantId, requested.data, planned.resolved);
-      planned.mockup = await renderAppliedMockup({
-        tenantId,
-        product: planned.resolved.product,
-        area: planned.resolved.area,
-        artworkUrl: planned.resolved.artworkUrl,
-        placement: planned.resolved.placement,
-      });
+      if (planned.existing) {
+        const ref = collectionProductRef(planned.existing, planned.resolved.product._id);
+        planned.resolved.savedMockupUrl = ref?.mockupUrl || '';
+        planned.mockup = {
+          bakedMockup: Boolean(ref?.mockupUrl),
+          mockupUrl: ref?.mockupUrl || '',
+          designOnlyImageUrl: ref?.designOnlyImageUrl || '',
+        };
+      } else {
+        planned.holder = await findCollectionAwaitingDesign(tenantId, requested.data);
+        planned.mockup = await renderAppliedMockup({
+          tenantId,
+          product: planned.resolved.product,
+          area: planned.resolved.area,
+          artworkUrl: planned.resolved.artworkUrl,
+          placement: planned.resolved.placement,
+        });
+      }
     },
     validate: async () => requested.data,
     resourceState: async () => designSnapshotFrom(
@@ -652,7 +779,7 @@ export async function prepareProductArtworkDesign({ tenantId, actorUserId, input
     confirmationId: prepared.confirmationId,
     expiresAt: prepared.expiresAt,
     preview: {
-      action: planned.existing ? 'reuse' : 'create',
+      action: planned.existing || planned.holder ? 'reuse' : 'create',
       name: requested.data.name.trim(),
       shopId: String(planned.resolved.shop._id),
       catalogProductId: String(planned.resolved.product._id),

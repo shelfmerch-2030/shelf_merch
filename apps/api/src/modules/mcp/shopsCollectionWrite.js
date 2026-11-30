@@ -36,6 +36,11 @@ const draftSchema = z.object({
   message: 'Provide a store id or an exact store name',
 });
 
+const unassignedDraftSchema = z.object({
+  name: z.string().trim().min(1).max(160),
+  catalogProductIds: z.array(objectId).min(1).max(COLLECTION_DRAFT_PRODUCT_LIMIT),
+}).strict();
+
 const publishSchema = z.object({
   collectionId: objectId,
   ...shopSelectFields,
@@ -47,9 +52,10 @@ export const COLLECTION_PREPARE_DRAFT_DESCRIPTION = [
   'Preview a draft product collection for a company store without publishing it.',
   'Company admins only. Resolve the destination store by id or exact name. Checks that the store and catalog products belong to this workspace.',
   'Does not change the master catalog, generate artwork, or add store listings.',
+  'A new swag collection in ChatGPT follows collections_get_swag_workflow. Do not call this tool to skip that workflow.',
   'When the user is choosing products, call collections_prepare_product_picker first. Do not ask them to type product ids.',
   'If collections_get_product_picker already reports a saved draft, do not create another one.',
-  'Design files are added in the ShelfMerch swag editor.',
+  'Designs are saved with products_execute_design onto the draft. The collection stays unpublished until an explicit publish confirmation.',
 ].join(' ');
 
 export const COLLECTION_EXECUTE_DRAFT_DESCRIPTION = [
@@ -63,6 +69,7 @@ export const COLLECTION_PREPARE_PUBLISH_DESCRIPTION = [
   'Preview which products will become visible when a collection is published to a store.',
   'Company admins only. Publishing requires a design that already exists.',
   'Nothing is published by this preview.',
+  'If collections_get_swag_workflow has an active workflow for this collection, do not call this tool. That workflow publishes only after the user confirms the store.',
 ].join(' ');
 
 export const COLLECTION_EXECUTE_PUBLISH_DESCRIPTION = [
@@ -70,6 +77,7 @@ export const COLLECTION_EXECUTE_PUBLISH_DESCRIPTION = [
   'Requires the confirmation id and an idempotency key.',
   'Adds only that collection\'s products to the store.',
   'A retry does not duplicate the collection or its listings.',
+  'Do not call this for a swag collection whose workflow has not reached an explicit publish confirmation.',
 ].join(' ');
 
 const productPreviewSchema = z.object({
@@ -267,14 +275,19 @@ function presentDraft(collection, shopId) {
 }
 
 async function saveDraft(actor, input) {
+  const shop = await resolveShop(actor.tenant._id, shopSelector(input));
+  return persistDraft(actor, input, shop);
+}
+
+async function persistDraft(actor, input, shop) {
   await ensureClaims();
   const tenantId = actor.tenant._id;
   assertAdmin(actor);
-  const shop = await resolveShop(tenantId, shopSelector(input));
+  const shopId = shop?._id || '';
   const products = await loadProducts(input.catalogProductIds);
   const artwork = await artworkFromReference(tenantId, input.artworkCollectionId, products);
   const existing = await matchingDraft(tenantId, input, products);
-  if (existing) return presentDraft(existing, shop._id);
+  if (existing) return presentDraft(existing, shopId);
   const key = nameKey(input.name);
   let claim = await McpCollectionClaim.findOne({ tenantId, logicalKey: key });
   if (!claim) {
@@ -290,7 +303,7 @@ async function saveDraft(actor, input) {
     if (linked?.status === 'draft') {
       const wanted = products.map((product) => String(product._id)).join(',');
       const ids = (linked.productRefs || []).map((ref) => String(ref.catalogProductId)).join(',');
-      if (ids === wanted) return presentDraft(linked, shop._id);
+      if (ids === wanted) return presentDraft(linked, shopId);
     }
     if (linked) throw new ApiError(409, 'A collection with this name already exists', 'COLLECTION_EXISTS');
   }
@@ -315,7 +328,7 @@ async function saveDraft(actor, input) {
     entityId: collection._id,
     after: { name: collection.name, status: collection.status, productCount: collection.productRefs.length },
   });
-  return presentDraft(collection, shop._id);
+  return presentDraft(collection, shopId);
 }
 
 async function draftSnapshot(tenantId, input) {
@@ -343,6 +356,7 @@ export async function prepareCollectionDraft({ tenantId, actorUserId, input, now
     now,
     authorize: async (actor) => {
       assertAdmin(actor);
+      await guardActiveDraft(tenantId, actorUserId, requested.data.name);
       planned.products = await loadProducts(requested.data.catalogProductIds);
       planned.shop = await resolveShop(tenantId, shopSelector(requested.data));
       planned.artwork = await artworkFromReference(tenantId, requested.data.artworkCollectionId, planned.products);
@@ -390,6 +404,7 @@ export async function executeCollectionDraft({
     now,
     authorize: async (actor) => {
       assertAdmin(actor);
+      await guardActiveDraft(tenantId, actorUserId, requested.data.name);
       await resolveShop(tenantId, shopSelector(requested.data));
     },
     validate: async () => requested.data,
@@ -416,6 +431,96 @@ export async function executeCollectionDraft({
   return saved;
 }
 
+async function unassignedSnapshot(tenantId, input) {
+  const products = await loadProducts(input.catalogProductIds);
+  const existing = await matchingDraft(tenantId, input, products);
+  return {
+    name: normalizeName(input.name),
+    products: products.map((product) => ({ id: String(product._id), name: product.name })),
+    exists: Boolean(existing),
+    collectionId: existing ? String(existing._id) : '',
+  };
+}
+
+export async function prepareUnassignedCollectionDraft({ tenantId, actorUserId, input, now }) {
+  const requested = unassignedDraftSchema.safeParse(businessInput(input));
+  if (!requested.success) throw invalid();
+  const planned = {};
+  const prepared = await prepareMcpWrite({
+    tenantId,
+    actorUserId,
+    operation: 'shops.collection_draft_unassigned',
+    payload: requested.data,
+    now,
+    authorize: async (actor) => {
+      assertAdmin(actor);
+      planned.products = await loadProducts(requested.data.catalogProductIds);
+      planned.existing = await matchingDraft(tenantId, requested.data, planned.products);
+    },
+    validate: async () => requested.data,
+    resourceState: async () => unassignedSnapshot(tenantId, requested.data),
+    summary: async () => ({
+      action: 'preview',
+      name: requested.data.name,
+      productCount: planned.products.length,
+    }),
+  });
+  return {
+    confirmationId: prepared.confirmationId,
+    expiresAt: prepared.expiresAt,
+    preview: {
+      action: planned.existing ? 'reuse' : 'create',
+      name: requested.data.name.trim(),
+      shopId: '',
+      status: 'draft',
+      products: planned.products.map((product) => ({
+        catalogProductId: String(product._id),
+        name: product.name,
+      })),
+      designReady: false,
+    },
+  };
+}
+
+export async function executeUnassignedCollectionDraft({
+  tenantId, actorUserId, input, confirmationId, idempotencyKey, now,
+}) {
+  const requested = unassignedDraftSchema.safeParse(businessInput(input));
+  if (!requested.success) throw invalid();
+  return executeMcpWrite({
+    tenantId,
+    actorUserId,
+    operation: 'shops.collection_draft_unassigned',
+    payload: requested.data,
+    confirmationId,
+    idempotencyKey,
+    now,
+    authorize: async (actor) => {
+      assertAdmin(actor);
+      await loadProducts(requested.data.catalogProductIds);
+    },
+    validate: async () => requested.data,
+    resourceState: async () => unassignedSnapshot(tenantId, requested.data),
+    reconcile: async () => {
+      const products = await loadProducts(requested.data.catalogProductIds);
+      const existing = await matchingDraft(tenantId, requested.data, products);
+      if (existing) return { outcome: 'completed', result: presentDraft(existing, '') };
+      const claim = await McpCollectionClaim.findOne({ tenantId, logicalKey: nameKey(requested.data.name) });
+      if (claim?.collectionId) {
+        const linked = await Collection.findOne({ _id: claim.collectionId, tenantId });
+        if (linked?.status === 'draft') {
+          const wanted = products.map((product) => String(product._id)).join(',');
+          const ids = (linked.productRefs || []).map((ref) => String(ref.catalogProductId)).join(',');
+          if (ids === wanted) return { outcome: 'completed', result: presentDraft(linked, '') };
+        }
+        if (linked) return { outcome: 'uncertain' };
+      }
+      return { outcome: 'absent' };
+    },
+    execute: async (actor) => persistDraft(actor, requested.data, null),
+  });
+}
+
 function visibleLists(collection, shop) {
   const active = new Set((shop.activeListingKeys || []).map(String));
   const becomingVisible = [];
@@ -440,6 +545,16 @@ function assertCanPublish(collection) {
   if (!designReady(collection)) {
     throw new ApiError(422, 'Add the design in the ShelfMerch swag editor before publishing', 'DESIGN_REQUIRED');
   }
+}
+
+async function guardActiveDraft(tenantId, userId, name) {
+  const { assertSwagWorkflowAllowsDraft } = await import('./swagWorkflow.js');
+  await assertSwagWorkflowAllowsDraft({ tenantId, userId, name });
+}
+
+async function guardActivePublish(tenantId, userId, collectionId, shopId) {
+  const { assertSwagWorkflowAllowsPublish } = await import('./swagWorkflow.js');
+  await assertSwagWorkflowAllowsPublish({ tenantId, userId, collectionId, shopId });
 }
 
 async function assertNoDuplicateListing(tenantId, shop, collection) {
@@ -506,6 +621,7 @@ export async function prepareCollectionPublish({ tenantId, actorUserId, input, n
       assertAdmin(actor);
       planned.collection = await loadOwnedCollection(tenantId, requested.data.collectionId);
       planned.shop = await resolveShop(tenantId, shopSelector(requested.data));
+      await guardActivePublish(tenantId, actorUserId, planned.collection._id, planned.shop._id);
       assertCanPublish(planned.collection);
       if (!isCollectionLinkedToShop(planned.collection, planned.shop._id)) {
         await assertNoDuplicateListing(tenantId, planned.shop, planned.collection);
@@ -548,6 +664,8 @@ export async function executeCollectionPublish({
     authorize: async (actor) => {
       assertAdmin(actor);
       const collection = await loadOwnedCollection(tenantId, requested.data.collectionId);
+      const shop = await resolveShop(tenantId, shopSelector(requested.data));
+      await guardActivePublish(tenantId, actorUserId, collection._id, shop._id);
       assertCanPublish(collection);
     },
     validate: async () => requested.data,
@@ -567,6 +685,7 @@ export async function executeCollectionPublish({
     execute: async (actor) => {
       const collection = await loadOwnedCollection(tenantId, requested.data.collectionId);
       const shop = await resolveShop(tenantId, shopSelector(requested.data));
+      await guardActivePublish(tenantId, actor.user.userId, collection._id, shop._id);
       assertCanPublish(collection);
       const before = new Set((shop.activeListingKeys || []).map(String));
       if (!isCollectionLinkedToShop(collection, shop._id)) {

@@ -45,6 +45,7 @@ let products = [];
 let pagination = { page: 0, limit: 24, total: 0, totalPages: 0 };
 let shops = [];
 let shopLocked = false;
+let shopDeferred = false;
 let shopId = '';
 let shopName = '';
 let productLimit = 50;
@@ -250,6 +251,7 @@ function applyPage(body) {
   }
   if (Array.isArray(body.shops) && body.shops.length) shops = body.shops;
   if (typeof body.shopLocked === 'boolean') shopLocked = body.shopLocked;
+  if (typeof body.shopDeferred === 'boolean') shopDeferred = body.shopDeferred;
   if (typeof body.productLimit === 'number') productLimit = body.productLimit;
   if (typeof body.collectionName === 'string' && body.collectionName && !document.getElementById('name').value) {
     document.getElementById('name').value = body.collectionName;
@@ -263,6 +265,7 @@ function applyPage(body) {
 function fillShopControl() {
   const slot = document.getElementById('shop-slot');
   slot.replaceChildren();
+  if (shopDeferred) return;
   if (shopLocked) {
     const label = document.createElement('p');
     label.className = 'shop';
@@ -373,7 +376,7 @@ function reviewCard(product) {
 
 function canConfirm() {
   const name = document.getElementById('name').value.trim();
-  return Boolean(name) && Boolean(shopId) && selected.size > 0 && selected.size <= productLimit;
+  return Boolean(name) && (shopDeferred || Boolean(shopId)) && selected.size > 0 && selected.size <= productLimit;
 }
 
 function paint(force) {
@@ -508,6 +511,7 @@ function boot(params) {
     pagination: picker.pagination,
     shops: picker.shops || [],
     shopLocked: picker.shopLocked,
+    shopDeferred: picker.shopDeferred,
     productLimit: picker.productLimit,
     collectionName: picker.collectionName || ticket.collectionName || '',
     shopId: picker.shopId || ticket.shopId || '',
