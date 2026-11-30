@@ -65,7 +65,7 @@ const setupRequestSchema = z.object({
     .min(8)
     .max(80)
     .optional()
-    .describe('ticketId from wallets_prepare_document_upload after the user uploads via uploadPageUrl.'),
+    .describe('Verified ready ticketId from wallets_prepare_document_upload.'),
   ...walletContactFieldsRequired,
 }).strict();
 
@@ -87,7 +87,7 @@ export const WALLETS_PREPARE_SETUP_DESCRIPTION = [
   'Collect every required field before calling: budget name, amount (INR), Period start (validFrom), Period end (validTo), billing address, PIN, mobile, GSTIN, and funding method.',
   'Period start/end match the dashboard date inputs: use YYYY-MM-DD (example 2026-04-01). Same optional/nullable rules as POST /wallets/setup — still ask for them so the preview matches the dashboard Budget summary.',
   'Funding methods: po_upload (Upload Agreement / PO) or online (Pay Online / Razorpay).',
-  'If po_upload and amount > 0: FIRST call wallets_prepare_document_upload, have the user open uploadPageUrl in a browser to upload the PDF, poll wallets_get_document_upload, THEN call this tool with documentTicketId.',
+  'If po_upload and amount > 0: call wallets_prepare_document_upload, wait for the PDF upload, verify it with wallets_get_document_upload, then call this tool with documentTicketId.',
   'Do not claim a file pasted into chat was uploaded to ShelfMerch.',
   'Company admins only. Nothing is saved. Applying requires wallets_execute_setup after explicit user confirmation.',
 ].join(' ');
@@ -1011,7 +1011,7 @@ const WRITE_ERRORS = {
   FORBIDDEN: 'You cannot set up the organization wallet.',
   NOT_FOUND: 'That wallet or payment was not found.',
   VALIDATION: 'Wallet setup details are not valid.',
-  DOCUMENT_REQUIRED: 'Upload the purchase order first: call wallets_prepare_document_upload, open uploadPageUrl in a browser, then pass documentTicketId here.',
+  DOCUMENT_REQUIRED: 'Upload the purchase order first with wallets_prepare_document_upload, then pass the verified documentTicketId here.',
   INVALID_DOCUMENT_URL: 'That document reference is not valid for this workspace.',
   WALLET_EXISTS: 'A wallet with this name is already being created.',
   FUNDING_PENDING: 'A funding request is already pending finance approval.',

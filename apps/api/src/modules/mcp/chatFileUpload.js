@@ -1,0 +1,140 @@
+import { get } from 'node:https';
+import { z } from 'zod';
+import { ApiError, ForbiddenError } from '../../utils/errors.js';
+import { resolvePublicHostname } from '../copilot/copilotExternalListingMedia.js';
+import { employeeReaderFromContext } from './employeesRead.js';
+import { storeChatArtwork } from './shopsAssetUpload.js';
+import { storeChatWalletDocument } from './walletsDocumentUpload.js';
+
+const MB = 1024 * 1024;
+const FILE_HOST = 'files.oaiusercontent.com';
+
+export const CHAT_UPLOADS = {
+  artwork: {
+    tool: 'products_store_chat_artwork',
+    uri: 'ui://shelfmerch/upload-artwork.html',
+    scope: 'shops:write',
+    title: 'Upload product artwork',
+    mime: 'image/png',
+    extension: '.png',
+    maxMb: 5,
+    hint: 'PNG, at least 300 DPI, up to 5 MB.',
+    next: 'Continue the artwork workflow using products_get_artwork_upload and the verified ticket.',
+    store: storeChatArtwork,
+  },
+  document: {
+    tool: 'wallets_store_chat_document',
+    uri: 'ui://shelfmerch/upload-wallet-document.html',
+    scope: 'wallets:setup',
+    title: 'Upload PO or agreement',
+    mime: 'application/pdf',
+    extension: '.pdf',
+    maxMb: 25,
+    hint: 'PDF, up to 25 MB.',
+    next: 'Continue the wallet workflow using the verified ticket as documentTicketId.',
+    store: storeChatWalletDocument,
+  },
+};
+
+export const chatUploadInput = z.object({
+  ticketId: z.string().regex(/^[a-f0-9]{32}$/),
+  file: z.object({
+    file_id: z.string().min(1).max(256),
+    download_url: z.string().min(1).max(8192),
+    mime_type: z.string().max(100).optional(),
+    file_name: z.string().max(255).optional(),
+  }),
+});
+export const chatUploadOutput = z.object({ ticketId: z.string(), status: z.literal('ready') });
+export const chatUploadPrepareOutput = z.object({
+  ticketId: z.string(), expiresAt: z.string(), status: z.literal('pending'),
+});
+
+function downloadError(code = 'FILE_DOWNLOAD_FAILED') {
+  return new ApiError(422, 'Could not download the file. Select it again to get a fresh link.', code);
+}
+
+function requestFile(url, address, signal) {
+  return new Promise((resolve, reject) => {
+    get(url, {
+      agent: false,
+      signal,
+      family: address.family,
+      lookup: (_hostname, options, callback) => {
+        if (options.all) callback(null, [address]);
+        else callback(null, address.address, address.family);
+      },
+    }, resolve).on('error', reject);
+  });
+}
+
+export async function downloadChatFile(config, file, { resolveHost = resolvePublicHostname, request = requestFile } = {}) {
+  const url = URL.parse(file.download_url);
+  if (!url || url.protocol !== 'https:' || url.hostname !== FILE_HOST || url.port || url.username || url.password || url.hash) {
+    throw downloadError('FILE_HOST_NOT_ALLOWED');
+  }
+  const maxBytes = config.maxMb * MB;
+  const signal = AbortSignal.timeout(20_000);
+  let buffer;
+  try {
+    const [address] = (await resolveHost(url.hostname)) || [];
+    if (!address) throw downloadError();
+    signal.throwIfAborted();
+    const response = await request(url, address, signal);
+    if (response.statusCode !== 200 || Number(response.headers['content-length']) > maxBytes) {
+      response.destroy();
+      if (response.statusCode === 401 || response.statusCode === 403 || response.statusCode === 404 || response.statusCode === 410) {
+        throw downloadError('FILE_LINK_EXPIRED');
+      }
+      if (response.statusCode === 200) throw new ApiError(413, 'The file exceeds the upload size limit.', 'FILE_TOO_LARGE');
+      throw downloadError();
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response) {
+      size += chunk.length;
+      if (size > maxBytes) throw new ApiError(413, 'The file exceeds the upload size limit.', 'FILE_TOO_LARGE');
+      chunks.push(chunk);
+    }
+    buffer = Buffer.concat(chunks);
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw downloadError();
+  }
+  const originalname = (file.file_name || 'upload' + config.extension).split(/[\\/]/).pop();
+  if (!originalname.toLowerCase().endsWith(config.extension) ||
+      (file.mime_type && file.mime_type !== config.mime) ||
+      (config.mime === 'application/pdf' && buffer.subarray(0, 5).toString('ascii') !== '%PDF-')) {
+    throw new ApiError(422, 'Choose a valid ' + config.extension.slice(1).toUpperCase() + ' file.', 'INVALID_FILE');
+  }
+  return { buffer, originalname, mimetype: config.mime, size: buffer.length };
+}
+
+export async function storeChatUpload(config, ctx, args, load = downloadChatFile) {
+  const caller = employeeReaderFromContext(ctx);
+  if (!caller.tenantId || !caller.user?.userId) throw new ForbiddenError('Connect your ShelfMerch account to upload.');
+  const result = await config.store({
+    tenantId: caller.tenantId,
+    actorUserId: caller.user.userId,
+    ticketId: args.ticketId,
+    loadFile: () => load(config, args.file),
+  });
+  if (result.status !== 'ready') throw new ApiError(409, 'The upload is not ready.', 'UPLOAD_NOT_READY');
+  return { ticketId: result.ticketId, status: 'ready' };
+}
+
+export function chatUploadError(error) {
+  const messages = {
+    NOT_FOUND: 'This upload ticket could not be found.',
+    FORBIDDEN: 'Your account cannot upload this file.',
+    FILE_HOST_NOT_ALLOWED: 'This download host is unsupported. Use the browser upload option.',
+    FILE_LINK_EXPIRED: 'The file link expired or could not be accessed. Select the file again.',
+    FILE_DOWNLOAD_FAILED: 'Could not download the file. Select it again to retry.',
+    FILE_TOO_LARGE: 'The file exceeds the upload size limit.',
+    INVALID_FILE: 'The selected file is not a valid file of the required type.',
+    INVALID_ARTWORK: 'Choose a valid PNG with at least 300 DPI.',
+    CONFIRMATION_EXPIRED: 'This upload ticket expired. Ask for a new upload.',
+    CONFIRMATION_REUSED: 'This upload ticket has already been used.',
+  };
+  return messages[error?.code] || 'ShelfMerch could not store the file. Please try again.';
+}

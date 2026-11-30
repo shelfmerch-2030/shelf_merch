@@ -53,18 +53,19 @@ const designSchema = z.object({
 });
 
 export const PRODUCT_ARTWORK_PREPARE_UPLOAD_DESCRIPTION = [
-  'Start a secure browser upload for product artwork.',
-  'ChatGPT and other MCP clients cannot pass an attached file into ShelfMerch. Do not treat a chat attachment as uploaded.',
-  'Show uploadPageUrl as a clickable link. The token stays in the URL fragment.',
+  'Open the secure in-chat upload card for product artwork. The card offers a browser fallback.',
+  'A ChatGPT attachment is not a stored ShelfMerch file. Continue only after the ticket is verified ready.',
   'PNG only, at least 300 DPI on both axes, maximum 5 MB.',
-  'After the browser page succeeds, call products_get_artwork_upload. Nothing is applied to a product by this tool.',
+  'After the upload succeeds, call products_get_artwork_upload. Nothing is applied to a product by this tool.',
   'During a swag collection, call this only when collections_get_swag_workflow says the step is artwork. Then pass the ticket id to collections_continue_swag_workflow.',
   'Company admins only.',
 ].join(' ');
 
 export const PRODUCT_ARTWORK_GET_UPLOAD_DESCRIPTION = [
   'Check a product artwork upload started by products_prepare_artwork_upload.',
-  'status=ready means the file is stored for this workspace. A pending ticket has no artwork URL.',
+  'status=ready means the file is already stored for this account. Do not ask the user to upload again.',
+  'For a pending ticket, ask the user to finish the existing upload, then call this tool again.',
+  'A new ChatGPT conversation resumes with collections_get_swag_workflow. That call rechecks this ticket.',
   'Then call products_prepare_design, or collections_continue_swag_workflow when a swag collection workflow is in progress. Do not invent an artwork URL.',
 ].join(' ');
 

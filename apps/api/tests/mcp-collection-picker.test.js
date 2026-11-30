@@ -9,7 +9,7 @@ import { Shop } from '../src/modules/shops/shop.model.js';
 import { CATALOG_SEARCH_DESCRIPTION } from '../src/modules/mcp/catalogSearch.js';
 import { COPILOT_MCP_TOOL_NAMES } from '../src/modules/copilot/copilotMcpCatalog.js';
 import { pickerPageHtml } from '../src/modules/mcp/collectionPicker.routes.js';
-import { collectionPickerAppHtml, collectionPickerAppToolMeta, collectionPickerToolMeta } from '../src/modules/mcp/collectionPickerApp.js';
+import { collectionPickerAppHtml, collectionPickerAppResourceMeta, collectionPickerAppToolMeta, collectionPickerToolMeta } from '../src/modules/mcp/collectionPickerApp.js';
 import {
   collectionPickerToolResult,
   confirmPickerDraftForCaller,
@@ -78,6 +78,7 @@ describe('collection product picker', () => {
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('no Select control');
     expect(collectionPickerToolMeta()['openai/outputTemplate']).toBe('ui://shelfmerch/collection-product-picker-v1.html');
     expect(collectionPickerAppToolMeta().ui.visibility).toEqual(['app']);
+    expect(collectionPickerAppResourceMeta()['openai/ui'].availableDisplayModes).toEqual(['inline']);
     const html = pickerPageHtml();
     expect(html).toContain('Continue with selected products');
     expect(html).toContain('Confirm and save draft');
@@ -381,8 +382,6 @@ describe('collection product picker', () => {
               },
             },
           });
-        } else if (data.method === 'ui/request-display-mode') {
-          deliver({ jsonrpc: '2.0', id: data.id, result: { mode: 'inline' } });
         } else if (data.method === 'tools/call' && data.params.name === 'collections_list_picker_products') {
           deliver({
             jsonrpc: '2.0',
@@ -429,7 +428,8 @@ describe('collection product picker', () => {
       throw new Error(`picker app did not update: ${view.document.body.textContent}`);
     };
     await ready(() => view.document.getElementById('progress')?.textContent === '4 of 4');
-    expect(calls.some((call) => call.method === 'ui/request-display-mode' && call.params.mode === 'fullscreen')).toBe(true);
+    expect(calls.find((call) => call.method === 'ui/initialize')?.params.appCapabilities.availableDisplayModes).toEqual(['inline']);
+    expect(calls.some((call) => call.method === 'ui/request-display-mode')).toBe(false);
     expect(view.document.body.textContent).not.toContain('pickerToken');
     const names = new Set();
     const list = view.document.getElementById('list');
@@ -449,6 +449,12 @@ describe('collection product picker', () => {
     expect(polo.querySelector('.price').textContent).toBe('₹840');
     expect(mug.querySelector('.category').textContent).toBe('Drinkware');
     polo.querySelector('button.select').click();
+    const poloAction = () => view.document.querySelector('article.card button.select');
+    expect(poloAction().textContent).toBe('Remove');
+    poloAction().click();
+    expect(view.document.getElementById('count').textContent).toBe('0 selected');
+    expect(poloAction().textContent).toBe('Select');
+    poloAction().click();
     mug.querySelector('button.select').click();
     expect(view.document.getElementById('count').textContent).toBe('2 selected');
     view.document.getElementById('review-button').click();

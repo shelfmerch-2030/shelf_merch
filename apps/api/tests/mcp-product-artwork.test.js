@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
+import { Readable } from 'node:stream';
 import request from 'supertest';
 import { connectTestDb, clearTestDb, disconnectTestDb } from './setup.js';
 import { createApp } from '../src/app.js';
@@ -28,6 +29,8 @@ import * as swagRenderer from '../src/modules/copilot/swagRenderer.service.js';
 import { COPILOT_MCP_TOOL_NAMES } from '../src/modules/copilot/copilotMcpCatalog.js';
 import { clearTenantLimitCache } from '../src/services/tenantGuardrails.service.js';
 import { makeTenant, makeUser } from './helpers.js';
+import { CHAT_UPLOADS, downloadChatFile, storeChatUpload } from '../src/modules/mcp/chatFileUpload.js';
+import * as storage from '../src/services/storage.service.js';
 
 const apiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -158,6 +161,36 @@ beforeEach(async () => {
 });
 
 describe('product artwork MCP', () => {
+  it('validates and stores artwork from a private ChatGPT transfer before the design can proceed', async () => {
+    const prepared = await prepareProductArtworkUpload({ tenantId: tenant._id, actorUserId: admin.user._id, input: {} });
+    const caller = user => ({ authInfo: { extra: { tenantId: user.user.tenantId, userId: user.user._id } } });
+    const args = { ticketId: prepared.ticketId, file: {
+      file_id: 'file-example', download_url: 'https://files.oaiusercontent.com/file?signature=private', file_name: 'mark.png',
+    } };
+    const load = vi.fn((config, file) => downloadChatFile(config, file, {
+      resolveHost: async () => [{ address: '1.1.1.1', family: 4 }],
+      request: async () => Object.assign(Readable.from([ARTWORK_PNG]), { statusCode: 200, headers: {} }),
+    }));
+    await expect(storeChatUpload(CHAT_UPLOADS.artwork, caller(otherAdmin), args, load)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(load).not.toHaveBeenCalled();
+    await expect(storeChatUpload(CHAT_UPLOADS.artwork, caller(admin), args, async () => ({
+      buffer: makePng(2000), size: ARTWORK_PNG.length, originalname: 'mark.png', mimetype: 'image/png',
+    }))).rejects.toThrow();
+    const put = vi.spyOn(storage, 'uploadFile').mockRejectedValueOnce(new Error('Storage unavailable'));
+    try {
+      await expect(storeChatUpload(CHAT_UPLOADS.artwork, caller(admin), args, load)).rejects.toThrow('Storage unavailable');
+      expect((await getProductArtworkUpload({ tenantId: tenant._id, actorUserId: admin.user._id, ticketId: prepared.ticketId })).status).toBe('pending');
+    } finally {
+      put.mockRestore();
+    }
+    await expect(storeChatUpload(CHAT_UPLOADS.artwork, caller(admin), args, load)).resolves.toEqual({
+      ticketId: prepared.ticketId, status: 'ready',
+    });
+    const result = await getProductArtworkUpload({ tenantId: tenant._id, actorUserId: admin.user._id, ticketId: prepared.ticketId });
+    expect(result.status).toBe('ready');
+    expect(result.assetUrl).toContain(String(tenant._id));
+  });
+
   it('keeps the new ChatGPT tools off the embedded copilot catalog', () => {
     for (const name of [
       'products_prepare_artwork_upload',

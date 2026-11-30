@@ -3,6 +3,7 @@ import { CATALOG_PRODUCT_CARD_MIME, catalogProductCardResourceDomains, officialC
 export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v1.html';
 
 export const COLLECTION_PICKER_APP_MIME = CATALOG_PRODUCT_CARD_MIME;
+const PICKER_HEIGHT = 480;
 
 /** Model-visible prepare tool. ChatGPT renders this resource instead of sending the user to the browser page. */
 export function collectionPickerToolMeta() {
@@ -26,6 +27,7 @@ export function collectionPickerAppToolMeta() {
 
 export function collectionPickerAppResourceMeta() {
   return {
+    'openai/ui': { availableDisplayModes: ['inline'] },
     ui: {
       prefersBorder: true,
       csp: {
@@ -37,6 +39,7 @@ export function collectionPickerAppResourceMeta() {
 
 const PICKER_APP_SOURCE = String.raw`
 const ROW_HEIGHT = 96;
+const PICKER_HEIGHT = ${PICKER_HEIGHT};
 const LOAD_CAP = 500;
 const pending = new Map();
 let nextId = 1;
@@ -131,7 +134,7 @@ function applyTheme(result) {
 
 function reportSize() {
   const width = document.documentElement.clientWidth || 360;
-  const height = 680;
+  const height = PICKER_HEIGHT;
   post({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { width, height } });
   if (window.openai && typeof window.openai.notifyIntrinsicHeight === 'function') {
     window.openai.notifyIntrinsicHeight(height);
@@ -341,8 +344,8 @@ function productCard(product) {
   button.textContent = chosen ? 'Remove' : 'Select';
   button.setAttribute('aria-pressed', chosen ? 'true' : 'false');
   button.addEventListener('click', () => toggle(product));
-  body.append(name, category, price, button);
-  article.append(media, body);
+  body.append(name, category, price);
+  article.append(media, body, button);
   return article;
 }
 
@@ -564,14 +567,10 @@ function startCollectionProductPicker() {
   request('ui/initialize', {
     protocolVersion: '2026-01-26',
     appInfo: { name: 'shelfmerch-collection-product-picker', version: '1.0.0' },
-    appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
+    appCapabilities: { availableDisplayModes: ['inline'] },
   }).then((result) => {
     applyTheme(result);
     post({ jsonrpc: '2.0', method: 'ui/notifications/initialized' });
-    const modes = result && result.hostContext && result.hostContext.availableDisplayModes;
-    if (Array.isArray(modes) && modes.includes('fullscreen')) {
-      request('ui/request-display-mode', { mode: 'fullscreen' }).catch(() => {});
-    }
     const output = window.openai && (window.openai.toolResponseMetadata || window.openai.toolOutput);
     if (output) boot(output);
     reportSize();
@@ -602,7 +601,8 @@ export function collectionPickerAppHtml() {
   button { cursor: pointer; }
   button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #3D5FD9; outline-offset: 2px; }
   #message, .app { padding: 12px; }
-  .app { display: flex; flex-direction: column; height: 680px; max-height: 100%; box-sizing: border-box; gap: 8px; }
+  .app { display: flex; flex-direction: column; height: ${PICKER_HEIGHT}px; max-height: 100%; box-sizing: border-box; gap: 8px; }
+  .app[hidden] { display: none; }
   header, .fields, .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   h1 { margin: 0; font-size: 1.05rem; }
   #count, #progress, #status, .shop { margin: 0; color: var(--color-text-secondary, #5c6370); }
@@ -610,7 +610,7 @@ export function collectionPickerAppHtml() {
   input { flex: 1 1 160px; min-width: 0; }
   #confirm { background: #3D5FD9; color: #fff; border-color: #3D5FD9; }
   #confirm:disabled, .select:disabled, .more:disabled { opacity: 0.55; }
-  #list { flex: 1 1 auto; min-height: 240px; overflow: auto; }
+  #list { flex: 1 1 auto; min-height: 0; overflow: auto; }
   #review { overflow: auto; }
   .card { display: flex; gap: 10px; align-items: center; box-sizing: border-box; padding: 8px 0; border-bottom: 1px solid var(--color-border-primary, #e7ebf3); }
   .review-row { height: auto; }
@@ -622,8 +622,12 @@ export function collectionPickerAppHtml() {
   .name { font-size: 0.95rem; }
   .category { color: var(--color-text-secondary, #5c6370); font-size: 12px; }
   .price { font-weight: 700; }
-  .select { margin-top: 4px; border: 0; background: transparent; color: #3D5FD9; padding: 2px 0; text-decoration: underline; text-underline-offset: 2px; }
-  .select[aria-pressed="true"] { color: #8a2b2b; }
+  .select { flex: none; min-height: 32px; padding: 4px 10px; border: 1px solid var(--color-border-primary, #d5dbe8); border-radius: 999px; background: var(--color-background-primary, #fff); color: inherit; }
+  .select:hover, .select[aria-pressed="true"] { background: var(--color-background-secondary, #f4f6fb); }
+  @media (max-width: 360px) {
+    .media { width: 56px; height: 56px; }
+    .card { gap: 8px; }
+  }
   #done { font-weight: 700; }
 </style>
 </head>

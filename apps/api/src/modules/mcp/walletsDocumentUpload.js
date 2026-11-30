@@ -177,7 +177,19 @@ export async function completeWalletDocumentUpload({ ticketId, uploadToken, file
   if (!tokenMatches(ticket.tokenHash, uploadToken)) {
     throw new ApiError(401, 'Upload token is invalid', 'UNAUTHORIZED');
   }
+  return storeWalletDocument(ticket, () => file);
+}
 
+export async function storeChatWalletDocument({ tenantId, actorUserId, ticketId, loadFile }) {
+  await ensureIndexes();
+  assertWriter(await loadMcpActor({ tenantId, actorUserId }));
+  const ticket = await McpWalletDocumentTicket.findOne({ tenantId, userId: actorUserId, ticketId });
+  if (!ticket) throw new ApiError(404, 'Upload ticket not found', 'NOT_FOUND');
+  return storeWalletDocument(ticket, loadFile);
+}
+
+async function storeWalletDocument(ticket, loadFile) {
+  const { ticketId } = ticket;
   // Already uploaded: never demote ready/consumed to expired on late retries.
   if (ticket.status === 'ready' && ticket.documentUrl) {
     return {
@@ -203,6 +215,7 @@ export async function completeWalletDocumentUpload({ ticketId, uploadToken, file
     throw new ApiError(409, 'Upload ticket was already used', 'CONFIRMATION_REUSED');
   }
 
+  const file = await loadFile();
   const { url } = await uploadFile({ tenantId: ticket.tenantId, kind: 'document', file });
   // Invalidate bearer token after first successful store (replay prevention).
   const deadHash = sha256(`used:${randomBytes(16).toString('hex')}`);

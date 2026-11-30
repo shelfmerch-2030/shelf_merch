@@ -240,7 +240,19 @@ export async function completeShopAssetUpload({ ticketId, uploadToken, file }) {
   if (!tokenMatches(ticket.tokenHash, uploadToken)) {
     throw new ApiError(401, 'Upload token is invalid', 'UNAUTHORIZED');
   }
+  return storeShopAsset(ticket, () => file);
+}
 
+export async function storeChatArtwork({ tenantId, actorUserId, ticketId, loadFile }) {
+  await ensureIndexes();
+  assertWriter(await loadMcpActor({ tenantId, actorUserId }));
+  const ticket = await McpShopAssetTicket.findOne({ tenantId, userId: actorUserId, ticketId, kind: 'product_artwork' });
+  if (!ticket) throw new ApiError(404, 'Upload ticket not found', 'NOT_FOUND');
+  return storeShopAsset(ticket, loadFile);
+}
+
+async function storeShopAsset(ticket, loadFile) {
+  const { ticketId } = ticket;
   if (ticket.status === 'ready' && ticket.assetUrl) {
     return {
       ticketId: ticket.ticketId,
@@ -266,6 +278,7 @@ export async function completeShopAssetUpload({ ticketId, uploadToken, file }) {
     throw new ApiError(409, 'Upload ticket was already used', 'CONFIRMATION_REUSED');
   }
 
+  const file = await loadFile();
   if (ticket.kind === 'logo' || ticket.kind === 'product_artwork') validateLogoFile(file);
   else validateBannerFile(file);
 

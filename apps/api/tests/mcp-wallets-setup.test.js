@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { connectTestDb, clearTestDb, disconnectTestDb } from './setup.js';
@@ -38,6 +39,7 @@ import { buildCopilotToolCtx } from '../src/modules/copilot/buildCallerCtx.js';
 import * as copilotTools from '../src/modules/copilot/copilotTools.js';
 import { approveFunding } from '../src/modules/platform/finance.service.js';
 import * as anthropic from '../src/modules/copilot/providers/anthropicChatAdapter.js';
+import { CHAT_UPLOADS, downloadChatFile, storeChatUpload } from '../src/modules/mcp/chatFileUpload.js';
 
 const razorpayOrders = vi.hoisted(() => ({
   create: vi.fn(),
@@ -618,7 +620,11 @@ describe('MCP organization wallet setup', () => {
     const ticketCall = ticketBody.result;
     expect(ticketCall.isError).not.toBe(true);
     expect(ticketCall.structuredContent.ticketId).toBeTruthy();
-    expect(ticketCall.structuredContent.uploadUrl).toContain('/mcp/wallet-documents/');
+    expect(ticketCall.structuredContent.status).toBe('pending');
+    expect(ticketCall.structuredContent.uploadUrl).toBeUndefined();
+    expect(ticketCall.structuredContent.uploadToken).toBeUndefined();
+    expect(ticketCall.content[0].text).not.toContain('uploadToken');
+    expect(ticketCall._meta.upload.fallbackUrl).toContain('/mcp/wallet-documents/');
 
     const status = await getWalletDocumentUpload({
       tenantId: tenant._id,
@@ -626,6 +632,34 @@ describe('MCP organization wallet setup', () => {
       ticketId: ticketCall.structuredContent.ticketId,
     });
     expect(status.status).toBe('pending');
+    const caller = { authInfo: { extra: { tenantId: tenant._id, userId: admin.user._id } } };
+    const args = { ticketId: ticketCall.structuredContent.ticketId, file: {
+      file_id: 'file-po', file_name: 'purchase-order.pdf', download_url: 'https://files.oaiusercontent.com/file?signature=private',
+    } };
+    const deniedUpload = await mcpRequest(readToken, 'tools/call', {
+      name: CHAT_UPLOADS.document.tool, arguments: args,
+    });
+    expect(deniedUpload.status).toBe(403);
+    const blockedUpload = await mcpRequest(writeToken, 'tools/call', {
+      name: CHAT_UPLOADS.document.tool,
+      arguments: { ...args, file: { ...args.file, download_url: 'https://example.test/file?signature=private' } },
+    });
+    const blockedResult = rpcBody(blockedUpload).result;
+    expect(blockedResult.isError).toBe(true);
+    expect(blockedResult.content[0].text).toContain('unsupported');
+    expect(JSON.stringify(blockedResult)).not.toContain('signature=private');
+    const load = (statusCode, text) => (config, file) => downloadChatFile(config, file, {
+      resolveHost: async () => [{ address: '1.1.1.1', family: 4 }],
+      request: async () => Object.assign(Readable.from([Buffer.from(text)]), { statusCode, headers: {} }),
+    });
+    await expect(storeChatUpload(CHAT_UPLOADS.document, caller, args, load(403, 'expired'))).rejects.toMatchObject({ code: 'FILE_LINK_EXPIRED' });
+    await expect(storeChatUpload(CHAT_UPLOADS.document, caller, args, load(200, 'not a PDF'))).rejects.toMatchObject({ code: 'INVALID_FILE' });
+    await expect(storeChatUpload(CHAT_UPLOADS.document, caller, args, load(200, '%PDF-1.7\n%%EOF'))).resolves.toEqual({
+      ticketId: args.ticketId, status: 'ready',
+    });
+    const verified = await getWalletDocumentUpload({ tenantId: tenant._id, actorUserId: admin.user._id, ticketId: args.ticketId });
+    expect(verified.status).toBe('ready');
+    expect(verified.documentUrl).toContain(String(tenant._id));
     expect(await OauthGrantBinding.countDocuments({})).toBeGreaterThan(0);
   });
   it('prepare setup has no wallet side effects', async () => {

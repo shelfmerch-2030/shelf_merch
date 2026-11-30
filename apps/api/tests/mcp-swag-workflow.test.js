@@ -5,6 +5,7 @@ import { CatalogProduct } from '../src/modules/catalog/catalogProduct.model.js';
 import { Category } from '../src/modules/catalog/category.model.js';
 import { Collection } from '../src/modules/collections/collection.model.js';
 import { Shop } from '../src/modules/shops/shop.model.js';
+import { McpShopAssetTicket } from '../src/modules/mcp/mcpShopAssetTicket.model.js';
 import { completeShopAssetUpload } from '../src/modules/mcp/shopsAssetUpload.js';
 import { prepareProductArtworkUpload } from '../src/modules/mcp/productArtworkWrite.js';
 import { prepareCollectionDraft, prepareCollectionPublish } from '../src/modules/mcp/shopsCollectionWrite.js';
@@ -359,5 +360,84 @@ describe('ChatGPT swag collection workflow', () => {
       configured.mockRestore();
       render.mockRestore();
     }
+  });
+
+  it('resumes a ready artwork ticket in a later call without asking for another upload', async () => {
+    const stamp = Date.now();
+    const categoryName = `Resume Wear ${stamp}`;
+    const collectionName = `Resume Kit ${stamp}`;
+    await Category.create({
+      name: categoryName,
+      slug: `resume-wear-${stamp}`,
+      status: 'active',
+      depth: 0,
+      sortOrder: 1,
+    });
+    const product = await CatalogProduct.create({
+      sku: `RESUME-${stamp}`,
+      name: `Resume Product ${stamp}`,
+      category: categoryName,
+      group: 'tee',
+      basePriceInr: 640,
+    });
+    const me = actor(admin, tenant);
+    await continueSwagWorkflow({ ...me, input: { name: collectionName } });
+    const categorized = await continueSwagWorkflow({ ...me, input: { categories: [categoryName] } });
+    const opened = await prepareCollectionProductPicker({
+      tenantId: tenant._id,
+      actorUserId: admin.user._id,
+      input: categorized.pickerInput,
+    });
+    await stagePickerSelectionForCaller(caller(admin, tenant), {
+      ticketId: opened.ticketId,
+      catalogProductIds: [String(product._id)],
+      name: collectionName,
+    });
+    await confirmPickerDraftForCaller(caller(admin, tenant), { ticketId: opened.ticketId });
+
+    await McpShopAssetTicket.create({
+      tenantId: otherTenant._id,
+      userId: otherAdmin.user._id,
+      ticketId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      tokenHash: 'other-hash',
+      kind: 'product_artwork',
+      status: 'ready',
+      assetUrl: '/uploads/other.png',
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    });
+    const pendingUpload = await prepareProductArtworkUpload({ ...me, input: { originalName: 'mark.png' } });
+    const pending = await getSwagWorkflow(me);
+    expect(pending.step).toBe('artwork');
+    expect(pending.known.name).toBe(collectionName);
+    expect(pending.known.categories).toEqual([categoryName]);
+    expect(pending.artworkTicketId).toBe('');
+    expect(pending.lastError.toLowerCase()).not.toContain('fail');
+    expect(pending.nextInstruction).toContain(pendingUpload.ticketId);
+    expect(pending.nextInstruction).toContain('Do not start another upload');
+    expect(pending.nextInstruction.toLowerCase()).toContain('do not say the artwork failed');
+
+    const completed = await completeShopAssetUpload({
+      ticketId: pendingUpload.ticketId,
+      uploadToken: pendingUpload.uploadToken,
+      file: { buffer: ARTWORK_PNG, originalname: 'mark.png', mimetype: 'image/png' },
+    });
+    expect(completed.status).toBe('ready');
+    const resumed = await getSwagWorkflow(me);
+    expect(resumed.step).toBe('customize');
+    expect(resumed.artworkTicketId).toBe(pendingUpload.ticketId);
+    expect(resumed.known.artworkReady).toBe(true);
+    expect(resumed.known.name).toBe(collectionName);
+    expect(resumed.lastError).toBe('');
+    expect(resumed.nextInstruction).not.toContain('products_prepare_artwork_upload');
+
+    const laterConversation = await getSwagWorkflow(me);
+    expect(laterConversation.step).toBe('customize');
+    expect(laterConversation.artworkTicketId).toBe(pendingUpload.ticketId);
+    expect(laterConversation.collectionId).toBe(resumed.collectionId);
+
+    const kept = await continueSwagWorkflow({ ...me, input: { name: `Different ${stamp}` } });
+    expect(kept.step).toBe('customize');
+    expect(kept.known.name).toBe(collectionName);
+    expect(kept.lastError).toContain('already has a name');
   });
 });

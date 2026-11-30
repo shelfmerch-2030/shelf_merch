@@ -61,14 +61,14 @@ const topupRequestSchema = z.object({
     .min(8)
     .max(80)
     .optional()
-    .describe('ticketId from wallets_prepare_document_upload after the user uploads via uploadPageUrl.'),
+    .describe('Verified ready ticketId from wallets_prepare_document_upload.'),
 }).strict();
 
 export const WALLETS_PREPARE_TOPUP_DESCRIPTION = [
   'Preview an organization wallet top-up — dashboard Budget → Request top-up (Add Funds).',
   'Use this for an EXISTING funded wallet. Do NOT use wallets_prepare_setup (that creates a new wallet).',
   'Collect amount, funding method, and optional reference note.',
-  'For po_upload: FIRST call wallets_prepare_document_upload, have the user open uploadPageUrl to upload the PDF, poll wallets_get_document_upload, THEN call this tool with documentTicketId, docType, and docNumber.',
+  'For po_upload: call wallets_prepare_document_upload, wait for the PDF upload, verify it with wallets_get_document_upload, then call this tool with documentTicketId, docType, and docNumber.',
   'For online: do not call this tool — use wallets_prepare_payment_order / wallets_execute_payment_order then hosted checkout and wallets_*_payment_verify.',
   'Dashboard may mention up to 5% PO bonus after finance approval; MCP never applies bonus funds.',
   'Company admins only. Nothing is saved. Applying requires wallets_execute_topup after explicit user confirmation.',
@@ -487,7 +487,7 @@ const WRITE_ERRORS = {
   FORBIDDEN: 'You cannot request a wallet top-up.',
   NOT_FOUND: 'That wallet was not found.',
   VALIDATION: 'Top-up details are not valid.',
-  DOCUMENT_REQUIRED: 'Upload the purchase order first: call wallets_prepare_document_upload, open uploadPageUrl in a browser, then pass documentTicketId here.',
+  DOCUMENT_REQUIRED: 'Upload the purchase order first with wallets_prepare_document_upload, then pass the verified documentTicketId here.',
   DOC_NUMBER_REQUIRED: 'Document number is required for PO top-up.',
   INVALID_DOCUMENT_URL: 'That document reference is not valid for this workspace.',
   FUNDING_PENDING: 'A funding request is already pending finance approval.',

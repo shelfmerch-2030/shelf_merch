@@ -1,0 +1,84 @@
+import { Window } from 'happy-dom';
+import { describe, expect, it, vi } from 'vitest';
+import { CHAT_UPLOADS } from '../src/modules/mcp/chatFileUpload.js';
+import { readChatUploadApp, uploadAppResult } from '../src/modules/mcp/chatFileUploadApp.js';
+
+const ticketId = 'a'.repeat(32);
+const fallbackUrl = 'https://staging.shelfmerch.io/upload#uploadToken=private';
+const downloadUrl = 'https://files.oaiusercontent.com/example?signature=private';
+
+function mount(config, openai, onUpload) {
+  const view = new Window({ url: 'https://widget.example.test' });
+  const result = uploadAppResult({ ticketId, expiresAt: '2026-12-01', uploadPageUrl: fallbackUrl }, config);
+  const calls = [];
+  const host = {
+    postMessage(data) {
+      calls.push(data);
+      if (!data.id) return;
+      const response = data.method === 'tools/call' ? onUpload(data.params) : {};
+      Promise.resolve(response).then(payload => {
+        const event = new view.MessageEvent('message', {
+          data: { jsonrpc: '2.0', id: data.id, result: payload },
+        });
+        Object.defineProperty(event, 'source', { value: host });
+        view.dispatchEvent(event);
+      });
+    },
+  };
+  Object.defineProperty(view, 'parent', { value: host });
+  view.openai = { ...openai, toolResponseMetadata: result._meta };
+  view.document.write(readChatUploadApp(config).contents[0].text);
+  view.eval(view.document.querySelector('script').textContent);
+  return { view, result, calls, element: id => view.document.getElementById(id) };
+}
+
+describe('MCP file upload UI', () => {
+  it.each([
+    ['artwork', 'local'],
+    ['document', 'library'],
+  ])('verifies %s from %s before exposing Continue', async (kind, origin) => {
+    const config = CHAT_UPLOADS[kind];
+    const fileName = 'test' + config.extension;
+    const uploadFile = vi.fn(async () => ({ fileId: 'file-test' }));
+    const selectFiles = vi.fn(async () => [{ fileId: 'file-test', fileName, mimeType: config.mime }]);
+    const getFileDownloadUrl = vi.fn(async () => ({ downloadUrl }));
+    let confirm;
+    const onUpload = vi.fn(() => new Promise(resolve => { confirm = resolve; }));
+    const { view, result, calls, element } = mount(config, { uploadFile, selectFiles, getFileDownloadUrl }, onUpload);
+    try {
+      expect(JSON.stringify({ content: result.content, structuredContent: result.structuredContent })).not.toContain('private');
+      if (origin === 'local') {
+        const file = new view.File(['file bytes'], fileName, { type: config.mime });
+        Object.defineProperty(element('file'), 'files', { value: [file] });
+        element('file').dispatchEvent(new view.Event('change'));
+      } else element('library').click();
+      await vi.waitFor(() => expect(onUpload).toHaveBeenCalledExactlyOnceWith({
+        name: config.tool,
+        arguments: { ticketId, file: { download_url: downloadUrl, file_id: 'file-test', file_name: fileName, mime_type: config.mime } },
+      }));
+      expect(element('next').hidden).toBe(true);
+      expect(element('status').textContent).toContain('Transferring');
+      confirm({ structuredContent: { ticketId, status: 'ready' } });
+      await vi.waitFor(() => expect(element('next').hidden).toBe(false));
+      expect(element('status').textContent).toContain('verified');
+      expect(JSON.stringify(calls.find(call => call.method === 'ui/update-model-context'))).not.toContain('private');
+      element('next').click();
+      expect(JSON.stringify(calls.find(call => call.method === 'ui/message'))).toContain(ticketId);
+    } finally {
+      await view.happyDOM.abort();
+    }
+  });
+
+  it('offers the original browser handoff when file APIs are unavailable', async () => {
+    const { view, element } = mount(CHAT_UPLOADS.document, {});
+    try {
+      expect(element('file').hidden).toBe(true);
+      expect(element('library').hidden).toBe(true);
+      expect(element('fallback').href).toBe(fallbackUrl);
+      expect(element('fallback').hidden).toBe(false);
+      expect(element('next').hidden).toBe(true);
+    } finally {
+      await view.happyDOM.abort();
+    }
+  });
+});

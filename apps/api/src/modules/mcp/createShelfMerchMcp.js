@@ -111,8 +111,6 @@ import {
   walletsSetupText,
 } from './walletsSetupWrite.js';
 import {
-  WALLETS_GET_DOCUMENT_UPLOAD_DESCRIPTION,
-  WALLETS_PREPARE_DOCUMENT_UPLOAD_DESCRIPTION,
   getWalletDocumentUploadForCaller,
   prepareWalletDocumentUploadForCaller,
   walletsDocumentUploadError,
@@ -464,6 +462,9 @@ import {
   summarizePointsForCaller,
 } from './pointsGiftsRead.js';
 
+import { CHAT_UPLOADS, chatUploadError, chatUploadInput, chatUploadOutput, chatUploadPrepareOutput, storeChatUpload } from './chatFileUpload.js';
+import { readChatUploadApp, uploadAppResourceMeta, uploadAppResult, uploadAppToolMeta } from './chatFileUploadApp.js';
+
 /**
  * Stateless JSON handler. A fresh server is built per request and nothing is
  * stored between calls, so any of the three API replicas can serve the next
@@ -488,6 +489,37 @@ export const shelfMerchMcpHandler = createMcpHandler(
         },
       },
     });
+    for (const config of Object.values(CHAT_UPLOADS)) {
+      const securitySchemes = [{ type: 'oauth2', scopes: [config.scope] }];
+      server.registerResource(config.tool, config.uri, {
+        title: config.title,
+        mimeType: CATALOG_PRODUCT_CARD_MIME,
+        scopeChallenge: requireScopes(config.scope),
+        _meta: uploadAppResourceMeta,
+      }, async () => readChatUploadApp(config));
+      server.registerTool(config.tool, {
+        title: config.title,
+        description: 'Store one user-selected file against its existing ShelfMerch upload ticket.',
+        inputSchema: chatUploadInput,
+        outputSchema: chatUploadOutput,
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+        scopeChallenge: requireScopes(config.scope),
+        _meta: {
+          ui: { visibility: ['app'] },
+          'openai/widgetAccessible': true,
+          'openai/visibility': 'private',
+          'openai/fileParams': ['file'],
+          securitySchemes,
+        },
+      }, async (args, ctx) => {
+        try {
+          const structuredContent = await storeChatUpload(config, ctx, args);
+          return { structuredContent, content: [{ type: 'text', text: 'File stored and verified by ShelfMerch.' }] };
+        } catch (error) {
+          return { isError: true, content: [{ type: 'text', text: chatUploadError(error) }] };
+        }
+      });
+    }
     server.registerResource(
       'catalog_product_card',
       CATALOG_PRODUCT_CARD_URI,
@@ -1140,13 +1172,14 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['products_get_artwork_upload', 'Get product artwork upload', PRODUCT_ARTWORK_GET_UPLOAD_DESCRIPTION, productArtworkGetUploadInputSchema, productArtworkGetUploadOutputSchema, true, getProductArtworkUploadForCaller, 'Product artwork upload status failed.', productArtworkText, productArtworkError],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback, textFor, errorFor] of shopAssetUploadTools) {
+      const uploadApp = name === 'products_prepare_artwork_upload' ? CHAT_UPLOADS.artwork : null;
       server.registerTool(
         name,
         {
           title,
           description,
           inputSchema,
-          outputSchema,
+          outputSchema: uploadApp ? chatUploadPrepareOutput : outputSchema,
           annotations: {
             readOnlyHint: name.includes('_get_'),
             destructiveHint: false,
@@ -1156,11 +1189,13 @@ export const shelfMerchMcpHandler = createMcpHandler(
           scopeChallenge: requireScopes('shops:write'),
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['shops:write'] }],
+            ...(uploadApp ? uploadAppToolMeta(uploadApp) : {}),
           },
         },
         async (args, ctx) => {
           try {
             const output = await call(ctx, args);
+            if (uploadApp) return uploadAppResult(output, uploadApp);
             return {
               content: [{ type: 'text', text: textFor(output, title) }],
               structuredContent: output,
@@ -1379,17 +1414,18 @@ export const shelfMerchMcpHandler = createMcpHandler(
       );
     }
     const walletSetupDocTools = [
-      ['wallets_prepare_document_upload', 'Prepare wallet document upload', WALLETS_PREPARE_DOCUMENT_UPLOAD_DESCRIPTION, walletsPrepareDocumentUploadInputSchema, walletsPrepareDocumentUploadOutputSchema, false, prepareWalletDocumentUploadForCaller, 'Document upload ticket failed.', walletsDocumentUploadText, walletsDocumentUploadError],
-      ['wallets_get_document_upload', 'Get wallet document upload', WALLETS_GET_DOCUMENT_UPLOAD_DESCRIPTION, walletsGetDocumentUploadInputSchema, walletsGetDocumentUploadOutputSchema, true, getWalletDocumentUploadForCaller, 'Document upload status failed.', walletsDocumentUploadText, walletsDocumentUploadError],
+      ['wallets_prepare_document_upload', 'Prepare wallet document upload', 'Open the secure PO/agreement PDF upload card for a wallet setup or top-up. The card has a browser fallback. Wait for a verified ready ticket before preparing the wallet operation.', walletsPrepareDocumentUploadInputSchema, walletsPrepareDocumentUploadOutputSchema, false, prepareWalletDocumentUploadForCaller, 'Document upload ticket failed.', walletsDocumentUploadText, walletsDocumentUploadError],
+      ['wallets_get_document_upload', 'Get wallet document upload', 'Check whether an existing PO/agreement upload ticket is ready. A pending ticket still needs an upload. Use a ready ticket as documentTicketId when preparing wallet setup or a top-up.', walletsGetDocumentUploadInputSchema, walletsGetDocumentUploadOutputSchema, true, getWalletDocumentUploadForCaller, 'Document upload status failed.', walletsDocumentUploadText, walletsDocumentUploadError],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback, textFor, errorFor] of walletSetupDocTools) {
+      const uploadApp = name === 'wallets_prepare_document_upload' ? CHAT_UPLOADS.document : null;
       server.registerTool(
         name,
         {
           title,
           description,
           inputSchema,
-          outputSchema,
+          outputSchema: uploadApp ? chatUploadPrepareOutput : outputSchema,
           annotations: {
             readOnlyHint: name === 'wallets_get_document_upload',
             destructiveHint: false,
@@ -1399,11 +1435,13 @@ export const shelfMerchMcpHandler = createMcpHandler(
           scopeChallenge: requireScopes('wallets:setup'),
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }],
+            ...(uploadApp ? uploadAppToolMeta(uploadApp) : {}),
           },
         },
         async (args, ctx) => {
           try {
             const output = await call(ctx, args);
+            if (uploadApp) return uploadAppResult(output, uploadApp);
             return {
               content: [{ type: 'text', text: textFor(output, title) }],
               structuredContent: output,
@@ -1779,7 +1817,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           inputSchema,
           outputSchema,
           annotations: {
-            readOnlyHint: name.includes('_get_'),
+            readOnlyHint: false,
             destructiveHint: false,
             idempotentHint: idempotent,
             openWorldHint: false,

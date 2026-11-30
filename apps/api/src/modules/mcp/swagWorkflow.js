@@ -10,11 +10,11 @@ import { loadMcpActor } from './mcpWriteSafety.js';
 import { listCatalogCategories } from './catalogRead.js';
 import { listShops } from './shopsRead.js';
 import { McpCollectionPickerTicket } from './mcpCollectionPickerTicket.model.js';
+import { McpShopAssetTicket } from './mcpShopAssetTicket.model.js';
 import { McpSwagWorkflow } from './mcpSwagWorkflow.model.js';
 import { getProductDesignOptions } from './productDesignOptions.js';
 import {
   executeProductArtworkDesign,
-  getProductArtworkUpload,
   prepareProductArtworkDesign,
 } from './productArtworkWrite.js';
 import {
@@ -80,6 +80,7 @@ export const swagWorkflowOutputSchema = z.object({
   lastError: z.string(),
   published: z.boolean(),
   collectionId: z.string(),
+  artworkTicketId: z.string(),
   catalogCategories: z.array(z.object({ id: z.string(), name: z.string() })),
   pickerInput: z.object({
     name: z.string(),
@@ -95,17 +96,23 @@ export const swagWorkflowOutputSchema = z.object({
 });
 
 export const SWAG_WORKFLOW_GET_DESCRIPTION = [
-  'Read the ChatGPT swag collection workflow for this company admin.',
+  'Read the ChatGPT swag collection workflow for this signed-in company admin.',
+  'Progress is stored for the account, so a new ChatGPT conversation resumes at step. Do not start over.',
+  'This call rechecks a ready product artwork ticket for this account. When artworkReady is true, do not ask for another upload.',
   'Follow step and nextInstruction. Do not skip a step or publish early.',
   'Do not ask again for any field listed in known.',
+  'If ShelfMerch tools cannot be called in this chat, say the ShelfMerch connection is not active here and that the user should enable ShelfMerch and sign in again. Do not say the artwork failed.',
   'The collection stays an unpublished draft until step is publish and the user confirms.',
 ].join(' ');
 
 export const SWAG_WORKFLOW_CONTINUE_DESCRIPTION = [
   'Move the ChatGPT swag collection workflow forward by one step.',
+  'A new ChatGPT conversation uses the same saved progress for this account. Recheck it instead of starting over.',
+  'A ready artwork ticket is kept. Do not ask the user to upload again when one is already ready.',
   'Send only the detail the current step asks for. Fields for later steps are ignored.',
   'Do not set confirmPublish until step is publish and the user has explicitly confirmed the store.',
   'A failed step stays on that step. Call this again to resume. Do not start over.',
+  'If ShelfMerch tools cannot be called in this chat, say the ShelfMerch connection is not active here and that the user should enable ShelfMerch and sign in again. Do not say the artwork failed.',
   'Company admins only.',
 ].join(' ');
 
@@ -113,7 +120,7 @@ const INSTRUCTIONS = {
   name: 'Ask for the swag collection name. Then call collections_continue_swag_workflow with that name. Do not ask for categories, products, artwork, or a store.',
   categories: 'Show the catalog categories in this result. After the user selects one or more, call collections_continue_swag_workflow with categories. Do not ask for the collection name again.',
   products: 'Call collections_prepare_product_picker with pickerInput. The picker opens in this chat. Do not ask for product ids or a store. After the user confirms the draft, call collections_continue_swag_workflow.',
-  artwork: 'Call products_prepare_artwork_upload and show its upload link. After the upload is ready, call collections_continue_swag_workflow with artworkTicketId. Do not ask for the name, categories, or products again.',
+  artwork: 'Call products_prepare_artwork_upload to open the upload card if there is no existing upload. After the upload is ready, call collections_get_swag_workflow. It rechecks the ticket. Do not ask for the name, categories, or products again.',
   customize: 'Call collections_continue_swag_workflow to apply the uploaded artwork to every selected product that does not yet have a mockup. Do not publish.',
   review: 'Show the products and mockup URLs in this result. Do not ask for details already listed in known. After the user has seen them, call collections_continue_swag_workflow with reviewed true.',
   store: 'Show the stores in this result and ask which store should receive the collection. Call collections_continue_swag_workflow with that shopId. Do not publish yet.',
@@ -178,6 +185,14 @@ function flattenCategories(nodes, out = []) {
   return out;
 }
 
+function instructionFor(step, row) {
+  const pendingTicketId = row?.$locals?.pendingArtworkTicketId || '';
+  if (step === 'artwork' && pendingTicketId) {
+    return `Artwork ticket ${pendingTicketId} is still pending for this account. Call products_get_artwork_upload with that ticket, then collections_get_swag_workflow. Do not start another upload and do not say the artwork failed.`;
+  }
+  return INSTRUCTIONS[step];
+}
+
 function missingFor(step, collection) {
   if (step === 'name') return ['name'];
   if (step === 'categories') return ['categories'];
@@ -230,7 +245,7 @@ async function present(row) {
   }
   return {
     step,
-    nextInstruction: INSTRUCTIONS[step],
+    nextInstruction: instructionFor(step, row),
     known: {
       name: row?.name || '',
       categories: row?.categories || [],
@@ -243,6 +258,7 @@ async function present(row) {
     lastError: row?.lastError || '',
     published: row?.status === 'published',
     collectionId: row?.collectionId ? String(row.collectionId) : '',
+    artworkTicketId: row?.artworkTicketId || '',
     catalogCategories,
     pickerInput: step === 'products' && row
       ? { name: row.name, categories: row.categories || [], deferShop: true }
@@ -297,23 +313,64 @@ async function syncProducts(row) {
   row.lastError = '';
 }
 
-async function acceptArtwork(row, actorUserId, ticketId) {
-  if (!ticketId) return;
-  try {
-    const status = await getProductArtworkUpload({
+function artworkUsable(ticket) {
+  return Boolean(
+    ticket
+    && ticket.kind === 'product_artwork'
+    && ticket.assetUrl
+    && (ticket.status === 'ready' || ticket.status === 'consumed'),
+  );
+}
+
+async function ownedArtwork(row, ticketId) {
+  if (!ticketId) return null;
+  return McpShopAssetTicket.findOne({
+    tenantId: row.tenantId,
+    userId: row.userId,
+    ticketId,
+    kind: 'product_artwork',
+  });
+}
+
+async function recheckArtwork(row, explicitId) {
+  row.$locals = row.$locals || {};
+  const previous = row.artworkTicketId || '';
+  const stored = await ownedArtwork(row, previous);
+  if (previous && !artworkUsable(stored)) row.artworkTicketId = '';
+  const named = await ownedArtwork(row, explicitId);
+  if (!row.artworkTicketId && artworkUsable(named)) row.artworkTicketId = named.ticketId;
+  if (!row.artworkTicketId) {
+    const ready = await McpShopAssetTicket.findOne({
       tenantId: row.tenantId,
-      actorUserId,
-      ticketId,
-    });
-    if ((status.status !== 'ready' && status.status !== 'consumed') || !status.assetUrl) {
-      row.lastError = 'The artwork upload is not ready yet.';
-      return;
-    }
-    row.artworkTicketId = status.ticketId;
-    row.lastError = '';
-  } catch (error) {
-    row.lastError = error?.message || 'The artwork upload could not be read.';
+      userId: row.userId,
+      kind: 'product_artwork',
+      status: { $in: ['ready', 'consumed'] },
+      assetUrl: { $nin: ['', null] },
+    }).sort({ updatedAt: -1 });
+    if (artworkUsable(ready)) row.artworkTicketId = ready.ticketId;
   }
+  if (row.artworkTicketId) {
+    if (row.artworkTicketId !== previous) row.lastError = '';
+    row.$locals.pendingArtworkTicketId = '';
+    return;
+  }
+  const pending = await McpShopAssetTicket.findOne({
+    tenantId: row.tenantId,
+    userId: row.userId,
+    kind: 'product_artwork',
+    status: 'pending',
+    expiresAt: { $gt: new Date() },
+  }).sort({ updatedAt: -1 });
+  row.$locals.pendingArtworkTicketId = pending?.ticketId || '';
+  if (explicitId && !named) row.lastError = 'That artwork ticket was not found for this account.';
+  else if (explicitId || pending) row.lastError = 'The artwork upload is not ready yet.';
+}
+
+async function resumeProgress(row, explicitId) {
+  if (!row || row.status !== 'active') return;
+  if (!row.collectionId) await syncProducts(row);
+  const step = deriveStep(row, await loadCollection(row));
+  if (step === 'artwork' || row.artworkTicketId) await recheckArtwork(row, explicitId);
 }
 
 function chooseArea(options, override) {
@@ -473,6 +530,8 @@ async function publishWorkflow(row, actorUserId) {
 }
 
 async function advance(row, actorUserId, input) {
+  const hadArtwork = Boolean(row.artworkTicketId);
+  await resumeProgress(row, input.artworkTicketId);
   if (input.name && row.name && normalize(input.name) !== normalize(row.name)) {
     row.lastError = 'This swag collection already has a name. Continue the current collection.';
     return;
@@ -494,11 +553,9 @@ async function advance(row, actorUserId, input) {
     await syncProducts(row);
     return;
   }
-  if (step === 'artwork') {
-    await acceptArtwork(row, actorUserId, input.artworkTicketId);
-    return;
-  }
+  if (step === 'artwork') return;
   if (step === 'customize') {
+    if (!hadArtwork) return;
     await applyDesigns(row, actorUserId, input.designs);
     return;
   }
@@ -533,6 +590,10 @@ export async function getSwagWorkflow({ tenantId, actorUserId }) {
   const actor = await loadMcpActor({ tenantId, actorUserId });
   assertAdmin(actor);
   const row = await activeWorkflow(tenantId, actorUserId);
+  if (row?.status === 'active') {
+    await resumeProgress(row);
+    await row.save();
+  }
   return present(row);
 }
 
@@ -578,6 +639,7 @@ export function swagWorkflowText(output) {
   if (output.known?.name) lines.push(`Collection name: ${output.known.name}.`);
   if (output.known?.categories?.length) lines.push(`Categories: ${output.known.categories.join(', ')}.`);
   if (output.known?.storeName) lines.push(`Store: ${output.known.storeName}.`);
+  if (output.artworkTicketId) lines.push(`Artwork ticket ${output.artworkTicketId} is ready.`);
   if (output.lastError) lines.push(output.lastError);
   if (output.catalogCategories?.length) {
     lines.push(output.catalogCategories.map((category) => category.name).join('\n'));
