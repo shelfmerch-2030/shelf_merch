@@ -46,6 +46,7 @@ const Address = {
 
 const Customer = {
   type: 'object',
+  description: 'Optional. Name and phone default to the shipping address, email to empty. ShelfMerch never contacts your customer.',
   properties: { name: { type: 'string' }, email: { type: 'string', format: 'email' }, phone: { type: 'string' } },
 };
 
@@ -617,7 +618,7 @@ export function buildOpenApi(serverUrl) {
           type: 'object',
           required: ['external_id', 'shipping_address', 'items'],
           properties: {
-            external_id: { type: 'string', maxLength: 100, description: 'Your order id. Unique per mode; a duplicate returns 409 `order_exists`.' },
+            external_id: { type: 'string', maxLength: 100, description: 'Your order id. Unique per mode; a duplicate returns 409 `order_exists`. The order is all-or-nothing: any invalid field rejects it (400 for missing/malformed fields, 422 for ones we cannot fulfil) and details[] lists every problem.' },
             customer: Customer,
             shipping_address: Address,
             items: { type: 'array', minItems: 1, maxItems: 100, items: ref('OrderLineInput') },
@@ -659,9 +660,9 @@ export function buildOpenApi(serverUrl) {
                     },
                   },
                   quantity: { type: 'integer', minimum: 1, maximum: 10000 },
-                  size: { type: 'string', description: '"2XL" and "XXL" are treated as the same size.' },
-                  color: { type: 'string' },
-                  artwork_url: { type: 'string', format: 'uri', description: 'https URL of print-ready artwork. Overrides mapped/listing artwork.' },
+                  size: { type: 'string', description: 'Required (with color) when the product has several variants and the line uses sku or product_id; otherwise 422 variant_unavailable. "2XL" and "XXL" are treated as the same size.' },
+                  color: { type: 'string', description: 'See size.' },
+                  artwork_url: { type: 'string', format: 'uri', description: 'https URL of print-ready artwork. Overrides mapped/listing artwork. A line with no artwork from any source (artwork_url, print_areas, SKU mapping or branded listing) is produced blank.' },
                 },
         },
         Order: {

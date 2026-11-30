@@ -175,11 +175,11 @@ export function ApiDocsPage() {
         rows={[
           ["400", "invalid_request_error", <code>validation_failed, idempotency_key_required, invalid_json, invalid_cursor</code>, "Fix the request"],
           ["401", "authentication_error", <code>api_key_missing, api_key_malformed, api_key_invalid, api_key_revoked, api_key_expired</code>, "Check the key"],
-          ["403", "permission_error", <code>insufficient_scope, test_mode_only</code>, "Use a key with the scope / a test key"],
+          ["403", "permission_error", <code>insufficient_scope, test_mode_only, api_key_ip_not_allowed, tenant_inactive</code>, "Use a key with the scope / a test key / an allowed IP"],
           ["404", "not_found_error", <code>resource_missing, route_not_found</code>, "Wrong id or path, or the order belongs to the other mode"],
           ["409", "conflict_error", <code>order_exists, order_locked, order_not_cancellable, invalid_transition</code>, "Read the order and reconcile"],
           ["413", "invalid_request_error", <code>payload_too_large</code>, "Send a smaller body (1 MB limit)"],
-          ["422", "invalid_request_error", <code>validation_failed</code>, "See details[] — unknown_sku, variant_unavailable, invalid_pincode, invalid_phone"],
+          ["422", "invalid_request_error", <code>validation_failed</code>, "See details[] — unknown_sku, product_unavailable, variant_unavailable, out_of_stock, invalid_pincode, invalid_phone, pincode_not_serviceable, file_not_found and the print placement codes"],
           ["422", "invalid_request_error", <code>idempotency_key_reused</code>, "Use a new Idempotency-Key for a new request"],
           ["429", "rate_limit_error", <code>rate_limited</code>, "Wait Retry-After seconds"],
           ["5xx", "api_error", <code>internal_error</code>, "Retry with the same Idempotency-Key"],
@@ -409,8 +409,10 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
           [<code>shipping_address</code>, "yes", "name, phone (≥10 digits), line1, city, state, pincode (6 digits when country is IN); line2 and country optional (default IN)"],
           [<code>items[]</code>, "yes", <>1–100 lines. Each has exactly one of <code>sku</code>, <code>product_id</code> or <code>variant_id</code>; <code>quantity</code> 1–10,000; optional <code>size</code>, <code>color</code>, and either <code>artwork_url</code> (https, direct link to a print-ready PNG/PDF) or <a href="#print-placement"><code>print_areas</code></a> for exact size and position</>],
           [<code>items[].reference</code>, "no", "Your own line id (≤100 chars), echoed back on the line"],
-          [<code>customer</code>, "no", "name, email, phone; defaults to the shipping name/phone"],
+          [<code>shipping_method</code>, "no", <><code>standard</code> (default) or <code>express</code></>],
+          [<code>customer</code>, "no", "name, email, phone; name and phone default to the shipping address, email to empty. We never contact your customer."],
           [<code>notes</code>, "no", "≤1000 chars, shown to production"],
+          [<><code>Idempotency-Key</code> header</>, "yes", <>Unique per order; retrying with the same key never creates a second order (see <a href="#idempotency">Idempotency</a>)</>],
           [<code>metadata</code>, "no", "Up to 20 key/values, echoed back on reads and webhooks"],
         ]}
       />
@@ -418,6 +420,19 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
         If a product comes in several sizes or colours, the line must identify one: a unique variant SKU, a{" "}
         <code>variant_id</code>, or <code>size</code> and <code>color</code>. Otherwise the order is rejected with{" "}
         <code>variant_unavailable</code> and a message saying what to send — we never pick a variant for you.
+      </p>
+      <p>
+        <b>Missing or invalid fields:</b> the order is all-or-nothing. If anything is wrong, nothing is created and no
+        stock is taken; the error lists every problem at once in <code>details[]</code> (each with <code>param</code>,{" "}
+        <code>code</code> and <code>message</code>), so you can fix them in one go. Missing or malformed fields return{" "}
+        <code>400 validation_failed</code>; fields that are well-formed but can't be fulfilled (unknown SKU, ambiguous
+        variant, unserviceable pincode, out of stock, artwork problems) return <code>422</code>. A repeated{" "}
+        <code>external_id</code> returns <code>409 order_exists</code> with the existing order's id.
+      </p>
+      <p>
+        <b>Artwork is per line and optional.</b> A line takes its artwork from <code>artwork_url</code>,{" "}
+        <code>print_areas</code>, the artwork saved on your SKU mapping, or your branded listing — in that order. A line
+        with none of these is accepted as a <b>blank</b> product, so always send artwork for items you want printed.
       </p>
       <p>Returns <code>201</code> with the order:</p>
       <Code lang="json">{`{
@@ -444,8 +459,10 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
   "amounts": { "currency": "INR", "subtotal": 1099, "shipping": 0, "tax": 0, "tax_inclusive": true,
     "tax_included": 112, "taxable_amount": 987, "total": 1099 },
   "estimated_ship_date": "2026-12-01T09:30:00.000Z",
+  "shipping_method": "standard",
   "estimated_delivery_date": null,
   "tracking": null,
+  "shipments": [],
   "replacement_of": null,
   "notes": "Gift wrap",
   "metadata": { "cart_id": "c_981" },
@@ -514,6 +531,9 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
           [<code>artwork_redirect</code>, <>The URL redirects — send the final file URL</>],
           [<code>artwork_unreachable</code>, "We couldn't download the file"],
           [<code>file_not_found</code>, "No file with that file_id for your account"],
+          [<code>height_required</code>, "PDF artwork has no pixel size — send height_in as well as width_in"],
+          [<code>duplicate_print_area</code>, "The same print area is listed twice on one line"],
+          [<code>print_areas_unavailable</code>, "The product has no print areas — send artwork_url on the line instead"],
         ]}
       />
 
