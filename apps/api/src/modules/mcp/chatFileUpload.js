@@ -4,7 +4,7 @@ import { ApiError, ForbiddenError } from '../../utils/errors.js';
 import { resolvePublicHostname } from '../copilot/copilotExternalListingMedia.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { storeChatArtwork } from './shopsAssetUpload.js';
-import { storeChatWalletDocument } from './walletsDocumentUpload.js';
+import { normalizeWalletPdf, storeChatWalletDocument } from './walletsDocumentUpload.js';
 
 const MB = 1024 * 1024;
 const FILE_HOST = 'files.oaiusercontent.com';
@@ -68,8 +68,16 @@ function requestFile(url, address, signal) {
   });
 }
 
+function parseRemoteUrl(value) {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
 export async function downloadChatFile(config, file, { resolveHost = resolvePublicHostname, request = requestFile } = {}) {
-  const url = URL.parse(file.download_url);
+  const url = parseRemoteUrl(file.download_url);
   if (!url || url.protocol !== 'https:' || url.hostname !== FILE_HOST || url.port || url.username || url.password || url.hash) {
     throw downloadError('FILE_HOST_NOT_ALLOWED');
   }
@@ -102,9 +110,12 @@ export async function downloadChatFile(config, file, { resolveHost = resolvePubl
     throw downloadError();
   }
   const originalname = (file.file_name || 'upload' + config.extension).split(/[\\/]/).pop();
-  if (!originalname.toLowerCase().endsWith(config.extension) ||
-      (file.mime_type && file.mime_type !== config.mime) ||
-      (config.mime === 'application/pdf' && buffer.subarray(0, 5).toString('ascii') !== '%PDF-')) {
+  if (config.mime === 'application/pdf') {
+    const pdf = normalizeWalletPdf({ buffer, originalname, mimetype: file.mime_type || '' });
+    if (!pdf) throw new ApiError(422, 'Choose a valid PDF file.', 'INVALID_FILE');
+    return pdf;
+  }
+  if (!originalname.toLowerCase().endsWith(config.extension) || (file.mime_type && file.mime_type !== config.mime)) {
     throw new ApiError(422, 'Choose a valid ' + config.extension.slice(1).toUpperCase() + ' file.', 'INVALID_FILE');
   }
   return { buffer, originalname, mimetype: config.mime, size: buffer.length };

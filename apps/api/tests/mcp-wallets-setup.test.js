@@ -657,6 +657,20 @@ describe('MCP organization wallet setup', () => {
     await expect(storeChatUpload(CHAT_UPLOADS.document, caller, args, load(200, '%PDF-1.7\n%%EOF'))).resolves.toEqual({
       ticketId: args.ticketId, status: 'ready',
     });
+    const genericTicket = await prepareWalletDocumentUpload({
+      tenantId: tenant._id,
+      actorUserId: admin.user._id,
+    });
+    const parseUrl = URL.parse;
+    URL.parse = undefined;
+    try {
+      await expect(storeChatUpload(CHAT_UPLOADS.document, caller, {
+        ticketId: genericTicket.ticketId,
+        file: { ...args.file, file_name: 'agreement.pdf', mime_type: 'application/octet-stream' },
+      }, load(200, '\n%PDF-1.4\n%%EOF'))).resolves.toEqual({ ticketId: genericTicket.ticketId, status: 'ready' });
+    } finally {
+      URL.parse = parseUrl;
+    }
     const verified = await getWalletDocumentUpload({ tenantId: tenant._id, actorUserId: admin.user._id, ticketId: args.ticketId });
     expect(verified.status).toBe('ready');
     expect(verified.documentUrl).toContain(String(tenant._id));

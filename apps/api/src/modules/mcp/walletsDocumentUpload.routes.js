@@ -30,8 +30,7 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
-function uploadPageHtml({ ticketId, errorMessage, success }) {
-  const safeTicket = encodeURIComponent(ticketId || '');
+function uploadPageHtml({ errorMessage, success }) {
   if (success) {
     return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
@@ -64,7 +63,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 <h1 style="font-size:1.15rem;margin:0 0 .35rem">Upload purchase order</h1>
 <p class="mut">PDF only · max 25 MB. For ShelfMerch MCP clients that cannot attach files to tools.</p>
 ${errorMessage ? `<p class="err" id="boot-err">${escapeHtml(errorMessage)}</p>` : '<p class="err" id="boot-err" hidden></p>'}
-<form id="po-form" method="post" enctype="multipart/form-data" action="./${safeTicket}">
+<form id="po-form" method="post" enctype="multipart/form-data" action="">
 <input type="hidden" name="uploadToken" id="uploadToken" value=""/>
 <label for="document">PO / Agreement PDF</label>
 <input id="document" name="document" type="file" accept="application/pdf,.pdf" required/>

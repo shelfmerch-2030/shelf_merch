@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { connectTestDb, clearTestDb, disconnectTestDb } from './setup.js';
@@ -15,8 +17,10 @@ import {
   prepareWalletPaymentVerify,
 } from '../src/modules/mcp/walletsSetupWrite.js';
 import {
+  getWalletDocumentUpload,
   prepareWalletDocumentUpload,
 } from '../src/modules/mcp/walletsDocumentUpload.js';
+import { LOCAL_UPLOAD_DIR } from '../src/services/storage.service.js';
 import {
   executeWalletTopup,
   prepareWalletTopup,
@@ -838,6 +842,73 @@ describe('MCP organization wallet top-up', () => {
       walletId: wallet._id,
       type: 'fund_in',
     })).toBe(1);
+  });
+
+  it('stores a browser PDF that browsers label generically and continues top-up preparation', async () => {
+    const pdf = Buffer.concat([
+      Buffer.from('\n'),
+      Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n'),
+    ]);
+    const ticket = await prepareWalletDocumentUpload({
+      tenantId: tenant._id,
+      actorUserId: admin.user._id,
+    });
+    const page = await request(app).get(`/api/v1/mcp/wallet-documents/${ticket.ticketId}`);
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('action=""');
+
+    const uploaded = await request(app)
+      .post(`/api/v1/mcp/wallet-documents/${ticket.ticketId}`)
+      .field('uploadToken', ticket.uploadToken)
+      .attach('document', pdf, { filename: 'purchase-order.pdf', contentType: 'application/octet-stream' });
+    expect(uploaded.status, uploaded.text).toBe(200);
+    expect(uploaded.text).toMatch(/Document uploaded/i);
+
+    const status = await getWalletDocumentUpload({
+      tenantId: tenant._id,
+      actorUserId: admin.user._id,
+      ticketId: ticket.ticketId,
+    });
+    expect(status.status).toBe('ready');
+    expect(status.mimeType).toBe('application/pdf');
+    const stored = await fs.readFile(path.join(LOCAL_UPLOAD_DIR, status.documentUrl.replace(/^\/uploads\//, '')));
+    expect(stored.includes(Buffer.from('%PDF-'))).toBe(true);
+    await expect(getWalletDocumentUpload({
+      tenantId: otherTenant._id,
+      actorUserId: otherAdmin.user._id,
+      ticketId: ticket.ticketId,
+    })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    const transactionsBefore = await WalletTransaction.countDocuments({ tenantId: tenant._id, walletId: wallet._id });
+    const preview = await prepareWalletTopup({
+      tenantId: tenant._id,
+      actorUserId: admin.user._id,
+      input: topupInput({ amount: 1_000, documentTicketId: ticket.ticketId, docNumber: 'PO-BROWSER-1' }),
+    });
+    expect(preview.preview.documentReady).toBe(true);
+    expect(preview.preview.financeApprovalRequired).toBe(true);
+    expect(preview.confirmationId).toBeTruthy();
+    const unchanged = await Wallet.findOne({ _id: wallet._id, tenantId: tenant._id });
+    expect(unchanged.fundingDocument.approvalStatus).toBe('approved');
+    expect(await WalletTransaction.countDocuments({ tenantId: tenant._id, walletId: wallet._id })).toBe(transactionsBefore);
+
+    const rejectedTicket = await prepareWalletDocumentUpload({
+      tenantId: tenant._id,
+      actorUserId: admin.user._id,
+    });
+    const rejected = await request(app)
+      .post(`/api/v1/mcp/wallet-documents/${rejectedTicket.ticketId}`)
+      .set('X-Mcp-Upload-Token', rejectedTicket.uploadToken)
+      .attach('document', Buffer.from('<html>not a pdf</html>'), {
+        filename: 'notes.pdf',
+        contentType: 'application/octet-stream',
+      });
+    expect(rejected.status).toBe(415);
+    expect((await getWalletDocumentUpload({
+      tenantId: tenant._id,
+      actorUserId: admin.user._id,
+      ticketId: rejectedTicket.ticketId,
+    })).status).toBe('pending');
   });
 
 });

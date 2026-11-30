@@ -1,6 +1,9 @@
 import { CATALOG_PRODUCT_CARD_MIME, catalogProductCardResourceDomains, officialCatalogImageUrl, rupeeLabel } from './catalogProductCard.js';
+import { CHAT_UPLOADS } from './chatFileUpload.js';
+import { startUpload, uploadWidgetConfig, uploadWidgetControls } from './chatFileUploadApp.js';
 
-export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v1.html';
+export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v2.html';
+export const COLLECTION_PICKER_LEGACY_URI = 'ui://shelfmerch/collection-product-picker-v1.html';
 
 export const COLLECTION_PICKER_APP_MIME = CATALOG_PRODUCT_CARD_MIME;
 const PICKER_HEIGHT = 480;
@@ -27,7 +30,7 @@ export function collectionPickerAppToolMeta() {
 
 export function collectionPickerAppResourceMeta() {
   return {
-    'openai/ui': { availableDisplayModes: ['inline'] },
+    'openai/ui': { availableDisplayModes: ['inline'], preferredDisplayMode: 'inline' },
     ui: {
       prefersBorder: true,
       csp: {
@@ -102,10 +105,10 @@ function errorText(result) {
   return block && block.text ? block.text : 'The product picker could not update.';
 }
 
-async function callServerTool(name, args) {
+async function callServerToolResult(name, args, timeout = 8000) {
   let bridged;
   try {
-    bridged = await request('tools/call', { name, arguments: args }, 8000);
+    bridged = await request('tools/call', { name, arguments: args }, timeout);
   } catch (error) {
     bridged = null;
     if (!(window.openai && typeof window.openai.callTool === 'function')) throw error;
@@ -115,6 +118,11 @@ async function callServerTool(name, args) {
   }
   const result = unwrap(bridged);
   if (result.isError) throw new Error(errorText(result));
+  return result;
+}
+
+async function callServerTool(name, args) {
+  const result = await callServerToolResult(name, args);
   return result.structuredContent && typeof result.structuredContent === 'object'
     ? result.structuredContent
     : result;
@@ -398,6 +406,9 @@ function paint(force) {
   if (mode === 'done') {
     list.hidden = true;
     review.hidden = true;
+    const done = document.getElementById('done');
+    done.hidden = false;
+    if (!done.textContent) done.textContent = 'Draft saved. It is not published.';
     return;
   }
   if (mode === 'review') {
@@ -486,12 +497,21 @@ async function confirmDraft() {
       ...(shopId ? { shopId } : {}),
     });
     const saved = await callServerTool('collections_confirm_picker_draft', { ticketId });
+    if (!saved.id || saved.status !== 'draft' || saved.published !== false) {
+      throw new Error('ShelfMerch could not verify that the collection draft was saved.');
+    }
     mode = 'done';
     document.getElementById('done').hidden = false;
     document.getElementById('done').textContent = 'Draft saved. ' + (saved.name || name) + ' is not published.';
     setStatus('Draft saved. It is not published.');
     paint(true);
     persist();
+    if (shopDeferred) {
+      request('ui/update-model-context', {
+        structuredContent: { collectionId: saved.id, status: 'draft', next: 'artwork' },
+      }, 8000).catch(() => {});
+      void openArtwork();
+    }
   } catch (error) {
     setStatus(error.message || 'The draft was not saved.');
   } finally {
@@ -500,11 +520,45 @@ async function confirmDraft() {
   }
 }
 
+let openingArtwork = false;
+let artworkOpen = false;
+
+async function openArtwork() {
+  if (mode !== 'done' || !shopDeferred || openingArtwork || artworkOpen) return;
+  const button = document.getElementById('continue-artwork');
+  button.hidden = true;
+  openingArtwork = true;
+  setStatus('Opening artwork upload…');
+  try {
+    const result = await callServerToolResult('products_prepare_picker_artwork_upload', { ticketId }, 20_000);
+    const upload = result._meta?.upload;
+    if (result.structuredContent?.status !== 'pending' || result.structuredContent.ticketId !== upload?.ticketId) {
+      throw new Error('Artwork ticket missing.');
+    }
+    const root = document.getElementById('artwork');
+    startUpload(ARTWORK_UPLOAD, {
+      root,
+      result,
+      request: (method, params) => request(method, params, 45_000),
+      callTool: (name, args) => callServerToolResult(name, args, 45_000),
+      autoContinue: true,
+    });
+    root.hidden = false;
+    artworkOpen = true;
+    setStatus('');
+  } catch {
+    setStatus('The draft is saved. Select Continue to artwork to try opening the uploader again.');
+    button.hidden = false;
+  } finally {
+    openingArtwork = false;
+  }
+}
+
 function boot(params) {
   const ticket = ticketFrom(params);
   const picker = pickerPayload(params) || {};
-  if (!ticket || !ticket.ticketId) {
-    setStatus('Waiting for ShelfMerch products…');
+  if (!ticket?.ticketId || !Array.isArray(ticket.categories)) {
+    if (!ticketId) setStatus('Waiting for ShelfMerch products…');
     return;
   }
   ticketId = String(ticket.ticketId);
@@ -522,6 +576,10 @@ function boot(params) {
   });
   if (!products.length && Array.isArray(ticket.selectedProducts)) appendProducts(ticket.selectedProducts);
   restore();
+  if (ticket.status === 'consumed') mode = 'done';
+  if (mode === 'done' && shopDeferred && !artworkOpen && !openingArtwork) {
+    document.getElementById('continue-artwork').hidden = false;
+  }
   fillShopControl();
   document.getElementById('picker').hidden = false;
   document.getElementById('message').hidden = true;
@@ -543,6 +601,7 @@ function startCollectionProductPicker() {
     persist();
   });
   document.getElementById('confirm').addEventListener('click', () => confirmDraft());
+  document.getElementById('continue-artwork').addEventListener('click', () => void openArtwork());
   document.getElementById('name').addEventListener('input', () => {
     paint(true);
     persist();
@@ -552,6 +611,7 @@ function startCollectionProductPicker() {
     maybeLoadMore();
   });
   window.addEventListener('message', (event) => {
+    if (event.source !== window.parent) return;
     const data = event.data;
     if (!data || data.jsonrpc !== '2.0') return;
     if (data.id != null && pending.has(data.id)) {
@@ -585,6 +645,11 @@ export function collectionPickerAppHtml() {
   const script = [
     officialCatalogImageUrl.toString(),
     rupeeLabel.toString(),
+    startUpload.toString(),
+    'const ARTWORK_UPLOAD = ' + JSON.stringify({
+      ...uploadWidgetConfig(CHAT_UPLOADS.artwork),
+      next: 'Resume the saved swag collection. Check collections_get_swag_workflow, use this verified artwork ticket, then continue to apply it to all selected products and show their saved mockups for review. Do not publish.',
+    }) + ';',
     PICKER_APP_SOURCE,
     'startCollectionProductPicker();',
   ].join('\n');
@@ -606,7 +671,7 @@ export function collectionPickerAppHtml() {
   header, .fields, .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   h1 { margin: 0; font-size: 1.05rem; }
   #count, #progress, #status, .shop { margin: 0; color: var(--color-text-secondary, #5c6370); }
-  input, select, .more, #review-button, #back, #confirm, #fallback { border: 1px solid var(--color-border-primary, #d5dbe8); background: var(--color-background-primary, #fff); color: inherit; border-radius: 999px; padding: 7px 12px; }
+  input, select, .more, #review-button, #back, #confirm, #fallback, #continue-artwork, #artwork button { border: 1px solid var(--color-border-primary, #d5dbe8); background: var(--color-background-primary, #fff); color: inherit; border-radius: 999px; padding: 7px 12px; }
   input { flex: 1 1 160px; min-width: 0; }
   #confirm { background: #3D5FD9; color: #fff; border-color: #3D5FD9; }
   #confirm:disabled, .select:disabled, .more:disabled { opacity: 0.55; }
@@ -629,6 +694,8 @@ export function collectionPickerAppHtml() {
     .card { gap: 8px; }
   }
   #done { font-weight: 700; }
+  #artwork { overflow: auto; }
+  #artwork [data-upload="selected"] { overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -646,11 +713,17 @@ export function collectionPickerAppHtml() {
   <div id="list"></div>
   <div id="review" hidden></div>
   <p id="done" hidden></p>
+  <section id="artwork" aria-labelledby="artwork-title" hidden>
+    <h2 id="artwork-title">Upload collection artwork</h2>
+    <p>${CHAT_UPLOADS.artwork.hint}</p>
+    ${uploadWidgetControls(CHAT_UPLOADS.artwork, 'data-upload')}
+  </section>
   <p id="status" aria-live="polite"></p>
   <div class="actions">
     <button id="review-button" type="button">Review selection</button>
     <button id="back" type="button" hidden>Back</button>
     <button id="confirm" type="button" hidden>Confirm and save draft</button>
+    <button id="continue-artwork" type="button" hidden>Continue to artwork</button>
     <button id="fallback" type="button" hidden>Open in browser</button>
   </div>
 </div>
@@ -659,11 +732,11 @@ export function collectionPickerAppHtml() {
 </html>`;
 }
 
-export function readCollectionPickerApp() {
+export function readCollectionPickerApp(uri = COLLECTION_PICKER_APP_URI) {
   return {
     contents: [
       {
-        uri: COLLECTION_PICKER_APP_URI,
+        uri,
         mimeType: COLLECTION_PICKER_APP_MIME,
         text: collectionPickerAppHtml(),
         _meta: collectionPickerAppResourceMeta(),

@@ -40,9 +40,24 @@ function apiBase() {
 
 /** PDF-only allowlist for MCP wallet PO uploads (stricter than shared DOCUMENT_TYPES). */
 export const WALLET_PO_UPLOAD_TYPES = {
-  mimes: new Set(['application/pdf']),
+  mimes: new Set(['application/pdf', 'application/x-pdf']),
   exts: new Set(['.pdf']),
 };
+
+const GENERIC_PDF_MIMES = new Set(['', 'application/pdf', 'application/x-pdf', 'application/octet-stream']);
+
+/** Browsers and ChatGPT often label a real PDF as octet-stream or x-pdf. Storage only accepts application/pdf. */
+export function normalizeWalletPdf(file) {
+  const originalname = String(file?.originalname || '');
+  const mime = String(file?.mimetype || '').split(';')[0].trim().toLowerCase();
+  const buffer = file?.buffer;
+  if (!originalname.toLowerCase().endsWith('.pdf') || !GENERIC_PDF_MIMES.has(mime) || !Buffer.isBuffer(buffer)) {
+    return null;
+  }
+  const header = buffer.subarray(0, Math.min(buffer.length, 1024)).toString('latin1');
+  if (!header.includes('%PDF-')) return null;
+  return { buffer, originalname, mimetype: 'application/pdf', size: buffer.length };
+}
 
 export function applyUploadSecurityHeaders(res) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -215,7 +230,10 @@ async function storeWalletDocument(ticket, loadFile) {
     throw new ApiError(409, 'Upload ticket was already used', 'CONFIRMATION_REUSED');
   }
 
-  const file = await loadFile();
+  const file = normalizeWalletPdf(await loadFile());
+  if (!file) {
+    throw new ApiError(415, 'Only PDF documents are accepted for wallet funding.', 'UNSUPPORTED_FILE_TYPE');
+  }
   const { url } = await uploadFile({ tenantId: ticket.tenantId, kind: 'document', file });
   // Invalidate bearer token after first successful store (replay prevention).
   const deadHash = sha256(`used:${randomBytes(16).toString('hex')}`);

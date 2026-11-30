@@ -19,8 +19,10 @@ export function uploadAppResult(output, config) {
   };
 }
 
-function startUpload(config) {
-  const byId = id => document.getElementById(id);
+export function startUpload(config, embedded) {
+  const byId = id => embedded
+    ? embedded.root.querySelector('[data-upload="' + id + '"]')
+    : document.getElementById(id);
   const input = byId('file');
   const browse = byId('library');
   const status = byId('status');
@@ -32,18 +34,18 @@ function startUpload(config) {
   let ticket;
   let active = false;
   let ready = false;
-  let connected = false;
 
   function post(message) {
     window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
   }
-  function request(method, params) {
+  function request(method, params, timeoutMs) {
+    if (embedded) return embedded.request(method, params);
     return new Promise((resolve, reject) => {
       const id = ++sequence;
       const timeout = setTimeout(() => {
         pending.delete(id);
         reject(new Error('The upload host did not respond.'));
-      }, 45_000);
+      }, timeoutMs || 45_000);
       pending.set(id, (error, result) => {
         clearTimeout(timeout);
         if (error) reject(error);
@@ -75,9 +77,13 @@ function startUpload(config) {
       ? (fallback.hidden ? 'In-chat file selection is unavailable on this client.' : 'Use the browser upload option on this client.')
       : 'Choose one file to upload.';
   }
+  function acceptedType(mime) {
+    const value = String(mime || '').split(';')[0].trim().toLowerCase();
+    if (!value || value === config.mime || value === 'application/octet-stream') return true;
+    return config.mime === 'application/pdf' && value === 'application/x-pdf';
+  }
   function validate(file) {
-    if (!file.fileName?.toLowerCase().endsWith(config.extension) ||
-        (file.mimeType && file.mimeType !== config.mime)) {
+    if (!String(file.fileName || '').toLowerCase().endsWith(config.extension) || !acceptedType(file.mimeType)) {
       throw new Error('Choose a ' + config.extension.slice(1).toUpperCase() + ' file.');
     }
   }
@@ -108,9 +114,15 @@ function startUpload(config) {
       };
       let result;
       try {
-        result = !connected && typeof bridge?.callTool === 'function'
-          ? await bridge.callTool(config.tool, args)
-          : await request('tools/call', { name: config.tool, arguments: args });
+        if (embedded) result = await embedded.callTool(config.tool, args);
+        else {
+          try {
+            result = await request('tools/call', { name: config.tool, arguments: args }, 8_000);
+          } catch (error) {
+            if (typeof bridge?.callTool !== 'function') throw error;
+            result = await bridge.callTool(config.tool, args);
+          }
+        }
       } catch {
         throw new Error('ShelfMerch could not verify the upload. Try again or use the browser upload.');
       }
@@ -123,6 +135,7 @@ function startUpload(config) {
       fallback.hidden = true;
       status.textContent = 'Uploaded and verified by ShelfMerch.';
       request('ui/update-model-context', { structuredContent: { ticketId: ticket, status: 'ready', next: config.next } }).catch(() => {});
+      if (embedded?.autoContinue) void continueInChat(false);
     } catch (error) {
       status.textContent = error.message;
     } finally {
@@ -153,18 +166,28 @@ function startUpload(config) {
     if (files?.length > 1) throw new Error('Select just one file.');
     return files?.[0];
   }));
-  next.addEventListener('click', () => {
+  async function continueInChat(allowLegacy) {
     next.disabled = true;
     const prompt = config.next + ' Ticket: ' + ticket;
-    request('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }).catch(() => {
-      if (typeof bridge?.sendFollowUpMessage === 'function') {
-        Promise.resolve().then(() => bridge.sendFollowUpMessage({ prompt })).catch(() => {
-          status.textContent = 'Upload verified. Continue in chat with ticket ' + ticket + '.';
-        });
-      } else status.textContent = 'Upload verified. Continue in chat with ticket ' + ticket + '.';
+    try {
+      const result = await request('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] });
+      if (result?.isError) throw new Error('Host rejected the message.');
+    } catch {
+      try {
+        if (!allowLegacy || typeof bridge?.sendFollowUpMessage !== 'function') throw new Error();
+        await bridge.sendFollowUpMessage({ prompt });
+      } catch {
+        status.textContent = 'Upload verified. Use Continue to resume in chat with ticket ' + ticket + '.';
+      }
       next.disabled = false;
-    });
-  });
+    }
+  }
+  next.addEventListener('click', () => void continueInChat(true));
+  if (embedded) {
+    boot(embedded.result);
+    sync();
+    return;
+  }
   window.addEventListener('message', event => {
     const data = event.data;
     if (event.source !== window.parent || data?.jsonrpc !== '2.0') return;
@@ -179,7 +202,6 @@ function startUpload(config) {
     appInfo: { name: 'shelfmerch-file-upload', version: '1.0.0' },
     appCapabilities: { availableDisplayModes: ['inline'] },
   }).then(() => {
-    connected = true;
     post({ method: 'ui/notifications/initialized' });
   }).catch(() => {});
   boot(bridge?.toolResponseMetadata);
@@ -191,9 +213,22 @@ function startUpload(config) {
   }
 }
 
+export function uploadWidgetConfig({ tool, mime, extension, maxMb, next }) {
+  return { tool, mime, extension, maxMb, next };
+}
+
+export function uploadWidgetControls({ mime, extension }, attribute = 'id') {
+  return `<input ${attribute}="file" type="file" accept="${mime},${extension}" aria-label="Choose a local file" hidden>
+<button type="button" ${attribute}="library" hidden>Choose from ChatGPT</button>
+<div ${attribute}="selected"></div>
+<p ${attribute}="status" role="status">Waiting for a ShelfMerch upload ticket…</p>
+<button type="button" ${attribute}="next" hidden>Continue</button>
+<a ${attribute}="fallback" target="_blank" rel="noopener noreferrer" hidden>Use browser upload</a>`;
+}
+
 export function readChatUploadApp(config) {
-  const { tool, title, mime, extension, maxMb, hint, next } = config;
-  const script = '(' + startUpload.toString() + ')(' + JSON.stringify({ tool, mime, extension, maxMb, next }) + ');';
+  const { title, hint } = config;
+  const script = '(' + startUpload.toString() + ')(' + JSON.stringify(uploadWidgetConfig(config)) + ');';
   return { contents: [{
     uri: config.uri,
     mimeType: 'text/html;profile=mcp-app',
@@ -207,12 +242,7 @@ button,input{font:inherit;max-width:100%;margin:4px 8px 4px 0}button{padding:5px
 a{color:LinkText} [hidden]{display:none!important}
 </style>
 <h1>${title}</h1><p>${hint}</p>
-<input id="file" type="file" accept="${mime},${extension}" aria-label="Choose a local file" hidden>
-<button id="library" hidden>Choose from ChatGPT</button>
-<div id="selected"></div>
-<p id="status" role="status">Waiting for a ShelfMerch upload ticket…</p>
-<button id="next" hidden>Continue</button>
-<a id="fallback" target="_blank" rel="noopener noreferrer" hidden>Use browser upload</a>
+${uploadWidgetControls(config)}
 <script>${script}</script></html>`,
   }] };
 }

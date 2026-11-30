@@ -69,6 +69,25 @@ describe('MCP file upload UI', () => {
     }
   });
 
+  it('accepts a PDF the browser labels as a generic file', async () => {
+    const config = CHAT_UPLOADS.document;
+    const onUpload = vi.fn(async () => ({ structuredContent: { ticketId, status: 'ready' } }));
+    const { view, element } = mount(config, {
+      uploadFile: async () => ({ fileId: 'file-pdf' }),
+      getFileDownloadUrl: async () => ({ downloadUrl }),
+    }, onUpload);
+    try {
+      const file = new view.File(['%PDF-1.4'], 'purchase-order.pdf', { type: 'application/octet-stream' });
+      Object.defineProperty(element('file'), 'files', { value: [file] });
+      element('file').dispatchEvent(new view.Event('change'));
+      await vi.waitFor(() => expect(onUpload).toHaveBeenCalledOnce());
+      expect(onUpload.mock.calls[0][0].arguments.file.mime_type).toBe('application/octet-stream');
+      expect(onUpload.mock.calls[0][0].arguments.file.file_name).toBe('purchase-order.pdf');
+    } finally {
+      await view.happyDOM.abort();
+    }
+  });
+
   it('offers the original browser handoff when file APIs are unavailable', async () => {
     const { view, element } = mount(CHAT_UPLOADS.document, {});
     try {
