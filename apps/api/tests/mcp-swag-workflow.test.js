@@ -11,6 +11,7 @@ import { prepareProductArtworkUpload } from '../src/modules/mcp/productArtworkWr
 import { prepareCollectionDraft, prepareCollectionPublish } from '../src/modules/mcp/shopsCollectionWrite.js';
 import {
   confirmPickerDraftForCaller,
+  requireSavedSwagPickerForCaller,
   prepareCollectionProductPicker,
   stagePickerSelectionForCaller,
 } from '../src/modules/mcp/collectionPicker.js';
@@ -393,7 +394,11 @@ describe('ChatGPT swag collection workflow', () => {
       catalogProductIds: [String(product._id)],
       name: collectionName,
     });
-    await confirmPickerDraftForCaller(caller(admin, tenant), { ticketId: opened.ticketId });
+    const pickerArgs = { ticketId: opened.ticketId };
+    await expect(requireSavedSwagPickerForCaller(caller(admin, tenant), pickerArgs)).rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
+    await confirmPickerDraftForCaller(caller(admin, tenant), pickerArgs);
+    await expect(requireSavedSwagPickerForCaller(caller(admin, tenant), pickerArgs)).resolves.toBeUndefined();
+    await expect(requireSavedSwagPickerForCaller(caller(otherAdmin, otherTenant), pickerArgs)).rejects.toMatchObject({ code: 'NOT_FOUND' });
 
     await McpShopAssetTicket.create({
       tenantId: otherTenant._id,

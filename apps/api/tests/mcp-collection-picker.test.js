@@ -76,9 +76,10 @@ describe('collection product picker', () => {
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('do not repeat the product list');
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('collections_prepare_product_picker');
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('no Select control');
-    expect(collectionPickerToolMeta()['openai/outputTemplate']).toBe('ui://shelfmerch/collection-product-picker-v1.html');
+    expect(collectionPickerToolMeta()['openai/outputTemplate']).toBe('ui://shelfmerch/collection-product-picker-v2.html');
     expect(collectionPickerAppToolMeta().ui.visibility).toEqual(['app']);
     expect(collectionPickerAppResourceMeta()['openai/ui'].availableDisplayModes).toEqual(['inline']);
+    expect(collectionPickerAppResourceMeta()['openai/ui'].preferredDisplayMode).toBe('inline');
     const html = pickerPageHtml();
     expect(html).toContain('Continue with selected products');
     expect(html).toContain('Confirm and save draft');
@@ -322,7 +323,10 @@ describe('collection product picker', () => {
     await window.happyDOM.abort();
   });
 
-  it('loads later pages and saves the draft inside the ChatGPT picker', async () => {
+  it.each(['regular', 'swag', 'retry'])('loads later pages and hands off the %s draft inside the picker', async (flow) => {
+    const deferred = flow !== 'regular';
+    const artworkId = 'f'.repeat(32);
+    let artworkAttempts = 0;
     const apparelId = 'a'.repeat(24);
     const mugId = 'b'.repeat(24);
     const toteId = 'c'.repeat(24);
@@ -338,8 +342,14 @@ describe('collection product picker', () => {
     ];
     const calls = [];
     const view = new Window({ url: 'https://chatgpt.com/picker' });
+    view.openai = {
+      selectFiles: async () => [{ fileId: 'file-artwork', fileName: 'mark.png', mimeType: 'image/png' }],
+      getFileDownloadUrl: async () => ({ downloadUrl: 'https://files.oaiusercontent.com/artwork?temporary=1' }),
+    };
     const deliver = (data) => {
-      view.dispatchEvent(new view.MessageEvent('message', { data }));
+      const event = new view.MessageEvent('message', { data });
+      Object.defineProperty(event, 'source', { value: host });
+      view.dispatchEvent(event);
     };
     const host = {
       postMessage(data) {
@@ -364,7 +374,7 @@ describe('collection product picker', () => {
                 matchCount: 4,
                 categories: ['Apparel', 'Drinkware', 'Bags', 'Stationery'],
                 collectionName: 'Office kit',
-                shopId,
+                shopId: deferred ? '' : shopId,
                 shopName: 'HQ Store',
               },
               _meta: {
@@ -372,10 +382,11 @@ describe('collection product picker', () => {
                   products: pageOne,
                   pagination: { page: 1, limit: 2, total: 4, totalPages: 2 },
                   shops: [{ id: shopId, name: 'HQ Store' }],
-                  shopLocked: true,
+                  shopLocked: !deferred,
+                  shopDeferred: deferred,
                   productLimit: 50,
                   collectionName: 'Office kit',
-                  shopId,
+                  shopId: deferred ? '' : shopId,
                   shopName: 'HQ Store',
                   pickerPageUrl: 'https://example.test/picker#pickerToken=secret',
                 },
@@ -391,10 +402,11 @@ describe('collection product picker', () => {
                 items: pageTwo,
                 pagination: { page: 2, limit: 2, total: 4, totalPages: 2 },
                 shops: [{ id: shopId, name: 'HQ Store' }],
-                shopLocked: true,
+                shopLocked: !deferred,
+                shopDeferred: deferred,
                 productLimit: 50,
                 collectionName: 'Office kit',
-                shopId,
+                shopId: deferred ? '' : shopId,
                 shopName: 'HQ Store',
                 status: 'pending',
               },
@@ -412,6 +424,18 @@ describe('collection product picker', () => {
             id: data.id,
             result: { structuredContent: { id: 'collection', name: 'Office kit', status: 'draft', published: false, productCount: 2 } },
           });
+        } else if (data.method === 'tools/call' && data.params.name === 'products_prepare_picker_artwork_upload') {
+          artworkAttempts += 1;
+          deliver({ jsonrpc: '2.0', id: data.id, result: flow === 'retry' && artworkAttempts === 1
+            ? { isError: true, content: [{ type: 'text', text: 'Could not open uploader.' }] }
+            : {
+              structuredContent: { status: 'pending', ticketId: artworkId },
+              _meta: { upload: { kind: 'products_store_chat_artwork', ticketId: artworkId } },
+            } });
+        } else if (data.method === 'tools/call' && data.params.name === 'products_store_chat_artwork') {
+          deliver({ jsonrpc: '2.0', id: data.id, result: { structuredContent: { status: 'ready', ticketId: artworkId } } });
+        } else if (data.method === 'ui/update-model-context' || data.method === 'ui/message') {
+          deliver({ jsonrpc: '2.0', id: data.id, result: {} });
         }
       },
     };
@@ -468,9 +492,24 @@ describe('collection product picker', () => {
       ticketId: 'ticket1234',
       catalogProductIds: [apparelId, mugId],
       name: 'Office kit',
-      shopId,
+      ...(deferred ? {} : { shopId }),
     });
     expect(calls.some((call) => call.method === 'tools/call' && call.params.name === 'collections_confirm_picker_draft' && call.params.arguments.ticketId === 'ticket1234')).toBe(true);
+    if (deferred) {
+      if (flow === 'retry') {
+        const button = view.document.getElementById('continue-artwork');
+        await ready(() => !button.hidden);
+        button.click();
+      }
+      const artwork = view.document.getElementById('artwork');
+      await ready(() => !artwork.hidden);
+      expect(calls.some(call => call.method === 'ui/message')).toBe(false);
+      artwork.querySelector('[data-upload="library"]').click();
+      await ready(() => calls.some(call => call.method === 'ui/message'));
+      const handoff = calls.find(call => call.method === 'ui/message').params.content[0].text;
+      expect(handoff).toContain(artworkId);
+      expect(handoff).toContain('Do not publish');
+    } else expect(artworkAttempts).toBe(0);
     await view.happyDOM.abort();
   });
 

@@ -300,6 +300,7 @@ async function syncProducts(row) {
     tenantId: row.tenantId,
     userId: row.userId,
     deferShop: true,
+    createdAt: { $gte: row.createdAt },
   }).sort({ createdAt: -1 }).limit(8);
   const ticket = tickets.find((item) => sameSet(item.categories, row.categories));
   if (!ticket) return;
@@ -344,6 +345,7 @@ async function recheckArtwork(row, explicitId) {
       tenantId: row.tenantId,
       userId: row.userId,
       kind: 'product_artwork',
+      createdAt: { $gte: row.createdAt },
       status: { $in: ['ready', 'consumed'] },
       assetUrl: { $nin: ['', null] },
     }).sort({ updatedAt: -1 });
@@ -358,6 +360,7 @@ async function recheckArtwork(row, explicitId) {
     tenantId: row.tenantId,
     userId: row.userId,
     kind: 'product_artwork',
+    createdAt: { $gte: row.createdAt },
     status: 'pending',
     expiresAt: { $gt: new Date() },
   }).sort({ updatedAt: -1 });

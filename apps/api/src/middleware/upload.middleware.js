@@ -44,7 +44,7 @@ const ALWAYS_BLOCKED_EXTS = new Set([
  */
 export function isFileAllowed(allow, { originalname = '', mimetype = '' } = {}) {
   const ext = path.extname(originalname).toLowerCase();
-  const mime = mimetype.toLowerCase();
+  const mime = mimetype.toLowerCase().split(';')[0].trim();
 
   if (mime === 'image/svg+xml' || mime === 'text/html' || ALWAYS_BLOCKED_EXTS.has(ext)) {
     return false;

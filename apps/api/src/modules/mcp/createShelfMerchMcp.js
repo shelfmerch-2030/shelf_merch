@@ -403,6 +403,7 @@ import {
   collectionPickerStageText,
   collectionPickerToolResult,
   confirmPickerDraftForCaller,
+  requireSavedSwagPickerForCaller,
   getCollectionProductPickerForCaller,
   listPickerProductsForCaller,
   pickerAppMetaForCaller,
@@ -412,6 +413,7 @@ import {
 import {
   COLLECTION_PICKER_APP_MIME,
   COLLECTION_PICKER_APP_URI,
+  COLLECTION_PICKER_LEGACY_URI,
   collectionPickerAppResourceMeta,
   collectionPickerAppToolMeta,
   collectionPickerToolMeta,
@@ -546,9 +548,12 @@ export const shelfMerchMcpHandler = createMcpHandler(
       },
       async () => readKitCatalogCard(),
     );
-    server.registerResource(
-      'collection_product_picker',
-      COLLECTION_PICKER_APP_URI,
+    for (const [name, uri] of [
+      ['collection_product_picker', COLLECTION_PICKER_APP_URI],
+      ['collection_product_picker_legacy', COLLECTION_PICKER_LEGACY_URI],
+    ]) server.registerResource(
+      name,
+      uri,
       {
         title: 'Collection product picker',
         description:
@@ -557,7 +562,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         scopeChallenge: requireScopes('shops:publish'),
         _meta: collectionPickerAppResourceMeta(),
       },
-      async () => readCollectionPickerApp(),
+      async () => readCollectionPickerApp(uri),
     );
     server.registerTool(
       'catalog_search',
@@ -1169,10 +1174,15 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['shops_prepare_asset_upload', 'Prepare store asset upload', SHOPS_PREPARE_ASSET_UPLOAD_DESCRIPTION, shopsPrepareAssetUploadInputSchema, shopsPrepareAssetUploadOutputSchema, false, prepareShopAssetUploadForCaller, 'Store asset upload ticket failed.', shopAssetUploadText, shopAssetUploadError],
       ['shops_get_asset_upload', 'Get store asset upload', SHOPS_GET_ASSET_UPLOAD_DESCRIPTION, shopsGetAssetUploadInputSchema, shopsGetAssetUploadOutputSchema, true, getShopAssetUploadForCaller, 'Store asset upload status failed.', shopAssetUploadText, shopAssetUploadError],
       ['products_prepare_artwork_upload', 'Prepare product artwork upload', PRODUCT_ARTWORK_PREPARE_UPLOAD_DESCRIPTION, productArtworkPrepareUploadInputSchema, productArtworkPrepareUploadOutputSchema, false, prepareProductArtworkUploadForCaller, 'Product artwork upload ticket failed.', productArtworkText, productArtworkError],
+      ['products_prepare_picker_artwork_upload', 'Prepare picker artwork upload', 'Prepare the artwork upload within a saved draft picker.', collectionPickerConfirmInputSchema, productArtworkPrepareUploadOutputSchema, false, async (ctx, args) => {
+        await requireSavedSwagPickerForCaller(ctx, args);
+        return prepareProductArtworkUploadForCaller(ctx, {});
+      }, 'Product artwork upload ticket failed.', productArtworkText, productArtworkError],
       ['products_get_artwork_upload', 'Get product artwork upload', PRODUCT_ARTWORK_GET_UPLOAD_DESCRIPTION, productArtworkGetUploadInputSchema, productArtworkGetUploadOutputSchema, true, getProductArtworkUploadForCaller, 'Product artwork upload status failed.', productArtworkText, productArtworkError],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback, textFor, errorFor] of shopAssetUploadTools) {
-      const uploadApp = name === 'products_prepare_artwork_upload' ? CHAT_UPLOADS.artwork : null;
+      const pickerArtwork = name === 'products_prepare_picker_artwork_upload';
+      const uploadApp = pickerArtwork || name === 'products_prepare_artwork_upload' ? CHAT_UPLOADS.artwork : null;
       server.registerTool(
         name,
         {
@@ -1189,7 +1199,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           scopeChallenge: requireScopes('shops:write'),
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['shops:write'] }],
-            ...(uploadApp ? uploadAppToolMeta(uploadApp) : {}),
+            ...(pickerArtwork ? collectionPickerAppToolMeta() : uploadApp ? uploadAppToolMeta(uploadApp) : {}),
           },
         },
         async (args, ctx) => {

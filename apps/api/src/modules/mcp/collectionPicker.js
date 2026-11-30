@@ -615,6 +615,16 @@ export async function confirmPickerDraftForCaller(ctx, args) {
   return finishPickerSelection(ticket);
 }
 
+export async function requireSavedSwagPickerForCaller(ctx, args) {
+  const caller = requireCaller(ctx);
+  const ticket = await loadOwnedTicket(caller, args.ticketId);
+  if (!ticket.deferShop || ticket.status !== 'consumed' || !ticket.collectionId) {
+    throw new ApiError(409, 'Confirm the swag product selection before uploading artwork.', 'WORKFLOW_STEP');
+  }
+  const draft = await Collection.exists({ _id: ticket.collectionId, tenantId: ticket.tenantId, status: 'draft' });
+  if (!draft) throw new ApiError(409, 'The saved swag draft is no longer available.', 'WORKFLOW_STEP');
+}
+
 export async function pickerAppMetaForCaller(ctx, output) {
   const caller = requireCaller(ctx);
   const ticket = await loadOwnedTicket(caller, output?.ticketId);
