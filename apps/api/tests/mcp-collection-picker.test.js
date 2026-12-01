@@ -504,7 +504,7 @@ describe('collection product picker', () => {
       const artwork = view.document.getElementById('artwork');
       await ready(() => !artwork.hidden);
       expect(calls.some(call => call.method === 'ui/message')).toBe(false);
-      artwork.querySelector('[data-upload="library"]').click();
+      artwork.querySelector('[data-upload="choose"]').click();
       await ready(() => calls.some(call => call.method === 'ui/message'));
       const handoff = calls.find(call => call.method === 'ui/message').params.content[0].text;
       expect(handoff).toContain(artworkId);

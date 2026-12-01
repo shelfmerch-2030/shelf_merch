@@ -24,22 +24,27 @@ export function startUpload(config, embedded) {
     ? embedded.root.querySelector('[data-upload="' + id + '"]')
     : document.getElementById(id);
   const input = byId('file');
-  const browse = byId('library');
+  const browse = byId('choose');
   const status = byId('status');
   const fallback = byId('fallback');
   const next = byId('next');
+  const check = byId('check');
   const bridge = window.openai;
   const pending = new Map();
   let sequence = 0;
   let ticket;
   let active = false;
   let ready = false;
+  let retry = false;
+  let showCheck = false;
+  let continued = false;
+  let continuing = false;
 
   function post(message) {
     window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
   }
   function request(method, params, timeoutMs) {
-    if (embedded) return embedded.request(method, params);
+    if (embedded) return embedded.request(method, params, timeoutMs);
     return new Promise((resolve, reject) => {
       const id = ++sequence;
       const timeout = setTimeout(() => {
@@ -54,11 +59,16 @@ export function startUpload(config, embedded) {
       post({ id, method, params });
     });
   }
+  const canUpload = () => typeof bridge?.uploadFile === 'function';
   function sync() {
-    input.hidden = !ticket || typeof bridge?.getFileDownloadUrl !== 'function' || typeof bridge?.uploadFile !== 'function';
-    browse.hidden = !ticket || typeof bridge?.getFileDownloadUrl !== 'function' || typeof bridge?.selectFiles !== 'function';
+    browse.hidden = !ticket || ready || typeof bridge?.getFileDownloadUrl !== 'function' ||
+      (!canUpload() && typeof bridge?.selectFiles !== 'function');
+    browse.textContent = retry ? 'Retry upload' : config.button;
     input.disabled = browse.disabled = active || ready;
-    next.hidden = !ready;
+    check.hidden = !showCheck || ready;
+    check.disabled = active;
+    next.hidden = !ready || continued;
+    next.disabled = continuing;
   }
   function boot(result) {
     const envelope = result?.mcp_tool_result ?? result?.call_tool_result ?? result;
@@ -73,7 +83,7 @@ export function startUpload(config, embedded) {
       }
     } catch { /* Some hosts do not provide the browser fallback metadata. */ }
     sync();
-    status.textContent = input.hidden && browse.hidden
+    status.textContent = browse.hidden
       ? (fallback.hidden ? 'In-chat file selection is unavailable on this client.' : 'Use the browser upload option on this client.')
       : 'Choose one file to upload.';
   }
@@ -87,6 +97,49 @@ export function startUpload(config, embedded) {
       throw new Error('Choose a ' + config.extension.slice(1).toUpperCase() + ' file.');
     }
   }
+  async function callTool(name, args) {
+    // ChatGPT's bridge is already initialized for its file APIs. Send a write only once.
+    let result = typeof bridge?.callTool === 'function'
+      ? await bridge.callTool(name, args)
+      : await request('tools/call', { name, arguments: args }, 60_000);
+    while (result && !result.structuredContent && !result.content && !result.isError &&
+      (result.mcp_tool_result || result.call_tool_result || result.result)) {
+      result = result.mcp_tool_result ?? result.call_tool_result ?? result.result;
+    }
+    return result;
+  }
+  function isVerified(result) {
+    return !result?.isError && result?.structuredContent?.status === 'ready' &&
+      result.structuredContent.ticketId === ticket;
+  }
+  function verify(result) {
+    ready = true;
+    fallback.hidden = true;
+    byId('selected').textContent = result.structuredContent.originalName || '';
+    status.textContent = 'Uploaded and verified by ShelfMerch.';
+    const context = { ticketId: ticket, status: 'ready', next: config.next };
+    request('ui/update-model-context', { structuredContent: context }).catch(() => {});
+    void continueInChat();
+  }
+  async function checkTicket() {
+    const failure = 'ShelfMerch could not check this ticket. Use Check upload status to try again.';
+    let result;
+    try {
+      result = await callTool(config.statusTool, { ticketId: ticket });
+    } catch {
+      throw new Error(failure);
+    }
+    if (isVerified(result)) {
+      verify(result);
+      return true;
+    }
+    const current = result?.structuredContent;
+    if (result?.isError || current?.ticketId !== ticket) throw new Error(failure);
+    if (current.status === 'pending') return false;
+    if (current.status === 'expired') throw new Error('This upload ticket expired.');
+    if (current.status === 'consumed') throw new Error('This upload ticket has already been used.');
+    throw new Error(failure);
+  }
   async function transfer(choose) {
     if (active || ready || !ticket) return;
     active = true;
@@ -97,9 +150,9 @@ export function startUpload(config, embedded) {
         status.textContent = 'Choose one file to upload.';
         return;
       }
+      byId('selected').textContent = file.fileName;
       validate(file);
       if (!file.fileId) throw new Error('ChatGPT did not return a file ID. Try selecting it again.');
-      byId('selected').textContent = file.fileName;
       status.textContent = 'Transferring to ShelfMerch…';
       let downloaded;
       try {
@@ -114,29 +167,19 @@ export function startUpload(config, embedded) {
       };
       let result;
       try {
-        if (embedded) result = await embedded.callTool(config.tool, args);
-        else {
-          try {
-            result = await request('tools/call', { name: config.tool, arguments: args }, 8_000);
-          } catch (error) {
-            if (typeof bridge?.callTool !== 'function') throw error;
-            result = await bridge.callTool(config.tool, args);
-          }
-        }
+        result = await callTool(config.tool, args);
       } catch {
-        throw new Error('ShelfMerch could not verify the upload. Try again or use the browser upload.');
+        // A lost reply does not tell us whether the server stored the file.
       }
-      result = result?.result ?? result;
       if (result?.isError) throw new Error(result.content?.[0]?.text || 'ShelfMerch could not store the file.');
-      if (result?.structuredContent?.status !== 'ready' || result.structuredContent.ticketId !== ticket) {
-        throw new Error('ShelfMerch has not verified this upload.');
+      if (isVerified(result)) verify(result);
+      else {
+        showCheck = true;
+        status.textContent = 'Checking upload status with ShelfMerch…';
+        if (!await checkTicket()) throw new Error('ShelfMerch still shows this upload as pending. Retry or use browser upload.');
       }
-      ready = true;
-      fallback.hidden = true;
-      status.textContent = 'Uploaded and verified by ShelfMerch.';
-      request('ui/update-model-context', { structuredContent: { ticketId: ticket, status: 'ready', next: config.next } }).catch(() => {});
-      if (embedded?.autoContinue) void continueInChat(false);
     } catch (error) {
+      retry = true;
       status.textContent = error.message;
     } finally {
       active = false;
@@ -149,9 +192,9 @@ export function startUpload(config, embedded) {
     const file = input.files[0];
     if (!file) return;
     void transfer(async () => {
+      byId('selected').textContent = file.name;
       validate({ fileName: file.name, mimeType: file.type });
       if (!file.size || file.size > config.maxMb * 1024 * 1024) throw new Error('Choose a non-empty file within ' + config.maxMb + ' MB.');
-      byId('selected').textContent = file.name;
       status.textContent = 'Uploading to ChatGPT…';
       let uploaded;
       try { uploaded = await bridge.uploadFile(file); }
@@ -159,30 +202,56 @@ export function startUpload(config, embedded) {
       return { fileId: uploaded?.fileId, fileName: file.name, mimeType: file.type };
     });
   });
-  browse.addEventListener('click', () => void transfer(async () => {
-    let files;
-    try { files = await bridge.selectFiles(); }
-    catch { throw new Error('The ChatGPT file library could not be opened.'); }
-    if (files?.length > 1) throw new Error('Select just one file.');
-    return files?.[0];
-  }));
-  async function continueInChat(allowLegacy) {
-    next.disabled = true;
+  browse.addEventListener('click', () => {
+    if (canUpload()) {
+      input.click();
+      return;
+    }
+    void transfer(async () => {
+      let files;
+      try { files = await bridge.selectFiles(); }
+      catch { throw new Error('The ChatGPT file library could not be opened.'); }
+      if (files?.length > 1) throw new Error('Select just one file.');
+      return files?.[0];
+    });
+  });
+  fallback.addEventListener('click', () => {
+    showCheck = true;
+    sync();
+  });
+  check.addEventListener('click', async () => {
+    if (active || ready || !ticket) return;
+    active = true;
+    sync();
+    status.textContent = 'Checking upload status with ShelfMerch…';
+    try {
+      if (!await checkTicket()) status.textContent = 'ShelfMerch still shows this upload as pending.';
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      active = false;
+      sync();
+    }
+  });
+  async function continueInChat() {
+    if (continued || continuing) return;
+    continuing = true;
+    sync();
     const prompt = config.next + ' Ticket: ' + ticket;
     try {
-      const result = await request('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] });
+      const result = typeof bridge?.sendFollowUpMessage === 'function'
+        ? await bridge.sendFollowUpMessage({ prompt })
+        : await request('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] });
       if (result?.isError) throw new Error('Host rejected the message.');
+      continued = true;
     } catch {
-      try {
-        if (!allowLegacy || typeof bridge?.sendFollowUpMessage !== 'function') throw new Error();
-        await bridge.sendFollowUpMessage({ prompt });
-      } catch {
-        status.textContent = 'Upload verified. Use Continue to resume in chat with ticket ' + ticket + '.';
-      }
-      next.disabled = false;
+      status.textContent = 'Upload verified. Use Continue to resume in chat with ticket ' + ticket + '.';
+    } finally {
+      continuing = false;
+      sync();
     }
   }
-  next.addEventListener('click', () => void continueInChat(true));
+  next.addEventListener('click', () => void continueInChat());
   if (embedded) {
     boot(embedded.result);
     sync();
@@ -213,16 +282,17 @@ export function startUpload(config, embedded) {
   }
 }
 
-export function uploadWidgetConfig({ tool, mime, extension, maxMb, next }) {
-  return { tool, mime, extension, maxMb, next };
+export function uploadWidgetConfig({ tool, statusTool, button, mime, extension, maxMb, next }) {
+  return { tool, statusTool, button, mime, extension, maxMb, next };
 }
 
-export function uploadWidgetControls({ mime, extension }, attribute = 'id') {
+export function uploadWidgetControls({ mime, extension, button }, attribute = 'id') {
   return `<input ${attribute}="file" type="file" accept="${mime},${extension}" aria-label="Choose a local file" hidden>
-<button type="button" ${attribute}="library" hidden>Choose from ChatGPT</button>
+<button type="button" ${attribute}="choose" hidden>${button}</button>
 <div ${attribute}="selected"></div>
 <p ${attribute}="status" role="status">Waiting for a ShelfMerch upload ticket…</p>
 <button type="button" ${attribute}="next" hidden>Continue</button>
+<button type="button" ${attribute}="check" hidden>Check upload status</button>
 <a ${attribute}="fallback" target="_blank" rel="noopener noreferrer" hidden>Use browser upload</a>`;
 }
 
@@ -238,7 +308,8 @@ export function readChatUploadApp(config) {
 <style>
 body{font:14px/1.5 system-ui,sans-serif;margin:0;padding:16px;color:var(--color-text-primary,CanvasText);background:var(--color-background-primary,Canvas);color-scheme:light dark}
 h1{font-size:17px;margin:0}p{margin:6px 0 12px}p:last-of-type{margin-bottom:4px}
-button,input{font:inherit;max-width:100%;margin:4px 8px 4px 0}button{padding:5px 12px;border:1px solid ButtonBorder;border-radius:8px;cursor:pointer}
+button,input{font:inherit;max-width:100%;margin:4px 8px 4px 0}button{padding:7px 12px;border:1px solid ButtonBorder;border-radius:8px;cursor:pointer}
+#choose{font-weight:600}#selected{overflow-wrap:anywhere}
 a{color:LinkText} [hidden]{display:none!important}
 </style>
 <h1>${title}</h1><p>${hint}</p>

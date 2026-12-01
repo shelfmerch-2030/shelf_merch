@@ -36,7 +36,7 @@ describe('MCP file upload UI', () => {
   it.each([
     ['artwork', 'local'],
     ['document', 'library'],
-  ])('verifies %s from %s before exposing Continue', async (kind, origin) => {
+  ])('verifies %s from %s before continuing', async (kind, origin) => {
     const config = CHAT_UPLOADS[kind];
     const fileName = 'test' + config.extension;
     const uploadFile = vi.fn(async () => ({ fileId: 'file-test' }));
@@ -44,14 +44,16 @@ describe('MCP file upload UI', () => {
     const getFileDownloadUrl = vi.fn(async () => ({ downloadUrl }));
     let confirm;
     const onUpload = vi.fn(() => new Promise(resolve => { confirm = resolve; }));
-    const { view, result, calls, element } = mount(config, { uploadFile, selectFiles, getFileDownloadUrl }, onUpload);
+    const { view, result, calls, element } = mount(config, {
+      uploadFile: origin === 'local' ? uploadFile : undefined, selectFiles, getFileDownloadUrl,
+    }, onUpload);
     try {
       expect(JSON.stringify({ content: result.content, structuredContent: result.structuredContent })).not.toContain('private');
       if (origin === 'local') {
         const file = new view.File(['file bytes'], fileName, { type: config.mime });
         Object.defineProperty(element('file'), 'files', { value: [file] });
         element('file').dispatchEvent(new view.Event('change'));
-      } else element('library').click();
+      } else element('choose').click();
       await vi.waitFor(() => expect(onUpload).toHaveBeenCalledExactlyOnceWith({
         name: config.tool,
         arguments: { ticketId, file: { download_url: downloadUrl, file_id: 'file-test', file_name: fileName, mime_type: config.mime } },
@@ -59,10 +61,9 @@ describe('MCP file upload UI', () => {
       expect(element('next').hidden).toBe(true);
       expect(element('status').textContent).toContain('Transferring');
       confirm({ structuredContent: { ticketId, status: 'ready' } });
-      await vi.waitFor(() => expect(element('next').hidden).toBe(false));
+      await vi.waitFor(() => expect(calls.find(call => call.method === 'ui/message')).toBeDefined());
       expect(element('status').textContent).toContain('verified');
       expect(JSON.stringify(calls.find(call => call.method === 'ui/update-model-context'))).not.toContain('private');
-      element('next').click();
       expect(JSON.stringify(calls.find(call => call.method === 'ui/message'))).toContain(ticketId);
     } finally {
       await view.happyDOM.abort();
@@ -88,11 +89,44 @@ describe('MCP file upload UI', () => {
     }
   });
 
+  it.each(['pending', 'ready'])('checks the existing %s ticket after a lost transfer reply', async status => {
+    const config = CHAT_UPLOADS.artwork;
+    const callTool = vi.fn(async name => {
+      if (name === config.tool) throw new Error('Tool invocation interrupted');
+      return { mcp_tool_result: { structuredContent: { ticketId, status, originalName: 'stored-artwork.png' } } };
+    });
+    const sendFollowUpMessage = vi.fn(async () => ({}));
+    const { view, element, calls } = mount(config, {
+      selectFiles: async () => [{ fileId: 'file-png', fileName: 'artwork.png' }],
+      getFileDownloadUrl: async () => ({ downloadUrl }),
+      callTool,
+      sendFollowUpMessage,
+    });
+    try {
+      element('choose').click();
+      await vi.waitFor(() => expect(element('status').textContent).toContain(
+        status === 'ready' ? 'verified by ShelfMerch' : 'pending',
+      ));
+      expect(callTool.mock.calls.map(([name]) => name)).toEqual([config.tool, config.statusTool]);
+      expect(callTool).toHaveBeenLastCalledWith(config.statusTool, { ticketId });
+      expect(calls.some(call => call.method === 'tools/call')).toBe(false);
+      expect(sendFollowUpMessage).toHaveBeenCalledTimes(status === 'ready' ? 1 : 0);
+      if (status === 'pending') {
+        expect(element('choose').textContent).toBe('Retry upload');
+        expect(element('fallback').href).toBe(fallbackUrl);
+      } else {
+        expect(element('selected').textContent).toBe('stored-artwork.png');
+      }
+    } finally {
+      await view.happyDOM.abort();
+    }
+  });
+
   it('offers the original browser handoff when file APIs are unavailable', async () => {
     const { view, element } = mount(CHAT_UPLOADS.document, {});
     try {
       expect(element('file').hidden).toBe(true);
-      expect(element('library').hidden).toBe(true);
+      expect(element('choose').hidden).toBe(true);
       expect(element('fallback').href).toBe(fallbackUrl);
       expect(element('fallback').hidden).toBe(false);
       expect(element('next').hidden).toBe(true);

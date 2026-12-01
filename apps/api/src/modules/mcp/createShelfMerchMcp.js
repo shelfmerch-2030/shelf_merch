@@ -518,6 +518,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           const structuredContent = await storeChatUpload(config, ctx, args);
           return { structuredContent, content: [{ type: 'text', text: 'File stored and verified by ShelfMerch.' }] };
         } catch (error) {
+          logger.warn({ tool: config.tool, ticketId: args.ticketId, errCode: error?.code, errName: error?.name }, 'MCP file transfer failed');
           return { isError: true, content: [{ type: 'text', text: chatUploadError(error) }] };
         }
       });
@@ -1200,6 +1201,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['shops:write'] }],
             ...(pickerArtwork ? collectionPickerAppToolMeta() : uploadApp ? uploadAppToolMeta(uploadApp) : {}),
+            ...(name === CHAT_UPLOADS.artwork.statusTool ? { 'openai/widgetAccessible': true } : {}),
           },
         },
         async (args, ctx) => {
@@ -1446,6 +1448,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }],
             ...(uploadApp ? uploadAppToolMeta(uploadApp) : {}),
+            ...(name === CHAT_UPLOADS.document.statusTool ? { 'openai/widgetAccessible': true } : {}),
           },
         },
         async (args, ctx) => {

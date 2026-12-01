@@ -539,9 +539,7 @@ async function openArtwork() {
     startUpload(ARTWORK_UPLOAD, {
       root,
       result,
-      request: (method, params) => request(method, params, 45_000),
-      callTool: (name, args) => callServerToolResult(name, args, 45_000),
-      autoContinue: true,
+      request: (method, params, timeoutMs = 45_000) => request(method, params, timeoutMs),
     });
     root.hidden = false;
     artworkOpen = true;

@@ -166,6 +166,7 @@ describe('product artwork MCP', () => {
     const caller = user => ({ authInfo: { extra: { tenantId: user.user.tenantId, userId: user.user._id } } });
     const args = { ticketId: prepared.ticketId, file: {
       file_id: 'file-example', download_url: 'https://files.oaiusercontent.com/file?signature=private', file_name: 'mark.png',
+      mime_type: 'application/octet-stream',
     } };
     const load = vi.fn((config, file) => downloadChatFile(config, file, {
       resolveHost: async () => [{ address: '1.1.1.1', family: 4 }],
@@ -184,11 +185,13 @@ describe('product artwork MCP', () => {
       put.mockRestore();
     }
     await expect(storeChatUpload(CHAT_UPLOADS.artwork, caller(admin), args, load)).resolves.toEqual({
-      ticketId: prepared.ticketId, status: 'ready',
+      ticketId: prepared.ticketId, status: 'ready', originalName: 'mark.png',
     });
     const result = await getProductArtworkUpload({ tenantId: tenant._id, actorUserId: admin.user._id, ticketId: prepared.ticketId });
     expect(result.status).toBe('ready');
     expect(result.assetUrl).toContain(String(tenant._id));
+    expect(result.mimeType).toBe('image/png');
+    expect(await fs.readFile(path.join(apiRoot, result.assetUrl))).toEqual(ARTWORK_PNG);
   });
 
   it('keeps the new ChatGPT tools off the embedded copilot catalog', () => {
@@ -234,11 +237,11 @@ describe('product artwork MCP', () => {
     expect(page.text).toContain('accept=".png,image/png"');
     expect(page.text).not.toContain(prepared.uploadToken);
 
-    await completeShopAssetUpload({
-      ticketId: prepared.ticketId,
-      uploadToken: prepared.uploadToken,
-      file: { buffer: ARTWORK_PNG, originalname: 'mark.png', mimetype: 'image/png' },
-    });
+    const uploaded = await request(app).post(`/api/v1/mcp/shop-assets/${prepared.ticketId}`)
+      .field('uploadToken', prepared.uploadToken)
+      .attach('asset', ARTWORK_PNG, { filename: 'mark.png', contentType: 'image/png' });
+    expect(uploaded.status, uploaded.text).toBe(200);
+    expect((await getProductArtworkUpload({ ...actorOf({ ...admin, tenantId: tenant._id }), ticketId: prepared.ticketId })).status).toBe('ready');
     const done = await request(app).get(`/api/v1/mcp/shop-assets/${prepared.ticketId}`);
     expect(done.status).toBe(200);
     expect(done.text).toContain('products_prepare_design');

@@ -655,7 +655,7 @@ describe('MCP organization wallet setup', () => {
     await expect(storeChatUpload(CHAT_UPLOADS.document, caller, args, load(403, 'expired'))).rejects.toMatchObject({ code: 'FILE_LINK_EXPIRED' });
     await expect(storeChatUpload(CHAT_UPLOADS.document, caller, args, load(200, 'not a PDF'))).rejects.toMatchObject({ code: 'INVALID_FILE' });
     await expect(storeChatUpload(CHAT_UPLOADS.document, caller, args, load(200, '%PDF-1.7\n%%EOF'))).resolves.toEqual({
-      ticketId: args.ticketId, status: 'ready',
+      ticketId: args.ticketId, status: 'ready', originalName: 'purchase-order.pdf',
     });
     const genericTicket = await prepareWalletDocumentUpload({
       tenantId: tenant._id,
@@ -667,7 +667,9 @@ describe('MCP organization wallet setup', () => {
       await expect(storeChatUpload(CHAT_UPLOADS.document, caller, {
         ticketId: genericTicket.ticketId,
         file: { ...args.file, file_name: 'agreement.pdf', mime_type: 'application/octet-stream' },
-      }, load(200, '\n%PDF-1.4\n%%EOF'))).resolves.toEqual({ ticketId: genericTicket.ticketId, status: 'ready' });
+      }, load(200, '\n%PDF-1.4\n%%EOF'))).resolves.toEqual({
+        ticketId: genericTicket.ticketId, status: 'ready', originalName: 'agreement.pdf',
+      });
     } finally {
       URL.parse = parseUrl;
     }

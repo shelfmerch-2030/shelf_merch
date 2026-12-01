@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import PDFDocument from 'pdfkit';
 import { connectTestDb, clearTestDb, disconnectTestDb } from './setup.js';
 import { createApp } from '../src/app.js';
 import { Wallet } from '../src/modules/wallets/wallet.model.js';
@@ -845,10 +846,12 @@ describe('MCP organization wallet top-up', () => {
   });
 
   it('stores a browser PDF that browsers label generically and continues top-up preparation', async () => {
-    const pdf = Buffer.concat([
-      Buffer.from('\n'),
-      Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n'),
-    ]);
+    const document = new PDFDocument();
+    document.text('Test purchase order PO-BROWSER-1');
+    document.end();
+    const chunks = [];
+    for await (const chunk of document) chunks.push(chunk);
+    const pdf = Buffer.concat(chunks);
     const ticket = await prepareWalletDocumentUpload({
       tenantId: tenant._id,
       actorUserId: admin.user._id,
@@ -856,6 +859,9 @@ describe('MCP organization wallet top-up', () => {
     const page = await request(app).get(`/api/v1/mcp/wallet-documents/${ticket.ticketId}`);
     expect(page.status).toBe(200);
     expect(page.text).toContain('action=""');
+    expect((await getWalletDocumentUpload({
+      tenantId: tenant._id, actorUserId: admin.user._id, ticketId: ticket.ticketId,
+    })).status).toBe('pending');
 
     const uploaded = await request(app)
       .post(`/api/v1/mcp/wallet-documents/${ticket.ticketId}`)
@@ -872,7 +878,7 @@ describe('MCP organization wallet top-up', () => {
     expect(status.status).toBe('ready');
     expect(status.mimeType).toBe('application/pdf');
     const stored = await fs.readFile(path.join(LOCAL_UPLOAD_DIR, status.documentUrl.replace(/^\/uploads\//, '')));
-    expect(stored.includes(Buffer.from('%PDF-'))).toBe(true);
+    expect(stored).toEqual(pdf);
     await expect(getWalletDocumentUpload({
       tenantId: otherTenant._id,
       actorUserId: otherAdmin.user._id,

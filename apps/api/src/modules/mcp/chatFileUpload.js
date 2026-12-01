@@ -12,6 +12,8 @@ const FILE_HOST = 'files.oaiusercontent.com';
 export const CHAT_UPLOADS = {
   artwork: {
     tool: 'products_store_chat_artwork',
+    statusTool: 'products_get_artwork_upload',
+    button: 'Upload Artwork',
     uri: 'ui://shelfmerch/upload-artwork.html',
     scope: 'shops:write',
     title: 'Upload product artwork',
@@ -19,11 +21,13 @@ export const CHAT_UPLOADS = {
     extension: '.png',
     maxMb: 5,
     hint: 'PNG, at least 300 DPI, up to 5 MB.',
-    next: 'Continue the artwork workflow using products_get_artwork_upload and the verified ticket.',
+    next: 'Continue the artwork workflow using products_get_artwork_upload and the verified ticket. Wait for confirmation before publishing.',
     store: storeChatArtwork,
   },
   document: {
     tool: 'wallets_store_chat_document',
+    statusTool: 'wallets_get_document_upload',
+    button: 'Upload PO',
     uri: 'ui://shelfmerch/upload-wallet-document.html',
     scope: 'wallets:setup',
     title: 'Upload PO or agreement',
@@ -31,7 +35,7 @@ export const CHAT_UPLOADS = {
     extension: '.pdf',
     maxMb: 25,
     hint: 'PDF, up to 25 MB.',
-    next: 'Continue the wallet workflow using the verified ticket as documentTicketId.',
+    next: 'Resume the wallet workflow using the verified ticket as documentTicketId. Prepare the next step for review and wait for confirmation before executing any setup or top-up.',
     store: storeChatWalletDocument,
   },
 };
@@ -45,7 +49,9 @@ export const chatUploadInput = z.object({
     file_name: z.string().max(255).optional(),
   }),
 });
-export const chatUploadOutput = z.object({ ticketId: z.string(), status: z.literal('ready') });
+export const chatUploadOutput = z.object({
+  ticketId: z.string(), status: z.literal('ready'), originalName: z.string().optional(),
+});
 export const chatUploadPrepareOutput = z.object({
   ticketId: z.string(), expiresAt: z.string(), status: z.literal('pending'),
 });
@@ -115,7 +121,9 @@ export async function downloadChatFile(config, file, { resolveHost = resolvePubl
     if (!pdf) throw new ApiError(422, 'Choose a valid PDF file.', 'INVALID_FILE');
     return pdf;
   }
-  if (!originalname.toLowerCase().endsWith(config.extension) || (file.mime_type && file.mime_type !== config.mime)) {
+  const mime = String(file.mime_type || '').split(';')[0].trim().toLowerCase();
+  if (!originalname.toLowerCase().endsWith(config.extension) ||
+      (mime && mime !== config.mime && mime !== 'application/octet-stream')) {
     throw new ApiError(422, 'Choose a valid ' + config.extension.slice(1).toUpperCase() + ' file.', 'INVALID_FILE');
   }
   return { buffer, originalname, mimetype: config.mime, size: buffer.length };
@@ -131,7 +139,7 @@ export async function storeChatUpload(config, ctx, args, load = downloadChatFile
     loadFile: () => load(config, args.file),
   });
   if (result.status !== 'ready') throw new ApiError(409, 'The upload is not ready.', 'UPLOAD_NOT_READY');
-  return { ticketId: result.ticketId, status: 'ready' };
+  return { ticketId: result.ticketId, status: 'ready', originalName: result.originalName || undefined };
 }
 
 export function chatUploadError(error) {
