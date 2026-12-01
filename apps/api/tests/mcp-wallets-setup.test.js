@@ -17,6 +17,7 @@ import {
 import { OPTIONAL_WRITE_SCOPES, RESOURCE_SCOPES } from '../src/modules/oauth/oauthScopes.js';
 import { clearTenantLimitCache } from '../src/services/tenantGuardrails.service.js';
 import { env } from '../src/config/env.js';
+import { logger } from '../src/config/logger.js';
 import { authHeader, makeTenant, makeUser } from './helpers.js';
 import {
   executeWalletPaymentOrder,
@@ -656,16 +657,31 @@ describe('MCP organization wallet setup', () => {
     expect(status.status).toBe('pending');
     const caller = { authInfo: { extra: { tenantId: tenant._id, userId: admin.user._id } } };
     const args = { ticketId: ticketCall.structuredContent.ticketId, file: {
-      file_id: 'file-po', file_name: 'purchase-order.pdf', download_url: 'https://files.oaiusercontent.com/file?signature=private',
+      file_id: 'file-po', file_name: 'purchase-order.pdf', download_url: 'https://oaisdmntpreastus3.blob.core.windows.net/container/file?signature=private',
     } };
     const deniedUpload = await mcpRequest(readToken, 'tools/call', {
       name: CHAT_UPLOADS.document.tool, arguments: args,
     });
     expect(deniedUpload.status).toBe(403);
-    const blockedUpload = await mcpRequest(writeToken, 'tools/call', {
-      name: CHAT_UPLOADS.document.tool,
-      arguments: { ...args, file: { ...args.file, download_url: 'https://example.test/file?signature=private' } },
-    });
+    const warn = vi.spyOn(logger, 'warn');
+    let blockedUpload;
+    try {
+      blockedUpload = await mcpRequest(writeToken, 'tools/call', {
+        name: CHAT_UPLOADS.document.tool,
+        arguments: { ...args, file: { ...args.file, download_url: 'https://example.test/file?signature=private' } },
+      }).set('X-Request-Id', 'mcp-upload-diagnostics-test');
+      const diagnostic = warn.mock.calls.find(([, message]) => message === 'MCP file transfer failed');
+      expect(diagnostic?.[0]).toEqual({
+        tool: CHAT_UPLOADS.document.tool,
+        requestId: 'mcp-upload-diagnostics-test',
+        ticketId: args.ticketId,
+        errCode: 'FILE_HOST_NOT_ALLOWED',
+        downloadHost: 'example.test',
+      });
+      expect(JSON.stringify(diagnostic)).not.toContain('signature=private');
+    } finally {
+      warn.mockRestore();
+    }
     const blockedResult = rpcBody(blockedUpload).result;
     expect(blockedResult.isError).toBe(true);
     expect(blockedResult.content[0].text).toContain('unsupported');

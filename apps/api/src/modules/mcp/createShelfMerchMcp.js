@@ -1,6 +1,7 @@
 import { createMcpHandler, McpServer, requireScopes } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { logger } from '../../config/logger.js';
+import { getRequestContext } from '../../config/requestContext.js';
 import {
   CATALOG_SEARCH_DESCRIPTION,
   catalogCardVisibleFromContext,
@@ -464,7 +465,7 @@ import {
   summarizePointsForCaller,
 } from './pointsGiftsRead.js';
 
-import { CHAT_UPLOADS, chatUploadError, chatUploadInput, chatUploadOutput, chatUploadPrepareOutput, storeChatUpload } from './chatFileUpload.js';
+import { CHAT_UPLOADS, chatDownloadHostname, chatUploadError, chatUploadInput, chatUploadOutput, chatUploadPrepareOutput, storeChatUpload } from './chatFileUpload.js';
 import { readChatUploadApp, uploadAppResourceMeta, uploadAppResult, uploadAppToolMeta } from './chatFileUploadApp.js';
 
 /**
@@ -523,10 +524,10 @@ export const shelfMerchMcpHandler = createMcpHandler(
         } catch (error) {
           logger.warn({
             tool: config.tool,
+            requestId: getRequestContext()?.requestId,
             ticketId: args.ticketId,
-            errCode: error?.code,
-            errName: error?.name,
-            downloadHost: error?.code === 'FILE_HOST_NOT_ALLOWED' ? error.details?.downloadHost : undefined,
+            errCode: error?.code || 'FILE_UPLOAD_FAILED',
+            downloadHost: chatDownloadHostname(args.file.download_url),
           }, 'MCP file transfer failed');
           return { isError: true, content: [{ type: 'text', text: chatUploadError(error) }] };
         }

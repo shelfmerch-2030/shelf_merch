@@ -1,5 +1,6 @@
 import { get } from 'node:https';
 import { z } from 'zod';
+import { env } from '../../config/env.js';
 import { ApiError, ForbiddenError } from '../../utils/errors.js';
 import { resolvePublicHostname } from '../copilot/copilotExternalListingMedia.js';
 import { employeeReaderFromContext } from './employeesRead.js';
@@ -11,8 +12,13 @@ const MB = 1024 * 1024;
 // https://help.openai.com/en/articles/9247338
 const DNS_HOSTNAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const FILE_HOST_SUFFIX = '.oaiusercontent.com';
-// Observed in ChatGPT's staging file transfer. Azure's parent domain is shared.
-const OPENAI_AZURE_FILE_HOST = 'oaisdmntprcentralus.blob.core.windows.net';
+// These accounts were observed in ChatGPT's staging file transfers.
+// Azure account names alone do not prove OpenAI control or establish a regional naming policy.
+const OPENAI_AZURE_FILE_HOSTS = new Set([
+  'oaisdmntprcentralus',
+  'oaisdmntpreastus3',
+  ...env.MCP_OPENAI_AZURE_FILE_ACCOUNTS,
+].map(account => `${account}.blob.core.windows.net`));
 
 export const CHAT_UPLOADS = {
   artwork: {
@@ -89,20 +95,27 @@ function parseRemoteUrl(value) {
   }
 }
 
+function safeDownloadHostname(url) {
+  const hostname = url?.hostname || '';
+  return hostname.length <= 253 && DNS_HOSTNAME.test(hostname) ? hostname : undefined;
+}
+
+export function chatDownloadHostname(downloadUrl) {
+  return safeDownloadHostname(parseRemoteUrl(downloadUrl));
+}
+
 export async function downloadChatFile(config, file, { resolveHost = resolvePublicHostname, request = requestFile } = {}) {
   const url = parseRemoteUrl(file.download_url);
-  const hostname = url?.hostname || '';
-  const validHostname = hostname.length <= 253 && DNS_HOSTNAME.test(hostname);
-  const allowedHost = hostname.endsWith(FILE_HOST_SUFFIX) || hostname === OPENAI_AZURE_FILE_HOST;
-  if (!validHostname || !allowedHost ||
+  const hostname = safeDownloadHostname(url);
+  if (!hostname || (!hostname.endsWith(FILE_HOST_SUFFIX) && !OPENAI_AZURE_FILE_HOSTS.has(hostname)) ||
       url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) {
-    throw downloadError('FILE_HOST_NOT_ALLOWED', { downloadHost: validHostname ? hostname : undefined });
+    throw downloadError('FILE_HOST_NOT_ALLOWED', { downloadHost: hostname });
   }
   const maxBytes = config.maxMb * MB;
   const signal = AbortSignal.timeout(20_000);
   let buffer;
   try {
-    const [address] = (await resolveHost(url.hostname)) || [];
+    const [address] = (await resolveHost(hostname)) || [];
     if (!address) throw downloadError();
     signal.throwIfAborted();
     const response = await request(url, address, signal);

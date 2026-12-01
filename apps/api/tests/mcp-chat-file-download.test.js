@@ -3,9 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { resolvePublicHostname } from '../src/modules/copilot/copilotExternalListingMedia.js';
 import { CHAT_UPLOADS, downloadChatFile } from '../src/modules/mcp/chatFileUpload.js';
 
+vi.hoisted(() => vi.stubEnv('MCP_OPENAI_AZURE_FILE_ACCOUNTS', ' verifiedtestregion '));
+
 const signedPath = '/file-test?signature=private';
 const cdn = 'files-us.oaiusercontent.com';
-const azure = 'oaisdmntprcentralus.blob.core.windows.net';
+const centralUs = 'oaisdmntprcentralus.blob.core.windows.net';
+const eastUs3 = 'oaisdmntpreastus3.blob.core.windows.net';
 const publicAddress = { address: '1.1.1.1', family: 4 };
 const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -18,18 +21,21 @@ function response(statusCode = 200, headers = {}, body = pngBytes) {
 }
 
 describe('ChatGPT file download host policy', () => {
-  it.each(['files.oaiusercontent.com', cdn, azure])('downloads from %s using a pinned public address', async host => {
-    const resolveHost = vi.fn(async () => [publicAddress]);
-    const request = vi.fn(async () => response());
-    await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + host + signedPath), {
-      resolveHost, request,
-    })).resolves.toMatchObject({ buffer: pngBytes, originalname: 'artwork.png', mimetype: 'image/png' });
-    expect(resolveHost).toHaveBeenCalledExactlyOnceWith(host);
-    const [[url, address, signal]] = request.mock.calls;
-    expect(url.href).toBe('https://' + host + signedPath);
-    expect(address).toEqual(publicAddress);
-    expect(signal.aborted).toBe(false);
-  });
+  it.each(['files.oaiusercontent.com', cdn, centralUs, eastUs3, 'verifiedtestregion.blob.core.windows.net'])(
+    'downloads from %s using a pinned public address',
+    async host => {
+      const resolveHost = vi.fn(async () => [publicAddress]);
+      const request = vi.fn(async () => response());
+      await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + host + signedPath), {
+        resolveHost, request,
+      })).resolves.toMatchObject({ buffer: pngBytes, originalname: 'artwork.png', mimetype: 'image/png' });
+      expect(resolveHost).toHaveBeenCalledExactlyOnceWith(host);
+      const [[url, address, signal]] = request.mock.calls;
+      expect(url.href).toBe('https://' + host + signedPath);
+      expect(address).toEqual(publicAddress);
+      expect(signal.aborted).toBe(false);
+    },
+  );
 
   it.each([
     'https://example.org/file',
@@ -46,6 +52,9 @@ describe('ChatGPT file download host policy', () => {
     'https://files.oaiusercontent.com/file#fragment',
     'https://anotheraccount.blob.core.windows.net/file',
     'https://oaisdmntprotherregion.blob.core.windows.net/file',
+    'https://oaisdmntpreastus30.blob.core.windows.net/file',
+    'https://verifiedtestregion2.blob.core.windows.net/file',
+    'https://oaisdmntpreastus3.blob.core.windows.net.example.org/file',
     'https://oaisdmntprcentralus.privatelink.blob.core.windows.net/file',
     'https://oaisdmntprcentralus.blob.core.windows.net.example.org/file',
     'http://oaisdmntprcentralus.blob.core.windows.net/file',
@@ -72,7 +81,7 @@ describe('ChatGPT file download host policy', () => {
   ])('rejects a mixed public and blocked DNS response containing $address', async blocked => {
     const lookup = async () => [publicAddress, blocked];
     const request = vi.fn();
-    await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + azure + signedPath), {
+    await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + eastUs3 + signedPath), {
       resolveHost: host => resolvePublicHostname(host, lookup),
       request,
     })).rejects.toMatchObject({ code: 'FILE_DOWNLOAD_FAILED' });
@@ -84,7 +93,7 @@ describe('ChatGPT file download host policy', () => {
     async location => {
       const redirected = response(302, { location });
       const request = vi.fn(async () => redirected);
-      await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + azure + signedPath), {
+      await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + eastUs3 + signedPath), {
         resolveHost: async () => [publicAddress], request,
       })).rejects.toMatchObject({ code: 'FILE_DOWNLOAD_FAILED' });
       expect(redirected.destroyed).toBe(true);

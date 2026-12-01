@@ -190,6 +190,10 @@ const envSchema = z.object({
    * means http://127.0.0.1:$PORT.
    */
   MCP_OAUTH_ISSUER: z.string().optional().default(''),
+  /** Additional Azure storage accounts verified from ChatGPT file transfers. */
+  MCP_OPENAI_AZURE_FILE_ACCOUNTS: z.string().default('')
+    .transform(value => value.trim() ? value.split(',').map(account => account.trim()) : [])
+    .pipe(z.array(z.string().regex(/^[a-z0-9]{3,24}$/, 'Use exact Azure storage account names, separated by commas'))),
   /**
    * Private JWKS JSON shared by every API replica. Required in production.
    * Never log this value.
