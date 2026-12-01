@@ -61,6 +61,7 @@ describe('MCP file upload UI', () => {
 
   it.each([
     ['artwork', 'local'],
+    ['logo', 'local'],
     ['document', 'library'],
   ])('verifies %s from %s before continuing', async (kind, origin) => {
     const config = CHAT_UPLOADS[kind];
@@ -108,10 +109,16 @@ describe('MCP file upload UI', () => {
       expect(element('selected').textContent).toBe(fileName);
       expect(element('summary').hidden).toBe(false);
       expect(element('summary').closest('.upload-card').classList.contains('has-upload')).toBe(true);
-      expect(element('summary').textContent).toContain(kind === 'artwork' ? 'Artwork uploaded' : 'Document uploaded');
+      expect(element('summary').textContent).toContain(config.successTitle || (kind === 'artwork' ? 'Artwork uploaded' : 'Document uploaded'));
       expect(element('submit').hidden).toBe(true);
       expect(JSON.stringify(calls.find(call => call.method === 'ui/update-model-context'))).not.toContain('private');
       expect(JSON.stringify(calls.find(call => call.method === 'ui/message'))).toContain(ticketId);
+      if (kind === 'logo') {
+        const prompt = calls.find(call => call.method === 'ui/message').params.content[0].text;
+        expect(prompt).toContain('logoTicketId');
+        expect(prompt).toContain('shops_prepare_create or shops_prepare_update');
+        expect(prompt).toContain('wait for explicit confirmation');
+      }
     } finally {
       await view.happyDOM.abort();
     }

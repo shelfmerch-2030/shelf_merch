@@ -4,7 +4,7 @@ import { env } from '../../config/env.js';
 import { ApiError, ForbiddenError } from '../../utils/errors.js';
 import { resolvePublicHostname } from '../copilot/copilotExternalListingMedia.js';
 import { employeeReaderFromContext } from './employeesRead.js';
-import { storeChatArtwork } from './shopsAssetUpload.js';
+import { storeChatArtwork, storeChatStoreLogo } from './shopsAssetUpload.js';
 import { normalizeWalletPdf, storeChatWalletDocument } from './walletsDocumentUpload.js';
 
 const MB = 1024 * 1024;
@@ -23,6 +23,22 @@ const OPENAI_AZURE_FILE_HOSTS = new Set([
 ].map(account => `${account}.blob.core.windows.net`));
 
 export const CHAT_UPLOADS = {
+  logo: {
+    tool: 'shops_store_chat_logo',
+    statusTool: 'shops_get_asset_upload',
+    button: 'Upload logo',
+    title: 'Upload store logo',
+    successTitle: 'Store logo uploaded',
+    uri: 'ui://shelfmerch/upload-store-logo-v1.html',
+    legacyUris: [],
+    scope: 'shops:write',
+    mime: 'image/png',
+    extension: '.png',
+    maxMb: 5,
+    hint: 'PNG · 300 DPI minimum on both axes · 5 MB max',
+    next: 'Resume the pending store creation or update. Verify the ticket with shops_get_asset_upload and pass it as logoTicketId to shops_prepare_create or shops_prepare_update. For creation, preserve the selected name, currency, and options. For updates, use the same store and pass only the requested changes, leaving currency and unrelated settings in place. Show the preview and wait for explicit confirmation before executing or publishing.',
+    store: storeChatStoreLogo,
+  },
   artwork: {
     tool: 'products_store_chat_artwork',
     statusTool: 'products_get_artwork_upload',

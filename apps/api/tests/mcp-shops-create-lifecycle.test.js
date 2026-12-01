@@ -23,6 +23,9 @@ import { McpWriteConfirmation } from '../src/modules/mcp/mcpWriteConfirmation.mo
 import { DEFAULT_STORE_BUILDER_CATEGORIES } from '../src/modules/shops/storeBuilderCategories.js';
 import { validateArtworkBytes } from '../src/utils/artworkValidation.js';
 import { deflateSync } from 'node:zlib';
+import { Readable } from 'node:stream';
+import { CHAT_UPLOADS, downloadChatFile, storeChatUpload } from '../src/modules/mcp/chatFileUpload.js';
+import { readStoredFile } from '../src/services/storage.service.js';
 
 let app;
 let tenant;
@@ -48,7 +51,7 @@ function pngChunk(type, data) {
 }
 
 /** Minimal valid 300 DPI PNG for logo handoff tests. */
-function makeLogoPng() {
+function makeLogoPng(verticalPixelsPerMeter = 11811) {
   const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(1, 0);
@@ -57,7 +60,7 @@ function makeLogoPng() {
   ihdr[9] = 2;
   const phys = Buffer.alloc(9);
   phys.writeUInt32BE(11811, 0);
-  phys.writeUInt32BE(11811, 4);
+  phys.writeUInt32BE(verticalPixelsPerMeter, 4);
   phys[8] = 1;
   const idat = deflateSync(Buffer.from([0, 0, 0, 0]));
   const png = Buffer.concat([
@@ -67,7 +70,7 @@ function makeLogoPng() {
     pngChunk('IDAT', idat),
     pngChunk('IEND', Buffer.alloc(0)),
   ]);
-  validateArtworkBytes(png);
+  if (verticalPixelsPerMeter === 11811) validateArtworkBytes(png);
   return png;
 }
 
@@ -230,6 +233,48 @@ describe('store create lifecycle parity', () => {
     });
     expect(withLogo.logoUrl).toBe(ready.assetUrl);
     expect((await McpShopAssetTicket.findOne({ tenantId: tenant._id, ticketId: ticket.ticketId })).status).toBe('consumed');
+  });
+
+  it('stores and verifies a ChatGPT logo before preparing a store preview', async () => {
+    const actor = { tenantId: tenant._id, actorUserId: admin.user._id };
+    const ctx = { authInfo: { extra: { tenantId: tenant._id, userId: admin.user._id } } };
+    const ticket = await prepareShopAssetUpload({ ...actor, input: { kind: 'logo' } });
+    const args = { ticketId: ticket.ticketId, file: {
+      file_id: 'file-logo',
+      download_url: 'https://oaisdmntprindiasocentral.blob.core.windows.net/container/logo?sig=private',
+      file_name: 'logo.png',
+      mime_type: 'image/png',
+    } };
+    const load = bytes => (config, file) => downloadChatFile(config, file, {
+      resolveHost: async () => [{ address: '1.1.1.1', family: 4 }],
+      request: async () => Object.assign(Readable.from([bytes]), { statusCode: 200, headers: {} }),
+    });
+    await expect(getShopAssetUpload({ ...actor, ticketId: ticket.ticketId })).resolves.toMatchObject({ status: 'pending' });
+    await expect(storeChatUpload(CHAT_UPLOADS.artwork, ctx, args, load(makeLogoPng()))).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(storeChatUpload(CHAT_UPLOADS.logo, ctx, args, load(makeLogoPng(5906))))
+      .rejects.toMatchObject({ code: 'INVALID_ARTWORK' });
+    await expect(getShopAssetUpload({ ...actor, ticketId: ticket.ticketId })).resolves.toMatchObject({ status: 'pending' });
+    const bytes = makeLogoPng();
+    await expect(storeChatUpload(CHAT_UPLOADS.logo, ctx, args, load(bytes))).resolves.toMatchObject({
+      ticketId: ticket.ticketId, status: 'ready', originalName: 'logo.png',
+    });
+    const ready = await getShopAssetUpload({ ...actor, ticketId: ticket.ticketId });
+    expect(ready).toMatchObject({ kind: 'logo', status: 'ready', mimeType: 'image/png' });
+    expect(ready.assetUrl).toContain('/logo/');
+    const stored = await readStoredFile({ driver: 'local', key: ready.assetUrl.replace(/^\/uploads\//, '') });
+    const chunks = [];
+    for await (const chunk of stored) chunks.push(chunk);
+    expect(Buffer.concat(chunks)).toEqual(bytes);
+    const otherTenant = await makeTenant({ slug: 'logo-other' });
+    const otherAdmin = await makeUser(otherTenant, 'company_admin', 'tenant');
+    const otherCtx = { authInfo: { extra: { tenantId: otherTenant._id, userId: otherAdmin.user._id } } };
+    await expect(storeChatUpload(CHAT_UPLOADS.logo, otherCtx, args, load(makeLogoPng()))).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await Shop.countDocuments({ tenantId: tenant._id })).toBe(0);
+    const preview = await prepareShopCreate({
+      ...actor, input: { name: 'Original store name', currencyMode: 'inr', logoTicketId: ticket.ticketId },
+    });
+    expect(preview.preview).toMatchObject({ name: 'Original store name', currencyMode: 'inr', logoUrl: ready.assetUrl });
+    expect(await Shop.countDocuments({ tenantId: tenant._id })).toBe(0);
   });
 
   it('initializes default banner and allows optional banner customization', async () => {

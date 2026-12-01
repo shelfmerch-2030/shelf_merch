@@ -1183,6 +1183,8 @@ export const shelfMerchMcpHandler = createMcpHandler(
       );
     }
     const shopAssetUploadTools = [
+      ['shops_prepare_logo_upload', 'Open store logo upload', 'Open the in-chat PNG logo uploader during store creation or update. Keep the existing store details and use the verified logoTicketId when preparing the preview. Wait for explicit confirmation before executing.', shopsPrepareAssetUploadInputSchema.omit({ kind: true }), chatUploadPrepareOutput, false, (ctx, args) =>
+        prepareShopAssetUploadForCaller(ctx, { ...args, kind: 'logo' }), 'Store logo upload ticket failed.', shopAssetUploadText, shopAssetUploadError],
       ['shops_prepare_asset_upload', 'Prepare store asset upload', SHOPS_PREPARE_ASSET_UPLOAD_DESCRIPTION, shopsPrepareAssetUploadInputSchema, shopsPrepareAssetUploadOutputSchema, false, prepareShopAssetUploadForCaller, 'Store asset upload ticket failed.', shopAssetUploadText, shopAssetUploadError],
       ['shops_get_asset_upload', 'Get store asset upload', SHOPS_GET_ASSET_UPLOAD_DESCRIPTION, shopsGetAssetUploadInputSchema, shopsGetAssetUploadOutputSchema, true, getShopAssetUploadForCaller, 'Store asset upload status failed.', shopAssetUploadText, shopAssetUploadError],
       ['products_prepare_artwork_upload', 'Prepare product artwork upload', PRODUCT_ARTWORK_PREPARE_UPLOAD_DESCRIPTION, productArtworkPrepareUploadInputSchema, productArtworkPrepareUploadOutputSchema, false, async (ctx, args) => {
@@ -1198,7 +1200,8 @@ export const shelfMerchMcpHandler = createMcpHandler(
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback, textFor, errorFor] of shopAssetUploadTools) {
       const pickerArtwork = name === 'products_prepare_picker_artwork_upload';
-      const uploadApp = pickerArtwork || name === 'products_prepare_artwork_upload' ? CHAT_UPLOADS.artwork : null;
+      const uploadApp = name === 'shops_prepare_logo_upload' ? CHAT_UPLOADS.logo
+        : pickerArtwork || name === 'products_prepare_artwork_upload' ? CHAT_UPLOADS.artwork : null;
       server.registerTool(
         name,
         {
@@ -1216,7 +1219,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['shops:write'] }],
             ...(pickerArtwork ? collectionPickerAppToolMeta() : uploadApp ? uploadAppToolMeta(uploadApp) : {}),
-            ...(name === CHAT_UPLOADS.artwork.statusTool ? { 'openai/widgetAccessible': true } : {}),
+            ...([CHAT_UPLOADS.artwork.statusTool, CHAT_UPLOADS.logo.statusTool].includes(name) ? { 'openai/widgetAccessible': true } : {}),
           },
         },
         async (args, ctx) => {

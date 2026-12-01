@@ -584,7 +584,7 @@ export function uploadWidgetHeader({ title, hint }, heading = 'h1', id = 'upload
 </header>`;
 }
 
-export function uploadWidgetControls({ mime, extension, button }, attribute = 'id') {
+export function uploadWidgetControls({ mime, extension, button, successTitle }, attribute = 'id') {
   return `<input ${attribute}="file" type="file" accept="${mime},${extension}" aria-label="Choose a local file" hidden>
 <button type="button" ${attribute}="choose" class="upload-chooser" hidden>
   <span class="upload-chooser-icon" aria-hidden="true">↑</span>
@@ -594,7 +594,7 @@ export function uploadWidgetControls({ mime, extension, button }, attribute = 'i
 <div ${attribute}="summary" class="upload-summary" hidden>
   <span class="upload-summary-icon" aria-hidden="true">✓</span>
   <div class="upload-summary-copy">
-    <div class="upload-summary-title">${mime === 'image/png' ? 'Artwork uploaded' : 'Document uploaded'}</div>
+    <div class="upload-summary-title">${successTitle || (mime === 'image/png' ? 'Artwork uploaded' : 'Document uploaded')}</div>
     <div ${attribute}="selected" class="upload-filename" hidden></div>
   </div>
 </div>

@@ -67,6 +67,7 @@ function mcpRequest(token, method, params = {}) {
     .set('MCP-Protocol-Version', PROTOCOL)
     .set('mcp-method', method);
   if (typeof params.name === 'string') req.set('Mcp-Name', params.name);
+  if (method === 'resources/read') req.set('Mcp-Name', params.uri);
   if (token) req.set(authHeader(token));
   return req.send({
     jsonrpc: '2.0',
@@ -651,6 +652,28 @@ it('keeps shops:write off the initial challenge and creates a live store through
     for (const tool of READ_TOOLS) expect(names).toContain(tool);
     for (const tool of PRIOR_WRITE_TOOLS) expect(names).toContain(tool);
     for (const tool of SHOP_TOOLS) expect(names).toContain(tool);
+
+    const logoUri = 'ui://shelfmerch/upload-store-logo-v1.html';
+    const logoPrepare = listed.tools.find(tool => tool.name === 'shops_prepare_logo_upload');
+    expect(logoPrepare?._meta).toMatchObject({
+      ui: { resourceUri: logoUri, visibility: ['model', 'app'] },
+      'openai/outputTemplate': logoUri,
+    });
+    expect(listed.tools.find(tool => tool.name === 'shops_store_chat_logo')?._meta)
+      .toMatchObject({ ui: { visibility: ['app'] }, 'openai/fileParams': ['file'] });
+    const logoResource = await mcpRequest(writeToken, 'resources/read', { uri: logoUri });
+    expect(logoResource.status).toBe(200);
+    expect(rpcBody(logoResource).result.contents[0]).toMatchObject({ uri: logoUri, mimeType: 'text/html;profile=mcp-app' });
+    expect(rpcBody(logoResource).result.contents[0].text).toContain('Upload store logo');
+    const preparedLogo = rpcBody(await mcpRequest(writeToken, 'tools/call', {
+      name: 'shops_prepare_logo_upload', arguments: { originalName: 'logo.png' },
+    })).result;
+    expect(preparedLogo.structuredContent).toMatchObject({ status: 'pending' });
+    expect(preparedLogo._meta.upload).toMatchObject({
+      kind: 'shops_store_chat_logo', ticketId: preparedLogo.structuredContent.ticketId,
+    });
+    expect(preparedLogo._meta.upload.fallbackUrl).toContain('#uploadToken=');
+    expect(JSON.stringify({ content: preparedLogo.content, structuredContent: preparedLogo.structuredContent })).not.toContain('uploadToken');
 
     const prepared = await mcpRequest(writeToken, 'tools/call', {
       name: 'shops_prepare_create',

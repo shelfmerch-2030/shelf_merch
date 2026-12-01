@@ -84,6 +84,7 @@ export const SHOPS_PREPARE_ASSET_UPLOAD_DESCRIPTION = [
   'IMPORTANT: Use this tool only in external MCP or ChatGPT contexts where the user cannot attach files directly.',
   'In the Embedded ShelfMerch Copilot, the user can attach a store logo directly in chat using the + button (choose "Store logo artwork" for logos or "Store banner artwork" for banners).',
   'If the user is in the Embedded Copilot and has already attached a logo via the + button, use the logoTicketId from that attachment directly — do NOT call this tool or show an external upload link.',
+  'In ChatGPT, use shops_prepare_logo_upload for store logos to show the in-chat card. Use this tool for banners or when a browser handoff is needed.',
   'If the user is in the Embedded Copilot and has NOT yet attached a logo, ask them to use the + button in chat to attach it.',
   'Only call this tool when the chat + button is unavailable (external MCP / ChatGPT context).',
   'Pass kind=logo for PNG logos (300 DPI on both axes, max 5 MB) or kind=banner for custom banner images (png/webp/jpeg, max 10 MB).',
@@ -95,7 +96,7 @@ export const SHOPS_PREPARE_ASSET_UPLOAD_DESCRIPTION = [
 
 export const SHOPS_GET_ASSET_UPLOAD_DESCRIPTION = [
   'Check whether the user finished uploading a store logo or banner via the external uploadPageUrl.',
-  'Only use this tool in external MCP / ChatGPT contexts after shops_prepare_asset_upload was called.',
+  'Use this tool in external MCP / ChatGPT after shops_prepare_logo_upload or shops_prepare_asset_upload.',
   'In the Embedded Copilot, logo and banner tickets are created automatically when the user attaches via the + button — do not call this tool for inline chat attachments.',
   'Poll with ticketId until status is ready, then pass logoTicketId or bannerTicketId into shops_prepare_create or shops_prepare_update.',
   'If status is still pending, ask the user to open uploadPageUrl and upload the image in their browser.',
@@ -244,13 +245,16 @@ export async function completeShopAssetUpload({ ticketId, uploadToken, file }) {
   return storeShopAsset(ticket, () => file);
 }
 
-export async function storeChatArtwork({ tenantId, actorUserId, ticketId, loadFile }) {
+async function storeChatShopAsset({ tenantId, actorUserId, ticketId, loadFile }, kind) {
   await ensureIndexes();
   assertWriter(await loadMcpActor({ tenantId, actorUserId }));
-  const ticket = await McpShopAssetTicket.findOne({ tenantId, userId: actorUserId, ticketId, kind: 'product_artwork' });
+  const ticket = await McpShopAssetTicket.findOne({ tenantId, userId: actorUserId, ticketId, kind });
   if (!ticket) throw new ApiError(404, 'Upload ticket not found', 'NOT_FOUND');
   return storeShopAsset(ticket, loadFile);
 }
+
+export const storeChatArtwork = args => storeChatShopAsset(args, 'product_artwork');
+export const storeChatStoreLogo = args => storeChatShopAsset(args, 'logo');
 
 async function storeShopAsset(ticket, loadFile) {
   const { ticketId } = ticket;
