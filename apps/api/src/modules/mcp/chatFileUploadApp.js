@@ -342,13 +342,39 @@ export function startUpload(config, embedded) {
     if (config.mime !== 'application/pdf' || !selection) return;
     active = true;
     sync();
+    let blob;
     try {
-      const [head, tail] = await Promise.all([file.slice(0, 1024).text(), file.slice(-4096).text()]);
+      const [head, tail] = await Promise.all([
+        (blob = file.slice(0, 1024)).text(),
+        (blob = file.slice(-4096)).text(),
+      ]);
       if (!/%PDF-\d\.\d(?:\r|\n)/.test(head) || !/%%EOF\s*$/.test(tail)) {
         selection = undefined;
         showStatus('This does not look like a complete PDF. Export it as a PDF and select it again.', 'error');
       }
-    } catch {
+    } catch (error) {
+      const sliceIsFunction = typeof file.slice === 'function';
+      const textIsFunction = typeof blob?.text === 'function';
+      const name = ['Error', 'TypeError', 'NotReadableError', 'SecurityError', 'AbortError', 'InvalidStateError']
+        .includes(error?.name) ? error.name : 'UnknownError';
+      const safeMessages = {
+        NotReadableError: 'The browser could not read the file.',
+        SecurityError: 'The browser denied access to the file.',
+        AbortError: 'The file read was cancelled.',
+        InvalidStateError: 'The file could not be read in its current state.',
+      };
+      // Browser errors may contain file paths. Log only fixed text and known MIME types.
+      console.warn('ShelfMerch PDF read diagnostic', {
+        errorName: name,
+        errorMessage: !sliceIsFunction ? 'File.slice is not a function.'
+          : blob && !textIsFunction ? 'Blob.text is not a function.'
+            : safeMessages[name] || '[redacted]',
+        sliceIsFunction,
+        textIsFunction,
+        sizeBytes: file.size,
+        mimeType: ['application/pdf', 'application/x-pdf', 'application/octet-stream', ''].includes(file.type)
+          ? file.type : '(other)',
+      });
       selection = undefined;
       showStatus('Could not read the selected PDF. Select it again.', 'error');
     } finally {
