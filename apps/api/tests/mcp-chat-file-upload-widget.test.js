@@ -1,4 +1,5 @@
 import { Window } from 'happy-dom';
+import PDFDocument from 'pdfkit';
 import { describe, expect, it, vi } from 'vitest';
 import { CHAT_UPLOADS } from '../src/modules/mcp/chatFileUpload.js';
 import { readChatUploadApp, uploadAppResult } from '../src/modules/mcp/chatFileUploadApp.js';
@@ -6,6 +7,15 @@ import { readChatUploadApp, uploadAppResult } from '../src/modules/mcp/chatFileU
 const ticketId = 'a'.repeat(32);
 const fallbackUrl = 'https://staging.shelfmerch.io/upload#uploadToken=private';
 const downloadUrl = 'https://files.oaiusercontent.com/example?signature=private';
+
+async function makePdf() {
+  const pdf = new PDFDocument();
+  pdf.text('Test purchase order');
+  pdf.end();
+  const chunks = [];
+  for await (const chunk of pdf) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
 
 function mount(config, openai, onUpload, swagCollectionId, upload = {}) {
   const view = new Window({ url: 'https://widget.example.test' });
@@ -94,19 +104,70 @@ describe('MCP file upload UI', () => {
 
   it('accepts a PDF the browser labels as a generic file', async () => {
     const config = CHAT_UPLOADS.document;
+    const bytes = await makePdf();
+    const uploadFile = vi.fn(async () => ({ fileId: 'file-pdf' }));
     const onUpload = vi.fn(async () => ({ structuredContent: { ticketId, status: 'ready' } }));
     const { view, element } = mount(config, {
-      uploadFile: async () => ({ fileId: 'file-pdf' }),
+      uploadFile,
       getFileDownloadUrl: async () => ({ downloadUrl }),
     }, onUpload);
     try {
-      const file = new view.File(['%PDF-1.4'], 'purchase-order.pdf', { type: 'application/octet-stream' });
+      const file = new view.File([bytes], 'purchase-order.pdf', { type: 'application/octet-stream' });
       Object.defineProperty(element('file'), 'files', { value: [file] });
       element('file').dispatchEvent(new view.Event('change'));
+      await vi.waitFor(() => expect(element('submit').disabled).toBe(false));
       element('submit').click();
       await vi.waitFor(() => expect(onUpload).toHaveBeenCalledOnce());
+      expect(uploadFile).toHaveBeenCalledExactlyOnceWith(file);
+      expect(Buffer.from(await uploadFile.mock.calls[0][0].arrayBuffer())).toEqual(bytes);
       expect(onUpload.mock.calls[0][0].arguments.file.mime_type).toBe('application/octet-stream');
       expect(onUpload.mock.calls[0][0].arguments.file.file_name).toBe('purchase-order.pdf');
+    } finally {
+      await view.happyDOM.abort();
+    }
+  });
+
+  it.each([
+    [Object.assign(new Error('request https://example.test/?secret=private'), { status: 415 }), 'rejected the PDF file type', 'UNSUPPORTED_TYPE'],
+    [Object.assign(new Error('secret=private'), { status: 413 }), 'rejected the file size', 'SIZE_LIMIT'],
+    [Object.assign(new Error('secret=private'), { name: 'TimeoutError' }), 'did not respond in time', 'TIMEOUT'],
+  ])('classifies bridge rejections while keeping raw error details private', async (failure, text, reason) => {
+    const bytes = await makePdf();
+    const uploadFile = vi.fn(async () => { throw failure; });
+    const getFileDownloadUrl = vi.fn();
+    const callTool = vi.fn();
+    const { view, element } = mount(CHAT_UPLOADS.document, { uploadFile, getFileDownloadUrl, callTool });
+    const warn = vi.fn();
+    view.console.warn = warn;
+    try {
+      const file = new view.File([bytes], 'private-order.pdf', { type: 'application/pdf' });
+      Object.defineProperty(element('file'), 'files', { value: [file] });
+      element('file').dispatchEvent(new view.Event('change'));
+      await vi.waitFor(() => expect(element('submit').disabled).toBe(false));
+      element('submit').click();
+      await vi.waitFor(() => expect(element('status').textContent).toContain(text));
+      expect(uploadFile).toHaveBeenCalledExactlyOnceWith(file);
+      expect(warn.mock.calls[0][1]).toMatchObject({ reason, isFile: true, sizeBytes: bytes.length, mimeType: 'application/pdf' });
+      expect(JSON.stringify(warn.mock.calls)).not.toMatch(/secret=private|private-order|https:/);
+      expect(getFileDownloadUrl).not.toHaveBeenCalled();
+      expect(callTool).not.toHaveBeenCalled();
+      expect(element('fallback').hidden).toBe(false);
+    } finally {
+      await view.happyDOM.abort();
+    }
+  });
+
+  it.each(['<html>not a PDF</html>', '%PDF-1.7\ntruncated'])('rejects invalid PDF bytes before calling the bridge', async bytes => {
+    const uploadFile = vi.fn();
+    const { view, element } = mount(CHAT_UPLOADS.document, { uploadFile, getFileDownloadUrl: vi.fn() });
+    try {
+      Object.defineProperty(element('file'), 'files', {
+        value: [new view.File([bytes], 'order.pdf', { type: 'application/pdf' })],
+      });
+      element('file').dispatchEvent(new view.Event('change'));
+      await vi.waitFor(() => expect(element('status').textContent).toContain('complete PDF'));
+      expect(element('submit').disabled).toBe(true);
+      expect(uploadFile).not.toHaveBeenCalled();
     } finally {
       await view.happyDOM.abort();
     }

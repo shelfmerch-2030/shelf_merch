@@ -143,11 +143,61 @@ export function startUpload(config, embedded) {
     let timer;
     try {
       return await Promise.race([promise, new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('The upload host did not respond.')), timeoutMs);
+        timer = setTimeout(() => {
+          const error = new Error('The upload host did not respond.');
+          error.name = 'TimeoutError';
+          reject(error);
+        }, timeoutMs);
       })]);
     } finally {
       clearTimeout(timer);
     }
+  }
+  function pdfBridgeError(error, file) {
+    const names = ['Error', 'TypeError', 'AbortError', 'TimeoutError', 'NotAllowedError',
+      'NotSupportedError', 'SecurityError', 'NetworkError', 'DataCloneError', 'QuotaExceededError'];
+    const codes = ['UNSUPPORTED_FILE_TYPE', 'UNSUPPORTED_MIME_TYPE', 'FILE_TOO_LARGE',
+      'PERMISSION_DENIED', 'NETWORK_ERROR', 'UPLOAD_FAILED'];
+    const name = names.includes(error?.name) ? error.name : 'UnknownError';
+    const code = codes.includes(error?.code) ? error.code : undefined;
+    const status = error?.status;
+    const httpStatus = Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined;
+    // Classify known host messages locally. Raw errors may include signed URLs or file data.
+    const message = typeof error === 'string' ? error : error?.message;
+    let reason = 'REJECTED';
+    if (name === 'TimeoutError') reason = 'TIMEOUT';
+    else if (name === 'AbortError') reason = 'ABORTED';
+    else if (httpStatus === 415 || name === 'NotSupportedError' ||
+        ['UNSUPPORTED_FILE_TYPE', 'UNSUPPORTED_MIME_TYPE'].includes(code) ||
+        /unsupported (?:file|mime|media) type|(?:only|supports only) (?:image|png|jpe?g)/i.test(message || '')) {
+      reason = 'UNSUPPORTED_TYPE';
+    } else if (httpStatus === 413 || name === 'QuotaExceededError' || code === 'FILE_TOO_LARGE' ||
+        /file (?:is )?too large|(?:file|upload) size limit/i.test(message || '')) {
+      reason = 'SIZE_LIMIT';
+    } else if ([401, 403].includes(httpStatus) || ['NotAllowedError', 'SecurityError'].includes(name) ||
+        code === 'PERMISSION_DENIED') reason = 'NOT_ALLOWED';
+    else if (name === 'NetworkError' || code === 'NETWORK_ERROR') reason = 'NETWORK_ERROR';
+    else if (name === 'DataCloneError') reason = 'FILE_TRANSFER_ERROR';
+
+    const allowedMime = ['application/pdf', 'application/x-pdf', 'application/octet-stream', ''];
+    console.warn('ShelfMerch PDF upload bridge rejected the file', {
+      operation: 'window.openai.uploadFile',
+      reason, name, code, httpStatus,
+      mimeType: allowedMime.includes(file.type) ? file.type || '(empty)' : '(other)',
+      sizeBytes: file.size,
+      isFile: file instanceof File,
+    });
+    const messages = {
+      TIMEOUT: 'ChatGPT did not respond in time. Try again or upload in your browser.',
+      ABORTED: 'ChatGPT cancelled the upload. Try again or upload in your browser.',
+      UNSUPPORTED_TYPE: 'This ChatGPT upload rejected the PDF file type. Upload in your browser.',
+      SIZE_LIMIT: 'ChatGPT rejected the file size or upload quota. Upload in your browser.',
+      NOT_ALLOWED: 'ChatGPT did not authorize the upload. Upload in your browser.',
+      NETWORK_ERROR: 'ChatGPT reported a network error. Try again or upload in your browser.',
+      FILE_TRANSFER_ERROR: 'ChatGPT could not transfer the selected file. Upload in your browser.',
+    };
+    return new Error(messages[reason] || 'ChatGPT rejected the upload. Upload in your browser. (' + (code || httpStatus || name) + ')',
+      { cause: error });
   }
   async function callTool(name, args, timeoutMs = 60_000) {
     // ChatGPT's bridge is already initialized for its file APIs. Send a write only once.
@@ -225,7 +275,10 @@ export function startUpload(config, embedded) {
       if (!file.fileId && file.local) {
         let uploaded;
         try { uploaded = await withTimeout(bridge.uploadFile(file.local), 60_000); }
-        catch { throw new Error('We couldn’t upload the file. Try again.'); }
+        catch (error) {
+          if (config.mime === 'application/pdf') throw pdfBridgeError(error, file.local);
+          throw new Error('We couldn’t upload the file. Try again.');
+        }
         file.fileId = uploaded?.fileId;
       }
       if (!file.fileId) throw new Error('Choose the file again and retry.');
@@ -281,10 +334,27 @@ export function startUpload(config, embedded) {
     }
     sync();
   }
-  input.addEventListener('change', () => {
+  input.addEventListener('change', async () => {
     const file = input.files[0];
     input.value = '';
-    if (file) select({ local: file, fileName: file.name, mimeType: file.type });
+    if (!file || active || ready || ticketClosed) return;
+    select({ local: file, fileName: file.name, mimeType: file.type });
+    if (config.mime !== 'application/pdf' || !selection) return;
+    active = true;
+    sync();
+    try {
+      const [head, tail] = await Promise.all([file.slice(0, 1024).text(), file.slice(-4096).text()]);
+      if (!/%PDF-\d\.\d(?:\r|\n)/.test(head) || !/%%EOF\s*$/.test(tail)) {
+        selection = undefined;
+        showStatus('This does not look like a complete PDF. Export it as a PDF and select it again.', 'error');
+      }
+    } catch {
+      selection = undefined;
+      showStatus('Could not read the selected PDF. Select it again.', 'error');
+    } finally {
+      active = false;
+      sync();
+    }
   });
   browse.addEventListener('click', async () => {
     if (canUpload()) {
