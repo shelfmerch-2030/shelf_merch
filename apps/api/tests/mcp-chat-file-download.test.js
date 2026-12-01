@@ -9,6 +9,7 @@ const signedPath = '/file-test?signature=private';
 const cdn = 'files-us.oaiusercontent.com';
 const centralUs = 'oaisdmntprcentralus.blob.core.windows.net';
 const eastUs3 = 'oaisdmntpreastus3.blob.core.windows.net';
+const australiaEast = 'oaisdmntpraustraliaeast.blob.core.windows.net';
 const publicAddress = { address: '1.1.1.1', family: 4 };
 const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -21,7 +22,7 @@ function response(statusCode = 200, headers = {}, body = pngBytes) {
 }
 
 describe('ChatGPT file download host policy', () => {
-  it.each(['files.oaiusercontent.com', cdn, centralUs, eastUs3, 'verifiedtestregion.blob.core.windows.net'])(
+  it.each(['files.oaiusercontent.com', cdn, centralUs, eastUs3, australiaEast, 'verifiedtestregion.blob.core.windows.net'])(
     'downloads from %s using a pinned public address',
     async host => {
       const resolveHost = vi.fn(async () => [publicAddress]);
