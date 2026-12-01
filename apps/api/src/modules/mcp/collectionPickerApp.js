@@ -1,13 +1,14 @@
 import { CATALOG_PRODUCT_CARD_MIME, officialCatalogImageUrl, rupeeLabel } from './catalogProductCard.js';
 import { CHAT_UPLOADS } from './chatFileUpload.js';
-import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadCardStyles, uploadResourceDomains } from './chatFileUploadApp.js';
+import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadWidgetHeader, uploadCardStyles, uploadResourceDomains } from './chatFileUploadApp.js';
 
-export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v5.html';
+export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v6.html';
 export const COLLECTION_PICKER_LEGACY_URIS = [
   'ui://shelfmerch/collection-product-picker-v1.html',
   'ui://shelfmerch/collection-product-picker-v2.html',
   'ui://shelfmerch/collection-product-picker-v3.html',
   'ui://shelfmerch/collection-product-picker-v4.html',
+  'ui://shelfmerch/collection-product-picker-v5.html',
 ];
 
 export const COLLECTION_PICKER_APP_MIME = CATALOG_PRODUCT_CARD_MIME;
@@ -702,7 +703,7 @@ export function collectionPickerAppHtml() {
   }
   #done { font-weight: 700; }
   .showing-upload > :is(header, .fields, #done) { display: none; }
-  #artwork { overflow: auto; padding: 4px; }
+  #artwork { overflow: auto; }
   ${uploadCardStyles}
 </style>
 </head>
@@ -722,7 +723,7 @@ export function collectionPickerAppHtml() {
   <div id="review" hidden></div>
   <p id="done" hidden></p>
   <section id="artwork" class="upload-card" aria-labelledby="artwork-title" hidden>
-    <header><h2 id="artwork-title">Upload product artwork</h2><p>${CHAT_UPLOADS.artwork.hint}</p></header>
+    ${uploadWidgetHeader(CHAT_UPLOADS.artwork, 'h2', 'artwork-title')}
     ${uploadWidgetControls(CHAT_UPLOADS.artwork, 'data-upload')}
   </section>
   <p id="status" aria-live="polite"></p>

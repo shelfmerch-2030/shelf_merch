@@ -44,6 +44,21 @@ function mount(config, openai, onUpload, swagCollectionId, upload = {}) {
 }
 
 describe('MCP file upload UI', () => {
+  it('reports the padded card dimensions to both host interfaces after initialization', async () => {
+    const notifyIntrinsicHeight = vi.fn();
+    const { view, calls } = mount(CHAT_UPLOADS.document, { notifyIntrinsicHeight });
+    try {
+      vi.spyOn(view.document.querySelector('main'), 'getBoundingClientRect')
+        .mockReturnValue({ width: 316.5, height: 219.2 });
+      await vi.waitFor(() => expect(notifyIntrinsicHeight).toHaveBeenCalledWith(220));
+      expect(calls).toContainEqual({
+        jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { width: 317, height: 220 },
+      });
+    } finally {
+      await view.happyDOM.abort();
+    }
+  });
+
   it.each([
     ['artwork', 'local'],
     ['document', 'library'],
@@ -67,7 +82,7 @@ describe('MCP file upload UI', () => {
       expect(element('submit').hidden).toBe(false);
       expect(element('submit').disabled).toBe(true);
       expect(element('submit').textContent).toBe(config.button);
-      expect(element('filename').textContent).toBe('Choose file');
+      expect(element('filename').textContent).toBe(kind === 'document' ? 'Choose PDF' : 'Choose PNG');
       expect(element('check')).toBeNull();
       if (origin === 'local') {
         const file = new view.File(['file bytes'], fileName, { type: config.mime });
