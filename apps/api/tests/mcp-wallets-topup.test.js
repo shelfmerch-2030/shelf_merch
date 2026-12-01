@@ -845,7 +845,7 @@ describe('MCP organization wallet top-up', () => {
     })).toBe(1);
   });
 
-  it('stores a browser PDF that browsers label generically and continues top-up preparation', async () => {
+  it.each(['ticket link', 'signed-in browser'])('stores a browser PDF via %s and continues top-up preparation', async mode => {
     const document = new PDFDocument();
     document.text('Test purchase order PO-BROWSER-1');
     document.end();
@@ -856,19 +856,31 @@ describe('MCP organization wallet top-up', () => {
       tenantId: tenant._id,
       actorUserId: admin.user._id,
     });
-    const page = await request(app).get(`/api/v1/mcp/wallet-documents/${ticket.ticketId}`);
+    const uploadPath = `/api/v1/mcp/wallet-documents/${ticket.ticketId}`;
+    const viaSession = mode === 'signed-in browser';
+    const page = await request(app).get(uploadPath + (viaSession ? '?signIn=1' : ''));
     expect(page.status).toBe(200);
     expect(page.text).toContain('action=""');
     expect((await getWalletDocumentUpload({
       tenantId: tenant._id, actorUserId: admin.user._id, ticketId: ticket.ticketId,
     })).status).toBe('pending');
 
-    const uploaded = await request(app)
-      .post(`/api/v1/mcp/wallet-documents/${ticket.ticketId}`)
-      .field('uploadToken', ticket.uploadToken)
-      .attach('document', pdf, { filename: 'purchase-order.pdf', contentType: 'application/octet-stream' });
-    expect(uploaded.status, uploaded.text).toBe(200);
-    expect(uploaded.text).toMatch(/Document uploaded/i);
+    const attach = req => req.attach('document', pdf, { filename: 'purchase-order.pdf', contentType: 'application/octet-stream' });
+    if (viaSession) {
+      expect(page.headers['content-security-policy']).toContain("connect-src 'self'");
+      expect(page.text).toContain('Sign in</a>');
+      expect(page.text).not.toContain(ticket.uploadToken);
+      const endpoint = uploadPath + '/session';
+      expect((await attach(request(app).post(endpoint))).status).toBe(401);
+      expect((await attach(request(app).post(endpoint).set(authHeader(otherAdmin.token)))).status).toBe(404);
+      const uploaded = await attach(request(app).post(endpoint).set(authHeader(admin.token)));
+      expect(uploaded.status, uploaded.text).toBe(201);
+      expect(uploaded.body).toEqual({ ticketId: ticket.ticketId, status: 'ready' });
+    } else {
+      const uploaded = await attach(request(app).post(uploadPath).field('uploadToken', ticket.uploadToken));
+      expect(uploaded.status, uploaded.text).toBe(200);
+      expect(uploaded.text).toMatch(/Document uploaded/i);
+    }
 
     const status = await getWalletDocumentUpload({
       tenantId: tenant._id,
@@ -902,9 +914,10 @@ describe('MCP organization wallet top-up', () => {
       tenantId: tenant._id,
       actorUserId: admin.user._id,
     });
-    const rejected = await request(app)
-      .post(`/api/v1/mcp/wallet-documents/${rejectedTicket.ticketId}`)
-      .set('X-Mcp-Upload-Token', rejectedTicket.uploadToken)
+    const rejectedPath = `/api/v1/mcp/wallet-documents/${rejectedTicket.ticketId}`;
+    const rejected = await (viaSession
+      ? request(app).post(rejectedPath + '/session').set(authHeader(admin.token))
+      : request(app).post(rejectedPath).set('X-Mcp-Upload-Token', rejectedTicket.uploadToken))
       .attach('document', Buffer.from('<html>not a pdf</html>'), {
         filename: 'notes.pdf',
         contentType: 'application/octet-stream',

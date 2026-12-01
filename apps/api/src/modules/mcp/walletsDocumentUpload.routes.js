@@ -1,10 +1,14 @@
 import { Router } from 'express';
 import { uploader } from '../../middleware/upload.middleware.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
+import { authenticate } from '../../middleware/auth.middleware.js';
+import { requireTenantContext, resolveTenant } from '../../middleware/tenant.middleware.js';
+import { ApiError } from '../../utils/errors.js';
 import {
   WALLET_PO_UPLOAD_TYPES,
   applyUploadSecurityHeaders,
   completeWalletDocumentUpload,
+  storeChatWalletDocument,
   tokenMatches,
 } from './walletsDocumentUpload.js';
 import { McpWalletDocumentTicket } from './mcpWalletDocumentTicket.model.js';
@@ -30,7 +34,7 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
-function uploadPageHtml({ errorMessage, success }) {
+function uploadPageHtml({ errorMessage, success, sessionUpload = false }) {
   if (success) {
     return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
@@ -62,6 +66,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 <div class="card">
 <h1 style="font-size:1.15rem;margin:0 0 .35rem">Upload purchase order</h1>
 <p class="mut">PDF only · max 25 MB. For ShelfMerch MCP clients that cannot attach files to tools.</p>
+${sessionUpload ? '<p class="mut">Use the same ShelfMerch account as in ChatGPT. <a href="/login" target="_blank" rel="noopener noreferrer">Sign in</a> if needed.</p>' : ''}
 ${errorMessage ? `<p class="err" id="boot-err">${escapeHtml(errorMessage)}</p>` : '<p class="err" id="boot-err" hidden></p>'}
 <form id="po-form" method="post" enctype="multipart/form-data" action="">
 <input type="hidden" name="uploadToken" id="uploadToken" value=""/>
@@ -75,6 +80,46 @@ ${errorMessage ? `<p class="err" id="boot-err">${escapeHtml(errorMessage)}</p>` 
   var err = document.getElementById('boot-err');
   var tokenInput = document.getElementById('uploadToken');
   var btn = document.getElementById('submit-btn');
+  ${sessionUpload ? `
+  var form = document.getElementById('po-form');
+  form.addEventListener('submit', async function (event) {
+    event.preventDefault();
+    if (btn.disabled) return;
+    btn.disabled = true;
+    err.hidden = true;
+    try {
+      var token = localStorage.getItem('sm_access') || sessionStorage.getItem('sm_access');
+      if (!token) {
+        err.textContent = 'Sign in with your ShelfMerch account, then try again here.';
+        err.hidden = false;
+        return;
+      }
+      var data = new FormData();
+      data.append('document', document.getElementById('document').files[0]);
+      var response = await fetch(location.origin + location.pathname + '/session', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token },
+        redirect: 'error',
+        body: data,
+      });
+      if (response.ok && (await response.json()).status === 'ready') {
+        form.replaceChildren(document.createTextNode('Document uploaded. Return to your chat to continue.'));
+        return;
+      }
+      err.textContent = response.status === 401 ? 'Sign in again, then retry here.'
+        : response.status === 404 || response.status === 410 ? 'This upload is unavailable. Check your account or request a fresh link.'
+        : response.status === 413 || response.status === 415 ? 'Choose a valid PDF up to 25 MB.'
+        : 'Could not upload the document. Check your account and try again.';
+      err.hidden = false;
+    } catch {
+      err.textContent = 'Could not upload the document. Try again.';
+      err.hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  btn.disabled = false;
+  ` : `
   var hash = String(location.hash || '');
   var match = /(?:^|[&#])uploadToken=([^&]+)/.exec(hash);
   var token = match ? decodeURIComponent(match[1]) : '';
@@ -95,13 +140,14 @@ ${errorMessage ? `<p class="err" id="boot-err">${escapeHtml(errorMessage)}</p>` 
   }
   tokenInput.value = token;
   btn.disabled = false;
+  `}
 })();
 </script>
 </body></html>`;
 }
 
-function sendHtml(res, status, html) {
-  applyUploadSecurityHeaders(res);
+function sendHtml(res, status, html, options) {
+  applyUploadSecurityHeaders(res, options);
   res.status(status).type('html').send(html);
 }
 
@@ -113,6 +159,10 @@ router.get(
   '/:ticketId',
   asyncHandler(async (req, res) => {
     const ticketId = String(req.params.ticketId || '');
+    if (req.query.signIn === '1') {
+      sendHtml(res, 200, uploadPageHtml({ sessionUpload: true }), { sessionUpload: true });
+      return;
+    }
     const uploadToken = readUploadToken(req);
     const ticket = await McpWalletDocumentTicket.findOne({ ticketId }).setOptions({ skipTenantGuard: true });
 
@@ -143,6 +193,27 @@ router.get(
       return;
     }
     sendHtml(res, 200, uploadPageHtml({ ticketId }));
+  }),
+);
+
+router.post(
+  '/:ticketId/session',
+  authenticate,
+  resolveTenant,
+  requireTenantContext,
+  upload.single('document'),
+  asyncHandler(async (req, res) => {
+    applyUploadSecurityHeaders(res);
+    const result = await storeChatWalletDocument({
+      tenantId: req.tenantId,
+      actorUserId: req.user.userId,
+      ticketId: req.params.ticketId,
+      loadFile: () => {
+        if (!req.file) throw new ApiError(400, 'A PDF is required.', 'FILE_REQUIRED');
+        return req.file;
+      },
+    });
+    res.status(201).json({ ticketId: result.ticketId, status: result.status });
   }),
 );
 

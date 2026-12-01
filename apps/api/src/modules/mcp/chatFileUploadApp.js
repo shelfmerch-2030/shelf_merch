@@ -18,11 +18,19 @@ export function uploadAppToolMeta(config) {
 }
 
 export function uploadAppResult(output, config) {
-  const { ticketId, expiresAt, uploadPageUrl, swagCollectionId } = output;
+  const { ticketId, expiresAt, uploadPageUrl, swagCollectionId, browserUploadUrl, status = 'pending' } = output;
+  const guidance = status === 'ready'
+    ? 'The PDF is already uploaded. Continue the funding workflow without requesting another upload.'
+    : browserUploadUrl
+      ? 'The PDF upload is waiting for a file. If the card is unavailable, share browserUploadUrl so the user can sign in and upload.'
+      : 'Use the upload card. It shows the file requirements and continues after ShelfMerch verifies the upload.';
   return {
-    content: [{ type: 'text', text: 'Use the upload card. It shows the file requirements and continues after ShelfMerch verifies the upload.' }],
-    structuredContent: { ticketId, expiresAt, status: 'pending' },
-    _meta: { upload: { ticketId, expiresAt, fallbackUrl: uploadPageUrl, kind: config.tool, swagCollectionId } },
+    content: [{ type: 'text', text: guidance }],
+    structuredContent: { ticketId, expiresAt, status, ...(browserUploadUrl ? { browserUploadUrl } : {}) },
+    _meta: { upload: {
+      ticketId, expiresAt, fallbackUrl: uploadPageUrl || browserUploadUrl, kind: config.tool, swagCollectionId,
+      ...(status === 'ready' ? { resumeReady: true } : {}),
+    } },
   };
 }
 
@@ -119,6 +127,7 @@ export function startUpload(config, embedded) {
     } catch { /* Some hosts do not provide the browser fallback metadata. */ }
     sync();
     showStatus(canChoose() || fallbackAvailable ? '' : 'File uploads are unavailable in this chat.');
+    if (upload.resumeReady) void refreshUpload();
   }
   function acceptedType(mime) {
     const value = String(mime || '').split(';')[0].trim().toLowerCase();

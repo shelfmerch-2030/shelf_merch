@@ -7,10 +7,10 @@ const ticketId = 'a'.repeat(32);
 const fallbackUrl = 'https://staging.shelfmerch.io/upload#uploadToken=private';
 const downloadUrl = 'https://files.oaiusercontent.com/example?signature=private';
 
-function mount(config, openai, onUpload, swagCollectionId) {
+function mount(config, openai, onUpload, swagCollectionId, upload = {}) {
   const view = new Window({ url: 'https://widget.example.test' });
   const expiresAt = new Date(Date.now() + 60_000).toISOString();
-  const result = uploadAppResult({ ticketId, expiresAt, uploadPageUrl: fallbackUrl, swagCollectionId }, config);
+  const result = uploadAppResult({ ticketId, expiresAt, uploadPageUrl: fallbackUrl, swagCollectionId, ...upload }, config);
   const calls = [];
   const host = {
     postMessage(data) {
@@ -205,6 +205,26 @@ describe('MCP file upload UI', () => {
       expect(callTool).toHaveBeenCalledExactlyOnceWith(config.statusTool, { ticketId });
       expect(element('status').textContent).toBe('Upload complete');
       expect(element('fallback').hidden).toBe(true);
+    } finally {
+      await view.happyDOM.abort();
+    }
+  });
+
+  it('reopens a ready PDF ticket and resumes funding without another upload', async () => {
+    const config = CHAT_UPLOADS.document;
+    const callTool = vi.fn(async () => ({
+      structuredContent: { ticketId, status: 'ready', originalName: 'order.pdf' },
+    }));
+    const sendFollowUpMessage = vi.fn(async () => ({}));
+    const { view, element } = mount(config, { callTool, sendFollowUpMessage }, undefined, undefined, {
+      status: 'ready', uploadPageUrl: undefined,
+    });
+    try {
+      await vi.waitFor(() => expect(sendFollowUpMessage).toHaveBeenCalledOnce());
+      expect(callTool).toHaveBeenCalledExactlyOnceWith(config.statusTool, { ticketId });
+      expect(element('summary').hidden).toBe(false);
+      expect(element('selected').textContent).toBe('order.pdf');
+      expect(element('submit').hidden).toBe(true);
     } finally {
       await view.happyDOM.abort();
     }

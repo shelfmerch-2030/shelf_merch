@@ -617,7 +617,7 @@ describe('MCP organization wallet setup', () => {
     const descriptors = rpcBody(tools).result.tools;
     for (const [name, uri, aliases, hint] of [
       ['products_prepare_artwork_upload', 'ui://shelfmerch/upload-artwork-v4.html', CHAT_UPLOADS.artwork.legacyUris, CHAT_UPLOADS.artwork.hint],
-      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v4.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
+      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v5.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
       ['collections_prepare_product_picker', 'ui://shelfmerch/collection-product-picker-v5.html', [], CHAT_UPLOADS.artwork.hint],
     ]) {
       const descriptor = descriptors.find(tool => tool.name === name);
@@ -633,6 +633,17 @@ describe('MCP organization wallet setup', () => {
         expect(content.text).not.toContain('Check upload status');
       }
     }
+    const discoveryToken = await issueOauth(admin, 'catalog:read');
+    const template = await mcpRequest(discoveryToken, 'resources/read', { uri: CHAT_UPLOADS.document.uri });
+    expect(template.status, template.text).toBe(200);
+    expect(rpcBody(template).result.contents[0]).toMatchObject({
+      uri: CHAT_UPLOADS.document.uri,
+      mimeType: 'text/html;profile=mcp-app',
+    });
+    const scopeDenied = await mcpRequest(discoveryToken, 'tools/call', {
+      name: 'wallets_prepare_document_upload', arguments: {},
+    });
+    expect(scopeDenied.status).toBe(403);
     const ticketRes = await mcpRequest(writeToken, 'tools/call', {
       name: 'wallets_prepare_document_upload',
       arguments: {},
@@ -646,6 +657,8 @@ describe('MCP organization wallet setup', () => {
     expect(ticketCall.structuredContent.status).toBe('pending');
     expect(ticketCall.structuredContent.uploadUrl).toBeUndefined();
     expect(ticketCall.structuredContent.uploadToken).toBeUndefined();
+    expect(ticketCall.structuredContent.browserUploadUrl).toContain(`/${ticketCall.structuredContent.ticketId}?signIn=1`);
+    expect(ticketCall.structuredContent.browserUploadUrl).not.toContain('uploadToken');
     expect(ticketCall.content[0].text).not.toContain('uploadToken');
     expect(ticketCall._meta.upload.fallbackUrl).toContain('/mcp/wallet-documents/');
 
@@ -655,6 +668,22 @@ describe('MCP organization wallet setup', () => {
       ticketId: ticketCall.structuredContent.ticketId,
     });
     expect(status.status).toBe('pending');
+    const reopen = () => mcpRequest(writeToken, 'tools/call', {
+      name: 'wallets_prepare_document_upload', arguments: { ticketId: status.ticketId },
+    });
+    const reopened = rpcBody(await reopen()).result;
+    const browserUploadUrl = ticketCall.structuredContent.browserUploadUrl;
+    expect(reopened.structuredContent).toMatchObject({
+      ticketId: status.ticketId, status: 'pending', browserUploadUrl,
+    });
+    expect(reopened._meta.upload.fallbackUrl).toBe(browserUploadUrl);
+    expect(await McpWalletDocumentTicket.countDocuments({ tenantId: tenant._id })).toBe(1);
+    const check = () => mcpRequest(writeToken, 'tools/call', {
+      name: 'wallets_get_document_upload', arguments: { ticketId: status.ticketId },
+    });
+    expect(rpcBody(await check()).result.structuredContent).toMatchObject({
+      ticketId: status.ticketId, status: 'pending', browserUploadUrl,
+    });
     const caller = { authInfo: { extra: { tenantId: tenant._id, userId: admin.user._id } } };
     const args = { ticketId: ticketCall.structuredContent.ticketId, file: {
       file_id: 'file-po', file_name: 'purchase-order.pdf', download_url: 'https://oaisdmntpreastus3.blob.core.windows.net/container/file?signature=private',
@@ -714,6 +743,19 @@ describe('MCP organization wallet setup', () => {
     const verified = await getWalletDocumentUpload({ tenantId: tenant._id, actorUserId: admin.user._id, ticketId: args.ticketId });
     expect(verified.status).toBe('ready');
     expect(verified.documentUrl).toContain(String(tenant._id));
+    expect(rpcBody(await check()).result.structuredContent).toMatchObject({
+      ticketId: args.ticketId, status: 'ready',
+    });
+    const alreadyReady = rpcBody(await reopen()).result;
+    expect(alreadyReady.structuredContent).toMatchObject({ ticketId: args.ticketId, status: 'ready' });
+    expect(alreadyReady._meta.upload.resumeReady).toBe(true);
+    await McpWalletDocumentTicket.updateOne({ tenantId: tenant._id, ticketId: genericTicket.ticketId },
+      { $set: { status: 'expired' } });
+    const expired = rpcBody(await mcpRequest(writeToken, 'tools/call', {
+      name: 'wallets_prepare_document_upload', arguments: { ticketId: genericTicket.ticketId },
+    })).result;
+    expect(expired.isError).toBe(true);
+    expect(expired.content[0].text).toContain('expired');
     expect(await OauthGrantBinding.countDocuments({})).toBeGreaterThan(0);
   });
   it('prepare setup has no wallet side effects', async () => {

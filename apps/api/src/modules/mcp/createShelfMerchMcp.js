@@ -112,14 +112,14 @@ import {
   walletsSetupText,
 } from './walletsSetupWrite.js';
 import {
-  getWalletDocumentUploadForCaller,
-  prepareWalletDocumentUploadForCaller,
+  getChatWalletDocumentUploadForCaller,
+  prepareChatWalletDocumentUploadForCaller,
   walletsDocumentUploadError,
   walletsDocumentUploadText,
   walletsGetDocumentUploadInputSchema,
-  walletsGetDocumentUploadOutputSchema,
-  walletsPrepareDocumentUploadInputSchema,
-  walletsPrepareDocumentUploadOutputSchema,
+  walletsChatGetDocumentUploadOutputSchema,
+  walletsChatPrepareDocumentUploadInputSchema,
+  walletsChatPrepareDocumentUploadOutputSchema,
 } from './walletsDocumentUpload.js';
 import {
   WALLETS_EXECUTE_TOPUP_DESCRIPTION,
@@ -499,7 +499,8 @@ export const shelfMerchMcpHandler = createMcpHandler(
         server.registerResource(name, uri, {
           title: config.title,
           mimeType: CATALOG_PRODUCT_CARD_MIME,
-          scopeChallenge: requireScopes(config.scope),
+          // This resource serves static HTML. The wallet tools still require wallets:setup.
+          scopeChallenge: requireScopes(config === CHAT_UPLOADS.document ? 'catalog:read' : config.scope),
           _meta: uploadAppResourceMeta,
         }, async () => readChatUploadApp({ ...config, uri }));
       }
@@ -1440,8 +1441,8 @@ export const shelfMerchMcpHandler = createMcpHandler(
       );
     }
     const walletSetupDocTools = [
-      ['wallets_prepare_document_upload', 'Prepare wallet document upload', 'Open the secure PO/agreement PDF upload card for a wallet setup or top-up. The card has a browser fallback. Wait for a verified ready ticket before preparing the wallet operation.', walletsPrepareDocumentUploadInputSchema, walletsPrepareDocumentUploadOutputSchema, false, prepareWalletDocumentUploadForCaller, 'Document upload ticket failed.', walletsDocumentUploadText, walletsDocumentUploadError],
-      ['wallets_get_document_upload', 'Get wallet document upload', 'Check whether an existing PO/agreement upload ticket is ready. A pending ticket still needs an upload. Use a ready ticket as documentTicketId when preparing wallet setup or a top-up.', walletsGetDocumentUploadInputSchema, walletsGetDocumentUploadOutputSchema, true, getWalletDocumentUploadForCaller, 'Document upload status failed.', walletsDocumentUploadText, walletsDocumentUploadError],
+      ['wallets_prepare_document_upload', 'Prepare wallet document upload', 'Prepare a PO/agreement PDF upload for wallet setup or top-up. Reopen a known ticket by passing ticketId. If the card is unavailable, share browserUploadUrl so the user can sign in and upload. Ticket creation does not establish that the card is visible. Verify with wallets_get_document_upload before preparing the wallet operation.', walletsChatPrepareDocumentUploadInputSchema, walletsChatPrepareDocumentUploadOutputSchema, false, prepareChatWalletDocumentUploadForCaller, 'Document upload ticket failed.', walletsDocumentUploadText, walletsDocumentUploadError],
+      ['wallets_get_document_upload', 'Get wallet document upload', 'Check an existing PO/agreement upload ticket. Reuse a pending ticket and offer browserUploadUrl if the card is unavailable. Use a ready ticket as documentTicketId for wallet setup or top-up. If expired or unavailable, open a fresh upload only when needed.', walletsGetDocumentUploadInputSchema, walletsChatGetDocumentUploadOutputSchema, true, getChatWalletDocumentUploadForCaller, 'Document upload status failed.', walletsDocumentUploadText, walletsDocumentUploadError],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback, textFor, errorFor] of walletSetupDocTools) {
       const uploadApp = name === 'wallets_prepare_document_upload' ? CHAT_UPLOADS.document : null;
@@ -1451,7 +1452,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           title,
           description,
           inputSchema,
-          outputSchema: uploadApp ? chatUploadPrepareOutput : outputSchema,
+          outputSchema,
           annotations: {
             readOnlyHint: name === 'wallets_get_document_upload',
             destructiveHint: false,

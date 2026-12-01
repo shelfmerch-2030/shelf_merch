@@ -59,7 +59,7 @@ export function normalizeWalletPdf(file) {
   return { buffer, originalname, mimetype: 'application/pdf', size: buffer.length };
 }
 
-export function applyUploadSecurityHeaders(res) {
+export function applyUploadSecurityHeaders(res, { sessionUpload = false } = {}) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -67,7 +67,8 @@ export function applyUploadSecurityHeaders(res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; script-src 'unsafe-inline'",
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; script-src 'unsafe-inline'" +
+      (sessionUpload ? "; connect-src 'self'" : ''),
   );
 }
 
@@ -106,6 +107,18 @@ export const walletsPrepareDocumentUploadInputSchema = z.object({
   originalName: z.string().trim().min(1).max(200).optional(),
 }).strict();
 
+export const walletsChatPrepareDocumentUploadInputSchema = walletsPrepareDocumentUploadInputSchema.extend({
+  ticketId: z.string().regex(/^[a-f0-9]{32}$/).optional()
+    .describe('Existing upload ticket to reopen. Omit only when starting a new upload.'),
+});
+
+export const walletsChatPrepareDocumentUploadOutputSchema = z.object({
+  ticketId: z.string(),
+  expiresAt: z.string(),
+  status: z.enum(['pending', 'ready']),
+  browserUploadUrl: z.string().optional(),
+});
+
 export const walletsPrepareDocumentUploadOutputSchema = z.object({
   ticketId: z.string(),
   uploadUrl: z.string(),
@@ -127,6 +140,14 @@ export const walletsGetDocumentUploadOutputSchema = z.object({
   originalName: z.string().optional(),
   expiresAt: z.string(),
 });
+
+export const walletsChatGetDocumentUploadOutputSchema = walletsGetDocumentUploadOutputSchema.extend({
+  browserUploadUrl: z.string().optional(),
+});
+
+function browserUploadUrl(ticketId) {
+  return `${apiBase()}/api/v1/mcp/wallet-documents/${ticketId}?signIn=1`;
+}
 
 export async function prepareWalletDocumentUpload({ tenantId, actorUserId, input = {} }) {
   await ensureIndexes();
@@ -325,6 +346,21 @@ export async function prepareWalletDocumentUploadForCaller(ctx, args) {
   });
 }
 
+export async function prepareChatWalletDocumentUploadForCaller(ctx, args) {
+  if (args.ticketId) {
+    const existing = await getChatWalletDocumentUploadForCaller(ctx, { ticketId: args.ticketId });
+    if (existing.status === 'expired') {
+      throw new ApiError(410, 'This upload expired. Open a new upload card.', 'CONFIRMATION_EXPIRED');
+    }
+    if (existing.status === 'consumed') {
+      throw new ApiError(409, 'This document was already used.', 'CONFIRMATION_REUSED');
+    }
+    return existing;
+  }
+  const upload = await prepareWalletDocumentUploadForCaller(ctx, args);
+  return { ...upload, status: 'pending', browserUploadUrl: browserUploadUrl(upload.ticketId) };
+}
+
 export async function getWalletDocumentUploadForCaller(ctx, args) {
   const caller = requireCaller(ctx);
   const parsed = walletsGetDocumentUploadInputSchema.safeParse(args || {});
@@ -334,6 +370,11 @@ export async function getWalletDocumentUploadForCaller(ctx, args) {
     actorUserId: caller.user.userId,
     ticketId: parsed.data.ticketId,
   });
+}
+
+export async function getChatWalletDocumentUploadForCaller(ctx, args) {
+  const upload = await getWalletDocumentUploadForCaller(ctx, args);
+  return upload.status === 'pending' ? { ...upload, browserUploadUrl: browserUploadUrl(upload.ticketId) } : upload;
 }
 
 export function walletsDocumentUploadText(output, heading) {
@@ -349,7 +390,7 @@ export function walletsDocumentUploadText(output, heading) {
   if (output.uploadUrl) {
     return [heading, `Upload to ${output.uploadUrl}`, `Expires ${output.expiresAt}`].join('\n');
   }
-  return [heading, `Status ${output.status}`, output.documentUrl || 'Waiting for upload.'].join('\n');
+  return [heading, `Status ${output.status}`, output.documentUrl || output.browserUploadUrl || 'Waiting for upload.'].join('\n');
 }
 
 export function walletsDocumentUploadError(error, fallback) {
