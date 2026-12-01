@@ -9,6 +9,7 @@ import { employeeReaderFromContext } from './employeesRead.js';
 import { loadMcpActor } from './mcpWriteSafety.js';
 import { listCatalogCategories } from './catalogRead.js';
 import { listShops } from './shopsRead.js';
+import { catalogSiteOrigin } from './catalogProductCard.js';
 import { McpCollectionPickerTicket } from './mcpCollectionPickerTicket.model.js';
 import { McpShopAssetTicket } from './mcpShopAssetTicket.model.js';
 import { McpSwagWorkflow } from './mcpSwagWorkflow.model.js';
@@ -48,12 +49,14 @@ const designOverrideSchema = z.object({
 export const swagWorkflowGetInputSchema = z.object({}).strict();
 
 export const swagWorkflowContinueInputSchema = z.object({
+  collectionId: objectId.optional(),
   name: z.string().trim().min(1).max(160).optional(),
   categories: z.array(z.string().trim().min(1).max(80)).min(1).max(8).optional(),
   artworkTicketId: z.string().trim().min(8).max(80).optional(),
   reviewed: z.boolean().optional(),
   shopId: objectId.optional(),
   shopName: z.string().trim().min(1).max(80).optional(),
+  confirmShopId: objectId.optional(),
   confirmPublish: z.boolean().optional(),
   designs: z.array(designOverrideSchema).max(50).optional(),
 }).strict();
@@ -106,7 +109,7 @@ export const SWAG_WORKFLOW_GET_DESCRIPTION = [
 ].join(' ');
 
 export const SWAG_WORKFLOW_CONTINUE_DESCRIPTION = [
-  'Move the ChatGPT swag collection workflow forward by one step.',
+  'Continue the saved swag collection. Keep user-facing replies to one or two sentences and omit ticket IDs and tool names.',
   'A new ChatGPT conversation uses the same saved progress for this account. Recheck it instead of starting over.',
   'A ready artwork ticket is kept. Do not ask the user to upload again when one is already ready.',
   'Send only the detail the current step asks for. Fields for later steps are ignored.',
@@ -120,11 +123,11 @@ const INSTRUCTIONS = {
   name: 'Ask for the swag collection name. Then call collections_continue_swag_workflow with that name. Do not ask for categories, products, artwork, or a store.',
   categories: 'Show the catalog categories in this result. After the user selects one or more, call collections_continue_swag_workflow with categories. Do not ask for the collection name again.',
   products: 'Call collections_prepare_product_picker with pickerInput. The picker opens in this chat. Do not ask for product ids or a store. After the user confirms the draft, call collections_continue_swag_workflow.',
-  artwork: 'Call products_prepare_artwork_upload to open the upload card if there is no existing upload. After the upload is ready, call collections_get_swag_workflow. It rechecks the ticket. Do not ask for the name, categories, or products again.',
+  artwork: 'Use the upload card. Only open one if no existing upload is pending. When the user says they uploaded, call collections_continue_swag_workflow without asking them to check the ticket.',
   customize: 'Call collections_continue_swag_workflow to apply the uploaded artwork to every selected product that does not yet have a mockup. Do not publish.',
-  review: 'Show the products and mockup URLs in this result. Do not ask for details already listed in known. After the user has seen them, call collections_continue_swag_workflow with reviewed true.',
+  review: 'Show each saved mockup as an image and ask which store should receive the collection. Pass reviewed true and the selected shopId together.',
   store: 'Show the stores in this result and ask which store should receive the collection. Call collections_continue_swag_workflow with that shopId. Do not publish yet.',
-  publish: 'Ask the user to confirm publication to the store named in known. Only after they confirm, call collections_continue_swag_workflow with confirmPublish true.',
+  publish: 'Ask the user to confirm publication to the store named in known. After confirmation pass confirmPublish true and known.storeId as confirmShopId.',
   done: 'The collection is published. Do not publish it again.',
 };
 
@@ -161,7 +164,7 @@ function requireCaller(ctx) {
 }
 
 function refDesigned(ref) {
-  return Boolean(String(ref?.mockupUrl || '').trim() || String(ref?.designOnlyImageUrl || '').trim());
+  return Boolean(String(ref?.mockupUrl || '').trim());
 }
 
 function deriveStep(row, collection) {
@@ -188,7 +191,7 @@ function flattenCategories(nodes, out = []) {
 function instructionFor(step, row) {
   const pendingTicketId = row?.$locals?.pendingArtworkTicketId || '';
   if (step === 'artwork' && pendingTicketId) {
-    return `Artwork ticket ${pendingTicketId} is still pending for this account. Call products_get_artwork_upload with that ticket, then collections_get_swag_workflow. Do not start another upload and do not say the artwork failed.`;
+    return 'The existing upload is still pending. Ask the user to finish uploading in the card. Keep the reply to one sentence and do not say the artwork failed.';
   }
   return INSTRUCTIONS[step];
 }
@@ -213,7 +216,9 @@ function presentProducts(collection) {
   return (collection?.productRefs || []).map((ref) => ({
     catalogProductId: String(ref.catalogProductId || ''),
     name: ref.name || '',
-    mockupUrl: ref.mockupUrl || '',
+    mockupUrl: ref.mockupUrl?.startsWith('/uploads/')
+      ? new URL(ref.mockupUrl, catalogSiteOrigin()).href
+      : ref.mockupUrl || '',
     designed: refDesigned(ref),
   }));
 }
@@ -235,7 +240,7 @@ async function present(row) {
     catalogCategories = flattenCategories(listed.categories);
   }
   let stores = [];
-  if ((step === 'store' || step === 'publish') && row) {
+  if (['review', 'store', 'publish'].includes(step) && row) {
     const listed = await listShops({ tenantId: row.tenantId, actorUserId: row.userId, input: {} });
     stores = (listed.shops || []).map((shop) => ({
       id: shop.id,
@@ -330,6 +335,7 @@ async function ownedArtwork(row, ticketId) {
     userId: row.userId,
     ticketId,
     kind: 'product_artwork',
+    draftCollectionId: { $in: [row.collectionId, null] },
   });
 }
 
@@ -340,11 +346,12 @@ async function recheckArtwork(row, explicitId) {
   if (previous && !artworkUsable(stored)) row.artworkTicketId = '';
   const named = await ownedArtwork(row, explicitId);
   if (!row.artworkTicketId && artworkUsable(named)) row.artworkTicketId = named.ticketId;
-  if (!row.artworkTicketId) {
+  if (!row.artworkTicketId && !explicitId) {
     const ready = await McpShopAssetTicket.findOne({
       tenantId: row.tenantId,
       userId: row.userId,
       kind: 'product_artwork',
+      draftCollectionId: { $in: [row.collectionId, null] },
       createdAt: { $gte: row.createdAt },
       status: { $in: ['ready', 'consumed'] },
       assetUrl: { $nin: ['', null] },
@@ -360,6 +367,7 @@ async function recheckArtwork(row, explicitId) {
     tenantId: row.tenantId,
     userId: row.userId,
     kind: 'product_artwork',
+    draftCollectionId: { $in: [row.collectionId, null] },
     createdAt: { $gte: row.createdAt },
     status: 'pending',
     expiresAt: { $gt: new Date() },
@@ -373,7 +381,7 @@ async function resumeProgress(row, explicitId) {
   if (!row || row.status !== 'active') return;
   if (!row.collectionId) await syncProducts(row);
   const step = deriveStep(row, await loadCollection(row));
-  if (step === 'artwork' || row.artworkTicketId) await recheckArtwork(row, explicitId);
+  if (step === 'artwork' || step === 'customize') await recheckArtwork(row, explicitId);
 }
 
 function chooseArea(options, override) {
@@ -398,26 +406,10 @@ function variantInput(variant) {
   return Object.keys(row).length ? row : undefined;
 }
 
-async function contextShop(row) {
-  if (row.contextShopId) {
-    const existing = await Shop.findOne({ _id: row.contextShopId, tenantId: row.tenantId });
-    if (existing) return existing;
-  }
-  const shop = await Shop.findOne({ tenantId: row.tenantId }).sort({ createdAt: 1 });
-  if (!shop) return null;
-  row.contextShopId = shop._id;
-  return shop;
-}
-
 async function applyDesigns(row, actorUserId, overrides) {
   const collection = await loadCollection(row);
   if (!collection) {
     row.lastError = 'The draft collection could not be found.';
-    return;
-  }
-  const shop = await contextShop(row);
-  if (!shop) {
-    row.lastError = 'A ShelfMerch store must exist before artwork can be applied. The collection stays a draft.';
     return;
   }
   const failures = [];
@@ -436,7 +428,7 @@ async function applyDesigns(row, actorUserId, overrides) {
       const placement = override?.placement || area.defaultPlacement;
       const variant = variantInput(override?.variant) || variantInput(options.variants?.[0]);
       const input = {
-        shopId: String(shop._id),
+        draftCollectionId: String(collection._id),
         name: row.name,
         catalogProductId: productId,
         artworkTicketId: row.artworkTicketId,
@@ -459,8 +451,8 @@ async function applyDesigns(row, actorUserId, overrides) {
       const saved = await Collection.findOne({ _id: collection._id, tenantId: row.tenantId }).select('productRefs');
       const updated = (saved?.productRefs || []).find((item) => String(item.catalogProductId) === productId);
       if (!refDesigned(updated)) failures.push(`${label} did not receive a mockup.`);
-    } catch (error) {
-      failures.push(error?.message || `${label} could not be customized.`);
+    } catch {
+      failures.push(`${label} could not be customized.`);
     }
   }
   row.lastError = failures.join(' ');
@@ -518,13 +510,19 @@ async function publishWorkflow(row, actorUserId) {
       actorUserId,
       input,
     });
-    await executeCollectionPublish({
+    const published = await executeCollectionPublish({
       tenantId: row.tenantId,
       actorUserId,
       input,
       confirmationId: preview.confirmationId,
       idempotencyKey: randomBytes(16).toString('hex'),
     });
+    const collection = await loadCollection(row);
+    if (published.status !== 'ready' || published.shopId !== input.shopId || published.id !== input.collectionId ||
+        !collection?.productRefs?.length || !collection.productRefs.every(ref =>
+          published.visibleProducts.some(product => product.catalogProductId === String(ref.catalogProductId)))) {
+      throw new ApiError(409, 'ShelfMerch could not verify publication.', 'WORKFLOW_STEP');
+    }
     row.status = 'published';
     row.lastError = '';
   } finally {
@@ -533,8 +531,10 @@ async function publishWorkflow(row, actorUserId) {
 }
 
 async function advance(row, actorUserId, input) {
-  const hadArtwork = Boolean(row.artworkTicketId);
   await resumeProgress(row, input.artworkTicketId);
+  if (input.collectionId && String(row.collectionId) !== input.collectionId) {
+    throw new ApiError(409, 'This card belongs to a different collection.', 'WORKFLOW_STEP');
+  }
   if (input.name && row.name && normalize(input.name) !== normalize(row.name)) {
     row.lastError = 'This swag collection already has a name. Continue the current collection.';
     return;
@@ -558,7 +558,7 @@ async function advance(row, actorUserId, input) {
   }
   if (step === 'artwork') return;
   if (step === 'customize') {
-    if (!hadArtwork) return;
+    if (input.artworkTicketId && row.artworkTicketId !== input.artworkTicketId) return;
     await applyDesigns(row, actorUserId, input.designs);
     return;
   }
@@ -566,6 +566,7 @@ async function advance(row, actorUserId, input) {
     if (input.reviewed === true) {
       row.reviewed = true;
       row.lastError = '';
+      await acceptStore(row, input);
     }
     return;
   }
@@ -574,6 +575,12 @@ async function advance(row, actorUserId, input) {
     return;
   }
   if (step === 'publish') {
+    if (input.confirmPublish === true && (input.shopId || input.shopName)) {
+      throw new ApiError(409, 'Select the store before confirming publication.', 'WORKFLOW_STEP');
+    }
+    if (input.confirmShopId && input.confirmShopId !== String(row.destinationShopId)) {
+      throw new ApiError(409, 'The store changed. Review the new destination before publishing.', 'WORKFLOW_STEP');
+    }
     await acceptStore(row, input);
     if (input.confirmPublish !== true || !row.destinationShopId) return;
     try {
@@ -608,6 +615,9 @@ export async function continueSwagWorkflow({ tenantId, actorUserId, input }) {
   if (!parsed.success) throw invalid();
   const data = parsed.data;
   let row = await activeWorkflow(tenantId, actorUserId);
+  if (data.collectionId && (!row || (row.collectionId && String(row.collectionId) !== data.collectionId))) {
+    throw new ApiError(409, 'This card belongs to a different collection.', 'WORKFLOW_STEP');
+  }
   if (!row || (row.status === 'published' && data.name && normalize(data.name) !== normalize(row.name))) {
     if (!data.name) return present(row);
     row = await McpSwagWorkflow.create({
@@ -638,24 +648,11 @@ export async function continueSwagWorkflowForCaller(ctx, args) {
 }
 
 export function swagWorkflowText(output) {
-  const lines = [`Swag collection step: ${output.step}.`, output.nextInstruction];
-  if (output.known?.name) lines.push(`Collection name: ${output.known.name}.`);
-  if (output.known?.categories?.length) lines.push(`Categories: ${output.known.categories.join(', ')}.`);
-  if (output.known?.storeName) lines.push(`Store: ${output.known.storeName}.`);
-  if (output.artworkTicketId) lines.push(`Artwork ticket ${output.artworkTicketId} is ready.`);
-  if (output.lastError) lines.push(output.lastError);
-  if (output.catalogCategories?.length) {
-    lines.push(output.catalogCategories.map((category) => category.name).join('\n'));
-  }
-  if (output.products?.length) {
-    lines.push(output.products.map((product) => (
-      `${product.name} ${product.designed ? 'designed' : 'needs a design'}`
-    )).join('\n'));
-  }
-  if (output.stores?.length) {
-    lines.push(output.stores.map((store) => `${store.name} (${store.id})`).join('\n'));
-  }
-  return lines.join('\n');
+  if (output.published) return `${output.known.name} was published to ${output.known.storeName}.`;
+  if (output.lastError) return output.lastError;
+  if (output.step === 'review' || output.step === 'store') return 'Your mockups are ready. Which store should receive this collection?';
+  if (output.step === 'publish') return `Publish ${output.known.name} to ${output.known.storeName}?`;
+  return output.nextInstruction;
 }
 
 export function swagWorkflowError(error, fallback) {

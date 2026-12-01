@@ -7,9 +7,9 @@ const ticketId = 'a'.repeat(32);
 const fallbackUrl = 'https://staging.shelfmerch.io/upload#uploadToken=private';
 const downloadUrl = 'https://files.oaiusercontent.com/example?signature=private';
 
-function mount(config, openai, onUpload) {
+function mount(config, openai, onUpload, swagCollectionId) {
   const view = new Window({ url: 'https://widget.example.test' });
-  const result = uploadAppResult({ ticketId, expiresAt: '2026-12-01', uploadPageUrl: fallbackUrl }, config);
+  const result = uploadAppResult({ ticketId, expiresAt: '2026-12-01', uploadPageUrl: fallbackUrl, swagCollectionId }, config);
   const calls = [];
   const host = {
     postMessage(data) {
@@ -130,6 +130,55 @@ describe('MCP file upload UI', () => {
       expect(element('fallback').href).toBe(fallbackUrl);
       expect(element('fallback').hidden).toBe(false);
       expect(element('next').hidden).toBe(true);
+    } finally {
+      await view.happyDOM.abort();
+    }
+  });
+
+  it('renders saved mockups and requires a separate store confirmation before publishing', async () => {
+    const config = CHAT_UPLOADS.artwork;
+    const collectionId = 'a'.repeat(24);
+    const storeId = 'b'.repeat(24);
+    const products = ['Sweatshirt', 'Polo'].map(name => ({
+      name, mockupUrl: 'https://staging.shelfmerch.io/uploads/mockups/' + name + '.png',
+    }));
+    const workflow = {
+      collectionId, products, published: false,
+      stores: [{ id: storeId, name: 'Team Store' }],
+      known: { name: 'Team Sales', storeName: 'Team Store', storeId },
+    };
+    const callTool = vi.fn(async (name, args) => {
+      if (name === config.tool) return { structuredContent: { ticketId, status: 'ready' } };
+      return { structuredContent: {
+        ...workflow,
+        step: args.confirmPublish ? 'done' : args.shopId ? 'publish' : 'review',
+        published: args.confirmPublish === true,
+      } };
+    });
+    const { view, element, calls } = mount(config, {
+      selectFiles: async () => [{ fileId: 'file-png', fileName: 'artwork.png' }],
+      getFileDownloadUrl: async () => ({ downloadUrl }), callTool,
+    }, undefined, collectionId);
+    try {
+      element('choose').click();
+      await vi.waitFor(() => expect(element('mockups').querySelectorAll('img')).toHaveLength(2));
+      expect([...element('mockups').querySelectorAll('img')].map(image => image.src))
+        .toEqual(products.map(product => product.mockupUrl));
+      expect(callTool).toHaveBeenLastCalledWith('collections_continue_swag_workflow', {
+        collectionId, artworkTicketId: ticketId,
+      });
+      expect(calls.some(call => call.method === 'ui/message')).toBe(false);
+      expect(element('publish').hidden).toBe(true);
+      element('stores').querySelector('button').click();
+      await vi.waitFor(() => expect(element('publish').hidden).toBe(false));
+      expect(callTool).toHaveBeenLastCalledWith('collections_continue_swag_workflow', {
+        collectionId, reviewed: true, shopId: storeId,
+      });
+      element('publish').click();
+      await vi.waitFor(() => expect(element('status').textContent).toBe('Team Sales was published to Team Store.'));
+      expect(callTool).toHaveBeenLastCalledWith('collections_continue_swag_workflow', {
+        collectionId, confirmPublish: true, confirmShopId: storeId,
+      });
     } finally {
       await view.happyDOM.abort();
     }

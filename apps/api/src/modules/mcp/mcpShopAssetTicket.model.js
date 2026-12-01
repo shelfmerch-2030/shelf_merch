@@ -10,6 +10,7 @@ const mcpShopAssetTicketSchema = new mongoose.Schema(
     tokenHash: { type: String, required: true },
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     kind: { type: String, enum: KINDS, required: true },
+    draftCollectionId: { type: mongoose.Schema.Types.ObjectId, default: null },
     status: { type: String, enum: STATUSES, default: 'pending' },
     assetUrl: { type: String, default: '' },
     mimeType: { type: String, default: '' },

@@ -623,6 +623,7 @@ export async function requireSavedSwagPickerForCaller(ctx, args) {
   }
   const draft = await Collection.exists({ _id: ticket.collectionId, tenantId: ticket.tenantId, status: 'draft' });
   if (!draft) throw new ApiError(409, 'The saved swag draft is no longer available.', 'WORKFLOW_STEP');
+  return String(ticket.collectionId);
 }
 
 export async function pickerAppMetaForCaller(ctx, output) {

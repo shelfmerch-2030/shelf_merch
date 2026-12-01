@@ -1,6 +1,6 @@
-import { CATALOG_PRODUCT_CARD_MIME, catalogProductCardResourceDomains, officialCatalogImageUrl, rupeeLabel } from './catalogProductCard.js';
+import { CATALOG_PRODUCT_CARD_MIME, officialCatalogImageUrl, rupeeLabel } from './catalogProductCard.js';
 import { CHAT_UPLOADS } from './chatFileUpload.js';
-import { startUpload, uploadWidgetConfig, uploadWidgetControls } from './chatFileUploadApp.js';
+import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadMockupStyles, uploadResourceDomains } from './chatFileUploadApp.js';
 
 export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v2.html';
 export const COLLECTION_PICKER_LEGACY_URI = 'ui://shelfmerch/collection-product-picker-v1.html';
@@ -34,7 +34,7 @@ export function collectionPickerAppResourceMeta() {
     ui: {
       prefersBorder: true,
       csp: {
-        resourceDomains: catalogProductCardResourceDomains(),
+        resourceDomains: uploadResourceDomains(),
       },
     },
   };
@@ -94,7 +94,8 @@ function request(method, params, timeoutMs) {
 function unwrap(result) {
   if (!result || typeof result !== 'object') return {};
   if (result.structuredContent || result.isError || Array.isArray(result.content)) return result;
-  if (result.result && typeof result.result === 'object') return unwrap(result.result);
+  const envelope = result.mcp_tool_result ?? result.call_tool_result ?? result.result;
+  if (envelope && typeof envelope === 'object') return unwrap(envelope);
   return result;
 }
 
@@ -694,6 +695,7 @@ export function collectionPickerAppHtml() {
   #done { font-weight: 700; }
   #artwork { overflow: auto; }
   #artwork [data-upload="selected"] { overflow-wrap: anywhere; }
+  ${uploadMockupStyles}
 </style>
 </head>
 <body>

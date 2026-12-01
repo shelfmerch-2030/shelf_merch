@@ -40,6 +40,7 @@ const variantSchema = z.object({
 });
 
 const designSchema = z.object({
+  draftCollectionId: objectId.optional(),
   shopId: objectId.optional(),
   shopName: z.string().trim().min(1).max(80).optional(),
   name: z.string().trim().min(1).max(160),
@@ -48,16 +49,18 @@ const designSchema = z.object({
   decorationArea: z.string().trim().min(1).max(80),
   placement: placementSchema,
   variant: variantSchema.optional(),
-}).strict().refine((value) => Boolean(value.shopId || value.shopName), {
-  message: 'Provide a store id or an exact store name',
+}).strict().refine((value) => value.draftCollectionId
+  ? !value.shopId && !value.shopName
+  : Boolean(value.shopId || value.shopName), {
+  message: 'Provide a draft collection or a store',
 });
 
 export const PRODUCT_ARTWORK_PREPARE_UPLOAD_DESCRIPTION = [
   'Open the secure in-chat upload card for product artwork. The card offers a browser fallback.',
   'A ChatGPT attachment is not a stored ShelfMerch file. Continue only after the ticket is verified ready.',
   'PNG only, at least 300 DPI on both axes, maximum 5 MB.',
-  'After the upload succeeds, call products_get_artwork_upload. Nothing is applied to a product by this tool.',
-  'During a swag collection, call this only when collections_get_swag_workflow says the step is artwork. Then pass the ticket id to collections_continue_swag_workflow.',
+  'During a swag collection, the card verifies and applies the artwork automatically. Open it only when the workflow needs artwork. Do not ask the user to check a ticket or repeat their request.',
+  'For standalone artwork, check that the upload is ready before preparing a design.',
   'Company admins only.',
 ].join(' ');
 
@@ -395,12 +398,19 @@ async function loadArtworkTicket(tenantId, actorUserId, ticketId) {
 }
 
 async function resolveDesign(tenantId, actorUserId, input) {
-  const shop = await resolveShop(tenantId, input);
+  const shop = input.draftCollectionId ? null : await resolveShop(tenantId, input);
+  if (input.draftCollectionId) {
+    const [draft] = await openDrafts(tenantId, input.name, input.draftCollectionId);
+    if (!collectionProductRef(draft, input.catalogProductId)) throw new NotFoundError('Draft product not found');
+  }
   const product = await loadProduct(input.catalogProductId);
   const area = matchArea(product, input.decorationArea);
   const placement = checkedPlacement(input.placement);
   const variant = matchVariant(product, input.variant);
   const ticket = await loadArtworkTicket(tenantId, actorUserId, input.artworkTicketId);
+  if (input.draftCollectionId && ticket.draftCollectionId && String(ticket.draftCollectionId) !== input.draftCollectionId) {
+    throw new NotFoundError('Product artwork upload not found for this draft');
+  }
   return {
     shop,
     product,
@@ -415,7 +425,7 @@ async function resolveDesign(tenantId, actorUserId, input) {
 
 function designSnapshotFrom(resolved, input) {
   return {
-    shopId: String(resolved.shop._id),
+    shopId: String(resolved.shop?._id || ''),
     productId: String(resolved.product._id),
     areaKey: resolved.area.key || resolved.area.label || '',
     artworkUrl: resolved.artworkUrl,
@@ -463,21 +473,26 @@ function designMatchesRef(ref, resolved) {
   return Boolean(placed) && samePlacement(placed, resolved.placement) && sameVariant;
 }
 
-async function openDrafts(tenantId, name) {
-  const rows = await Collection.find({ tenantId, name: name.trim(), status: 'draft' });
+async function openDrafts(tenantId, name, draftCollectionId) {
+  const rows = await Collection.find({ tenantId, name: name.trim(), status: 'draft',
+    ...(draftCollectionId ? { _id: draftCollectionId } : {}),
+  });
   return rows.filter((row) => !row.shopId && !(row.shopIds || []).length);
 }
 
 async function findSavedDesign(tenantId, input, resolved) {
-  const rows = await openDrafts(tenantId, input.name);
-  return rows.find((row) => designMatchesRef(collectionProductRef(row, input.catalogProductId), resolved)) || null;
+  const rows = await openDrafts(tenantId, input.name, input.draftCollectionId);
+  return rows.find((row) => {
+    const ref = collectionProductRef(row, input.catalogProductId);
+    return (!input.draftCollectionId || ref?.mockupUrl) && designMatchesRef(ref, resolved);
+  }) || null;
 }
 
 async function findCollectionAwaitingDesign(tenantId, input) {
-  const rows = await openDrafts(tenantId, input.name);
+  const rows = await openDrafts(tenantId, input.name, input.draftCollectionId);
   const holders = rows.filter((row) => {
     const ref = collectionProductRef(row, input.catalogProductId);
-    return ref && !refHasSavedDesign(ref);
+    return ref && (input.draftCollectionId ? !ref.mockupUrl : !refHasSavedDesign(ref));
   });
   holders.sort((left, right) => (right.productRefs?.length || 0) - (left.productRefs?.length || 0));
   return holders[0] || null;
@@ -508,9 +523,9 @@ function presentSaved(collection, resolved, mockup) {
     id: String(collection._id),
     name: collection.name,
     status: 'draft',
-    shopId: String(resolved.shop._id),
+    shopId: String(resolved.shop?._id || ''),
     catalogProductId: String(resolved.product._id),
-    published: isCollectionLinkedToShop(collection, resolved.shop._id),
+    published: Boolean(resolved.shop && isCollectionLinkedToShop(collection, resolved.shop._id)),
     ...previewBody({ ...resolved, savedMockupUrl: storedUrl }, mockup),
   };
 }
@@ -566,6 +581,9 @@ async function attachDesign(actor, collection, input, resolved) {
     artworkUrl: resolved.artworkUrl,
     placement: resolved.placement,
   });
+  if (input.draftCollectionId && !mockup.mockupUrl) {
+    throw new ApiError(422, 'A branded mockup could not be generated.', 'MOCKUP_REQUIRED');
+  }
   const ref = collectionProductRef(collection, resolved.product._id);
   applyDesignToRef(ref, resolved, mockup);
   if (resolved.variant?.color && !(collection.preferredColors || []).includes(resolved.variant.color)) {
@@ -609,18 +627,19 @@ async function saveDesign(actor, input) {
   const resolved = await resolveDesign(tenantId, actor.user.userId, input);
   const existing = await findSavedDesign(tenantId, input, resolved);
   if (existing) {
-    if (existing.status !== 'draft' || isCollectionLinkedToShop(existing, resolved.shop._id)) {
+    if (existing.status !== 'draft' || (resolved.shop && isCollectionLinkedToShop(existing, resolved.shop._id))) {
       throw new ApiError(409, 'A collection with this name already exists', 'COLLECTION_EXISTS');
     }
     return presentSaved(existing, resolved);
   }
   const holder = await findCollectionAwaitingDesign(tenantId, input);
   if (holder) {
-    if (holder.status !== 'draft' || isCollectionLinkedToShop(holder, resolved.shop._id)) {
+    if (holder.status !== 'draft' || (resolved.shop && isCollectionLinkedToShop(holder, resolved.shop._id))) {
       throw new ApiError(409, 'A collection with this name already exists', 'COLLECTION_EXISTS');
     }
     return attachDesign(actor, holder, input, resolved);
   }
+  if (input.draftCollectionId) throw new ApiError(409, 'The draft product changed.', 'CONFIRMATION_STALE');
   const key = designKey(input.name, input.catalogProductId);
   let claim = await McpCollectionClaim.findOne({ tenantId, logicalKey: key });
   if (!claim) {
@@ -705,7 +724,7 @@ async function saveDesign(actor, input) {
   return saved;
 }
 
-export async function prepareProductArtworkUpload({ tenantId, actorUserId, input }) {
+export async function prepareProductArtworkUpload({ tenantId, actorUserId, input, draftCollectionId }) {
   const actor = await loadMcpActor({ tenantId, actorUserId });
   assertAdmin(actor);
   const parsed = uploadInputSchema.safeParse(input || {});
@@ -714,6 +733,7 @@ export async function prepareProductArtworkUpload({ tenantId, actorUserId, input
     tenantId,
     userId: actorUserId,
     kind: 'product_artwork',
+    draftCollectionId,
     originalName: parsed.data.originalName || '',
   });
   return {
@@ -761,13 +781,15 @@ export async function prepareProductArtworkDesign({ tenantId, actorUserId, input
         };
       } else {
         planned.holder = await findCollectionAwaitingDesign(tenantId, requested.data);
-        planned.mockup = await renderAppliedMockup({
-          tenantId,
-          product: planned.resolved.product,
-          area: planned.resolved.area,
-          artworkUrl: planned.resolved.artworkUrl,
-          placement: planned.resolved.placement,
-        });
+        if (!requested.data.draftCollectionId) {
+          planned.mockup = await renderAppliedMockup({
+            tenantId,
+            product: planned.resolved.product,
+            area: planned.resolved.area,
+            artworkUrl: planned.resolved.artworkUrl,
+            placement: planned.resolved.placement,
+          });
+        }
       }
     },
     validate: async () => requested.data,
@@ -782,7 +804,7 @@ export async function prepareProductArtworkDesign({ tenantId, actorUserId, input
     preview: {
       action: planned.existing || planned.holder ? 'reuse' : 'create',
       name: requested.data.name.trim(),
-      shopId: String(planned.resolved.shop._id),
+      shopId: String(planned.resolved.shop?._id || ''),
       catalogProductId: String(planned.resolved.product._id),
       status: 'draft',
       published: false,
@@ -823,12 +845,13 @@ export async function executeProductArtworkDesign({
   });
 }
 
-export async function prepareProductArtworkUploadForCaller(ctx, args) {
+export async function prepareProductArtworkUploadForCaller(ctx, args, draftCollectionId) {
   const caller = requireCaller(ctx);
   return prepareProductArtworkUpload({
     tenantId: caller.tenantId,
     actorUserId: caller.user.userId,
     input: args,
+    draftCollectionId,
   });
 }
 

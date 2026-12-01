@@ -130,7 +130,7 @@ export const shopsGetAssetUploadOutputSchema = z.object({
   expiresAt: z.string(),
 });
 
-export async function createPendingAssetTicket({ tenantId, userId, kind, originalName = '' }) {
+export async function createPendingAssetTicket({ tenantId, userId, kind, originalName = '', draftCollectionId }) {
   await ensureIndexes();
   const ticketId = randomBytes(16).toString('hex');
   const uploadToken = randomBytes(24).toString('base64url');
@@ -141,6 +141,7 @@ export async function createPendingAssetTicket({ tenantId, userId, kind, origina
     tokenHash: sha256(uploadToken),
     userId,
     kind,
+    draftCollectionId,
     status: 'pending',
     originalName,
     expiresAt,

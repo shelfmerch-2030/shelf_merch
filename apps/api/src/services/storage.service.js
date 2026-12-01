@@ -70,6 +70,21 @@ function s3PublicUrl(key) {
   return `https://${bucket}.s3.${region}.amazonaws.com/${key}`;
 }
 
+export function storageImageOrigins() {
+  const urls = [env.R2_ENDPOINT, env.S3_PUBLIC_BASE_URL];
+  if (env.S3_BUCKET_NAME) urls.push(s3PublicUrl(''));
+  const origins = new Set();
+  for (const value of urls) {
+    try {
+      const url = new URL(value);
+      if (url.protocol === 'https:' && !url.username && !url.password) origins.add(url.origin);
+    } catch {
+      // This storage origin is unavailable.
+    }
+  }
+  return [...origins];
+}
+
 function mapS3Error(err) {
   const code = err?.name ?? err?.Code;
   if (code === 'AccessDenied') {

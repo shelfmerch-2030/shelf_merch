@@ -1,5 +1,12 @@
+import { catalogProductCardResourceDomains, catalogSiteOrigin } from './catalogProductCard.js';
+import { storageImageOrigins } from '../../services/storage.service.js';
+
+export function uploadResourceDomains() {
+  return [...new Set([...catalogProductCardResourceDomains(), ...storageImageOrigins(), catalogSiteOrigin()])];
+}
+
 export const uploadAppResourceMeta = {
-  ui: { prefersBorder: true },
+  ui: { prefersBorder: true, csp: { resourceDomains: uploadResourceDomains() } },
   'openai/ui': { availableDisplayModes: ['inline'] },
 };
 
@@ -11,11 +18,11 @@ export function uploadAppToolMeta(config) {
 }
 
 export function uploadAppResult(output, config) {
-  const { ticketId, expiresAt, uploadPageUrl } = output;
+  const { ticketId, expiresAt, uploadPageUrl, swagCollectionId } = output;
   return {
     content: [{ type: 'text', text: 'Use the upload card. Continue only when the ShelfMerch ticket is verified ready.' }],
     structuredContent: { ticketId, expiresAt, status: 'pending' },
-    _meta: { upload: { ticketId, fallbackUrl: uploadPageUrl, kind: config.tool } },
+    _meta: { upload: { ticketId, fallbackUrl: uploadPageUrl, kind: config.tool, swagCollectionId } },
   };
 }
 
@@ -29,14 +36,20 @@ export function startUpload(config, embedded) {
   const fallback = byId('fallback');
   const next = byId('next');
   const check = byId('check');
+  const mockups = byId('mockups');
+  const stores = byId('stores');
+  const publish = byId('publish');
   const bridge = window.openai;
   const pending = new Map();
   let sequence = 0;
   let ticket;
+  let collectionId;
   let active = false;
   let ready = false;
   let retry = false;
   let showCheck = false;
+  let browserUploadOpened = false;
+  let confirmShopId;
   let continued = false;
   let continuing = false;
 
@@ -67,7 +80,7 @@ export function startUpload(config, embedded) {
     input.disabled = browse.disabled = active || ready;
     check.hidden = !showCheck || ready;
     check.disabled = active;
-    next.hidden = !ready || continued;
+    next.hidden = !ready || continued || continuing;
     next.disabled = continuing;
   }
   function boot(result) {
@@ -75,6 +88,7 @@ export function startUpload(config, embedded) {
     const upload = envelope?._meta?.upload ?? envelope?.upload;
     if (ticket || !upload || upload.kind !== config.tool || !/^[a-f0-9]{32}$/.test(upload.ticketId)) return;
     ticket = upload.ticketId;
+    collectionId = /^[a-f0-9]{24}$/.test(upload.swagCollectionId) ? upload.swagCollectionId : undefined;
     try {
       const url = new URL(upload.fallbackUrl);
       if (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost')) {
@@ -109,8 +123,9 @@ export function startUpload(config, embedded) {
     return result;
   }
   function isVerified(result) {
-    return !result?.isError && result?.structuredContent?.status === 'ready' &&
-      result.structuredContent.ticketId === ticket;
+    const upload = result?.structuredContent;
+    return !result?.isError && upload?.ticketId === ticket &&
+      (upload.status === 'ready' || (collectionId && upload.status === 'consumed' && upload.assetUrl));
   }
   function verify(result) {
     ready = true;
@@ -171,7 +186,10 @@ export function startUpload(config, embedded) {
       } catch {
         // A lost reply does not tell us whether the server stored the file.
       }
-      if (result?.isError) throw new Error(result.content?.[0]?.text || 'ShelfMerch could not store the file.');
+      if (result?.isError) {
+        if (collectionId && await checkTicket().catch(() => false)) return;
+        throw new Error(result.content?.[0]?.text || 'ShelfMerch could not store the file.');
+      }
       if (isVerified(result)) verify(result);
       else {
         showCheck = true;
@@ -216,10 +234,11 @@ export function startUpload(config, embedded) {
     });
   });
   fallback.addEventListener('click', () => {
+    browserUploadOpened = true;
     showCheck = true;
     sync();
   });
-  check.addEventListener('click', async () => {
+  async function refreshUpload() {
     if (active || ready || !ticket) return;
     active = true;
     sync();
@@ -232,6 +251,10 @@ export function startUpload(config, embedded) {
       active = false;
       sync();
     }
+  }
+  check.addEventListener('click', refreshUpload);
+  window.addEventListener('focus', () => {
+    if (browserUploadOpened) void refreshUpload();
   });
   async function continueInChat() {
     if (continued || continuing) return;
@@ -239,18 +262,99 @@ export function startUpload(config, embedded) {
     sync();
     const prompt = config.next + ' Ticket: ' + ticket;
     try {
+      if (collectionId) {
+        status.textContent = 'Artwork verified. Creating branded mockups…';
+        continued = await continueSwag({ artworkTicketId: ticket });
+        return;
+      }
       const result = typeof bridge?.sendFollowUpMessage === 'function'
         ? await bridge.sendFollowUpMessage({ prompt })
         : await request('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] });
       if (result?.isError) throw new Error('Host rejected the message.');
       continued = true;
     } catch {
-      status.textContent = 'Upload verified. Use Continue to resume in chat with ticket ' + ticket + '.';
+      status.textContent = 'Upload verified. Select Continue to try again.';
     } finally {
       continuing = false;
       sync();
     }
   }
+  async function continueSwag(args) {
+    const result = await callTool('collections_continue_swag_workflow', { collectionId, ...args });
+    const workflow = result?.structuredContent;
+    if (result?.isError || workflow?.collectionId !== collectionId) throw new Error('Workflow unavailable');
+    request('ui/update-model-context', { structuredContent: workflow }).catch(() => {});
+    return paintWorkflow(workflow);
+  }
+  function paintWorkflow(workflow) {
+    if (workflow.step === 'customize') {
+      next.textContent = 'Retry mockups';
+      status.textContent = workflow.lastError || 'Some mockups are still missing.';
+      return false;
+    }
+    if (!['review', 'store', 'publish', 'done'].includes(workflow.step)) throw new Error('Workflow unavailable');
+    mockups.replaceChildren();
+    for (const product of workflow.products) {
+      if (!product.mockupUrl) throw new Error('Mockup missing');
+      const url = new URL(product.mockupUrl);
+      if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))) {
+        throw new Error('Mockup unavailable');
+      }
+      const figure = document.createElement('figure');
+      const image = document.createElement('img');
+      image.src = url.href;
+      image.alt = 'Branded ' + product.name;
+      const caption = document.createElement('figcaption');
+      caption.textContent = product.name;
+      figure.append(image, caption);
+      mockups.append(figure);
+    }
+    stores.replaceChildren();
+    publish.hidden = true;
+    if (workflow.step === 'done' && workflow.published) {
+      status.textContent = workflow.known.name + ' was published to ' + workflow.known.storeName + '.';
+    } else if (workflow.step === 'publish') {
+      status.textContent = workflow.lastError || 'Publish to ' + workflow.known.storeName + '?';
+      publish.textContent = 'Publish to ' + workflow.known.storeName;
+      confirmShopId = workflow.known.storeId;
+      publish.hidden = false;
+      stores.append(storeButton('Change store', () => paintWorkflow({ ...workflow, step: 'store', lastError: '' })));
+    } else if (workflow.step === 'review' || workflow.step === 'store') {
+      status.textContent = workflow.lastError || (workflow.stores.length
+        ? 'Your mockups are ready. Which store should we publish to?'
+        : 'Your mockups are ready. Create a store in ShelfMerch to publish.');
+      for (const store of workflow.stores) {
+        stores.append(storeButton(store.name, () => submitSwag({ reviewed: true, shopId: store.id })));
+      }
+    } else {
+      throw new Error('Publication could not be verified');
+    }
+    return true;
+  }
+  function storeButton(label, action) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.addEventListener('click', action);
+    return button;
+  }
+  async function submitSwag(args) {
+    if (continuing) return;
+    continuing = true;
+    publish.disabled = true;
+    status.textContent = args.confirmPublish ? 'Publishing…' : 'Saving the store…';
+    try {
+      await continueSwag(args);
+    } catch {
+      status.textContent = 'ShelfMerch could not verify this step. Please try again.';
+    } finally {
+      continuing = false;
+      publish.disabled = false;
+    }
+  }
+  publish.addEventListener('click', () => {
+    if (!publish.hidden && confirmShopId) void submitSwag({ confirmPublish: true, confirmShopId });
+  });
   next.addEventListener('click', () => void continueInChat());
   if (embedded) {
     boot(embedded.result);
@@ -293,8 +397,17 @@ export function uploadWidgetControls({ mime, extension, button }, attribute = 'i
 <p ${attribute}="status" role="status">Waiting for a ShelfMerch upload ticket…</p>
 <button type="button" ${attribute}="next" hidden>Continue</button>
 <button type="button" ${attribute}="check" hidden>Check upload status</button>
+<div ${attribute}="mockups" class="upload-mockups"></div>
+<div ${attribute}="stores"></div>
+<button type="button" ${attribute}="publish" hidden>Publish collection</button>
 <a ${attribute}="fallback" target="_blank" rel="noopener noreferrer" hidden>Use browser upload</a>`;
 }
+
+export const uploadMockupStyles = `
+.upload-mockups{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}
+.upload-mockups figure{margin:0}
+.upload-mockups img{width:100%;height:160px;object-fit:contain;border-radius:8px}
+`;
 
 export function readChatUploadApp(config) {
   const { title, hint } = config;
@@ -310,6 +423,7 @@ body{font:14px/1.5 system-ui,sans-serif;margin:0;padding:16px;color:var(--color-
 h1{font-size:17px;margin:0}p{margin:6px 0 12px}p:last-of-type{margin-bottom:4px}
 button,input{font:inherit;max-width:100%;margin:4px 8px 4px 0}button{padding:7px 12px;border:1px solid ButtonBorder;border-radius:8px;cursor:pointer}
 #choose{font-weight:600}#selected{overflow-wrap:anywhere}
+${uploadMockupStyles}
 a{color:LinkText} [hidden]{display:none!important}
 </style>
 <h1>${title}</h1><p>${hint}</p>

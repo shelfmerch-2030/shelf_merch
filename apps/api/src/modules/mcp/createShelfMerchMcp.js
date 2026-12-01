@@ -1174,10 +1174,14 @@ export const shelfMerchMcpHandler = createMcpHandler(
     const shopAssetUploadTools = [
       ['shops_prepare_asset_upload', 'Prepare store asset upload', SHOPS_PREPARE_ASSET_UPLOAD_DESCRIPTION, shopsPrepareAssetUploadInputSchema, shopsPrepareAssetUploadOutputSchema, false, prepareShopAssetUploadForCaller, 'Store asset upload ticket failed.', shopAssetUploadText, shopAssetUploadError],
       ['shops_get_asset_upload', 'Get store asset upload', SHOPS_GET_ASSET_UPLOAD_DESCRIPTION, shopsGetAssetUploadInputSchema, shopsGetAssetUploadOutputSchema, true, getShopAssetUploadForCaller, 'Store asset upload status failed.', shopAssetUploadText, shopAssetUploadError],
-      ['products_prepare_artwork_upload', 'Prepare product artwork upload', PRODUCT_ARTWORK_PREPARE_UPLOAD_DESCRIPTION, productArtworkPrepareUploadInputSchema, productArtworkPrepareUploadOutputSchema, false, prepareProductArtworkUploadForCaller, 'Product artwork upload ticket failed.', productArtworkText, productArtworkError],
+      ['products_prepare_artwork_upload', 'Prepare product artwork upload', PRODUCT_ARTWORK_PREPARE_UPLOAD_DESCRIPTION, productArtworkPrepareUploadInputSchema, productArtworkPrepareUploadOutputSchema, false, async (ctx, args) => {
+        const workflow = ctx.authInfo?.scopes?.includes('shops:publish') ? await getSwagWorkflowForCaller(ctx) : null;
+        const swagCollectionId = workflow?.step === 'artwork' ? workflow.collectionId : undefined;
+        return { ...await prepareProductArtworkUploadForCaller(ctx, args, swagCollectionId), swagCollectionId };
+      }, 'Product artwork upload ticket failed.', productArtworkText, productArtworkError],
       ['products_prepare_picker_artwork_upload', 'Prepare picker artwork upload', 'Prepare the artwork upload within a saved draft picker.', collectionPickerConfirmInputSchema, productArtworkPrepareUploadOutputSchema, false, async (ctx, args) => {
-        await requireSavedSwagPickerForCaller(ctx, args);
-        return prepareProductArtworkUploadForCaller(ctx, {});
+        const swagCollectionId = await requireSavedSwagPickerForCaller(ctx, args);
+        return { ...await prepareProductArtworkUploadForCaller(ctx, {}, swagCollectionId), swagCollectionId };
       }, 'Product artwork upload ticket failed.', productArtworkText, productArtworkError],
       ['products_get_artwork_upload', 'Get product artwork upload', PRODUCT_ARTWORK_GET_UPLOAD_DESCRIPTION, productArtworkGetUploadInputSchema, productArtworkGetUploadOutputSchema, true, getProductArtworkUploadForCaller, 'Product artwork upload status failed.', productArtworkText, productArtworkError],
     ];
@@ -1838,6 +1842,9 @@ export const shelfMerchMcpHandler = createMcpHandler(
           scopeChallenge: requireScopes('shops:publish'),
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['shops:publish'] }],
+            ...(name === 'collections_continue_swag_workflow'
+              ? { ui: { visibility: ['model', 'app'] }, 'openai/widgetAccessible': true }
+              : {}),
           },
         },
         async (args, ctx) => {

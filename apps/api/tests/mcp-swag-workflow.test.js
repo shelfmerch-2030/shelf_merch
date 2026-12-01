@@ -249,14 +249,6 @@ describe('ChatGPT swag collection workflow', () => {
       { _id: readyProduct._id },
       { $set: { baseImageUrl: completed.assetUrl } },
     );
-    const artworkReady = await continueSwagWorkflow({
-      ...me,
-      input: { artworkTicketId: pendingUpload.ticketId },
-    });
-    expect(artworkReady.step).toBe('customize');
-    expect(artworkReady.known.artworkReady).toBe(true);
-    expect(artworkReady.known.name).toBe(collectionName);
-
     const requests = [];
     const configured = vi.spyOn(swagRenderer, 'rendererConfigured').mockReturnValue(true);
     const render = vi.spyOn(swagRenderer, 'withSwagRenderer').mockImplementation(async (run) => {
@@ -267,8 +259,12 @@ describe('ChatGPT swag collection workflow', () => {
       });
     });
     try {
-      const partial = await continueSwagWorkflow({ ...me, input: {} });
+      const partial = await continueSwagWorkflow({
+        ...me, input: { artworkTicketId: pendingUpload.ticketId, collectionId: drafted.id },
+      });
       expect(partial.step).toBe('customize');
+      expect(partial.known.artworkReady).toBe(true);
+      expect(partial.known.name).toBe(collectionName);
       expect(partial.lastError).toContain(plainProduct.name);
       expect(partial.products.find((product) => product.catalogProductId === String(readyProduct._id)).designed).toBe(true);
       expect(partial.products.find((product) => product.catalogProductId === String(plainProduct._id)).designed).toBe(false);
@@ -294,7 +290,7 @@ describe('ChatGPT swag collection workflow', () => {
       expect(afterRetry.artworkUrl || '').toBe('');
       expect(afterRetry.shopId).toBeNull();
       expect(afterRetry.productRefs.find((ref) => String(ref.catalogProductId) === String(readyProduct._id)).mockupUrl).toBe(firstMockup);
-      expect(requests).toHaveLength(4);
+      expect(requests).toHaveLength(2);
 
       const earlyPublish = await continueSwagWorkflow({ ...me, input: { confirmPublish: true } });
       expect(earlyPublish.step).toBe('review');
@@ -327,7 +323,12 @@ describe('ChatGPT swag collection workflow', () => {
         input: { collectionId: drafted.id, shopId: String(contextShop._id) },
       })).rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
 
-      const published = await continueSwagWorkflow({ ...me, input: { confirmPublish: true } });
+      await expect(continueSwagWorkflow({
+        ...me, input: { confirmPublish: true, confirmShopId: String(contextShop._id) },
+      })).rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
+      const published = await continueSwagWorkflow({
+        ...me, input: { confirmPublish: true, confirmShopId: String(destinationShop._id) },
+      });
       expect(published.step).toBe('done');
       expect(published.published).toBe(true);
       expect(published.known.name).toBe(collectionName);
@@ -396,8 +397,8 @@ describe('ChatGPT swag collection workflow', () => {
     });
     const pickerArgs = { ticketId: opened.ticketId };
     await expect(requireSavedSwagPickerForCaller(caller(admin, tenant), pickerArgs)).rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
-    await confirmPickerDraftForCaller(caller(admin, tenant), pickerArgs);
-    await expect(requireSavedSwagPickerForCaller(caller(admin, tenant), pickerArgs)).resolves.toBeUndefined();
+    const draft = await confirmPickerDraftForCaller(caller(admin, tenant), pickerArgs);
+    await expect(requireSavedSwagPickerForCaller(caller(admin, tenant), pickerArgs)).resolves.toBe(draft.id);
     await expect(requireSavedSwagPickerForCaller(caller(otherAdmin, otherTenant), pickerArgs)).rejects.toMatchObject({ code: 'NOT_FOUND' });
 
     await McpShopAssetTicket.create({
@@ -417,8 +418,8 @@ describe('ChatGPT swag collection workflow', () => {
     expect(pending.known.categories).toEqual([categoryName]);
     expect(pending.artworkTicketId).toBe('');
     expect(pending.lastError.toLowerCase()).not.toContain('fail');
-    expect(pending.nextInstruction).toContain(pendingUpload.ticketId);
-    expect(pending.nextInstruction).toContain('Do not start another upload');
+    expect(pending.nextInstruction).toContain('existing upload');
+    expect(pending.nextInstruction).not.toContain(pendingUpload.ticketId);
     expect(pending.nextInstruction.toLowerCase()).toContain('do not say the artwork failed');
 
     const completed = await completeShopAssetUpload({
