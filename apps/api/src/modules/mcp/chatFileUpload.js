@@ -18,6 +18,7 @@ const OPENAI_AZURE_FILE_HOSTS = new Set([
   'oaisdmntprcentralus',
   'oaisdmntpreastus3',
   'oaisdmntpraustraliaeast',
+  'oaisdmntprindiasocentral',
   ...env.MCP_OPENAI_AZURE_FILE_ACCOUNTS,
 ].map(account => `${account}.blob.core.windows.net`));
 

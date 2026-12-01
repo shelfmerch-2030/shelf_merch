@@ -686,7 +686,7 @@ describe('MCP organization wallet setup', () => {
     });
     const caller = { authInfo: { extra: { tenantId: tenant._id, userId: admin.user._id } } };
     const args = { ticketId: ticketCall.structuredContent.ticketId, file: {
-      file_id: 'file-po', file_name: 'purchase-order.pdf', download_url: 'https://oaisdmntpreastus3.blob.core.windows.net/container/file?signature=private',
+      file_id: 'file-po', file_name: 'purchase-order.pdf', download_url: 'https://oaisdmntprindiasocentral.blob.core.windows.net/container/file?signature=private',
     } };
     const deniedUpload = await mcpRequest(readToken, 'tools/call', {
       name: CHAT_UPLOADS.document.tool, arguments: args,
