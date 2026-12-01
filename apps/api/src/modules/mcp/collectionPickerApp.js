@@ -2,8 +2,12 @@ import { CATALOG_PRODUCT_CARD_MIME, officialCatalogImageUrl, rupeeLabel } from '
 import { CHAT_UPLOADS } from './chatFileUpload.js';
 import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadCardStyles, uploadResourceDomains } from './chatFileUploadApp.js';
 
-export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v2.html';
-export const COLLECTION_PICKER_LEGACY_URI = 'ui://shelfmerch/collection-product-picker-v1.html';
+export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v4.html';
+export const COLLECTION_PICKER_LEGACY_URIS = [
+  'ui://shelfmerch/collection-product-picker-v1.html',
+  'ui://shelfmerch/collection-product-picker-v2.html',
+  'ui://shelfmerch/collection-product-picker-v3.html',
+];
 
 export const COLLECTION_PICKER_APP_MIME = CATALOG_PRODUCT_CARD_MIME;
 const PICKER_HEIGHT = 480;
@@ -717,7 +721,7 @@ export function collectionPickerAppHtml() {
   <div id="review" hidden></div>
   <p id="done" hidden></p>
   <section id="artwork" class="upload-card" aria-labelledby="artwork-title" hidden>
-    <header><h2 id="artwork-title">Upload artwork</h2><p>${CHAT_UPLOADS.artwork.hint}</p></header>
+    <header><h2 id="artwork-title">Upload product artwork</h2><p>${CHAT_UPLOADS.artwork.hint}</p></header>
     ${uploadWidgetControls(CHAT_UPLOADS.artwork, 'data-upload')}
   </section>
   <p id="status" aria-live="polite"></p>

@@ -20,9 +20,9 @@ export function uploadAppToolMeta(config) {
 export function uploadAppResult(output, config) {
   const { ticketId, expiresAt, uploadPageUrl, swagCollectionId } = output;
   return {
-    content: [{ type: 'text', text: 'Use the upload card. Continue only when the ShelfMerch ticket is verified ready.' }],
+    content: [{ type: 'text', text: 'Use the upload card. It shows the file requirements and continues after ShelfMerch verifies the upload.' }],
     structuredContent: { ticketId, expiresAt, status: 'pending' },
-    _meta: { upload: { ticketId, fallbackUrl: uploadPageUrl, kind: config.tool, swagCollectionId } },
+    _meta: { upload: { ticketId, expiresAt, fallbackUrl: uploadPageUrl, kind: config.tool, swagCollectionId } },
   };
 }
 
@@ -44,8 +44,12 @@ export function startUpload(config, embedded) {
   const pending = new Map();
   let sequence = 0;
   let ticket;
+  let ticketExpiry;
   let collectionId;
   let active = false;
+  let uploading = false;
+  let verifying = false;
+  let ticketClosed = false;
   let ready = false;
   let retry = false;
   let selection;
@@ -79,15 +83,16 @@ export function startUpload(config, embedded) {
     (canUpload() || typeof bridge?.selectFiles === 'function');
   function sync() {
     browse.hidden = !ticket || ready || !canChoose();
-    browse.disabled = input.disabled = active || ready;
+    browse.disabled = input.disabled = active || ready || ticketClosed;
     browse.classList.toggle('has-file', Boolean(selection));
     browse.title = selection ? 'Choose a different file' : '';
     browse.setAttribute('aria-label', selection ? selection.fileName + '. Choose a different file' : 'Choose file');
     byId('filename').textContent = selection?.fileName || 'Choose file';
-    submit.hidden = !selection || ready;
-    submit.disabled = active || ready;
-    submit.textContent = active ? 'Uploading…' : retry ? 'Retry upload' : config.button;
-    fallback.hidden = !fallbackAvailable || ready || active || (canChoose() && !retry);
+    submit.hidden = !ticket || ready || !canChoose();
+    submit.disabled = !selection || active || ready || ticketClosed;
+    submit.textContent = verifying ? 'Verifying…' : uploading ? 'Uploading…' : retry && !ticketClosed ? 'Try again' : config.button;
+    submit.classList.toggle('is-busy', verifying || uploading);
+    fallback.hidden = !fallbackAvailable || ready || active || ticketClosed || (canChoose() && !retry);
     next.hidden = !ready || continued || continuing;
     next.disabled = continuing;
   }
@@ -101,6 +106,7 @@ export function startUpload(config, embedded) {
     const upload = envelope?._meta?.upload ?? envelope?.upload;
     if (ticket || !upload || upload.kind !== config.tool || !/^[a-f0-9]{32}$/.test(upload.ticketId)) return;
     ticket = upload.ticketId;
+    ticketExpiry = Date.parse(upload.expiresAt);
     collectionId = /^[a-f0-9]{24}$/.test(upload.swagCollectionId) ? upload.swagCollectionId : undefined;
     try {
       const url = new URL(upload.fallbackUrl);
@@ -122,11 +128,21 @@ export function startUpload(config, embedded) {
       throw new Error('Choose a ' + config.extension.slice(1).toUpperCase() + ' file.');
     }
   }
-  async function callTool(name, args) {
+  async function withTimeout(promise, timeoutMs) {
+    let timer;
+    try {
+      return await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('The upload host did not respond.')), timeoutMs);
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async function callTool(name, args, timeoutMs = 60_000) {
     // ChatGPT's bridge is already initialized for its file APIs. Send a write only once.
     let result = typeof bridge?.callTool === 'function'
-      ? await bridge.callTool(name, args)
-      : await request('tools/call', { name, arguments: args }, 60_000);
+      ? await withTimeout(bridge.callTool(name, args), timeoutMs)
+      : await request('tools/call', { name, arguments: args }, timeoutMs);
     while (result && !result.structuredContent && !result.content && !result.isError &&
       (result.mcp_tool_result || result.call_tool_result || result.result)) {
       result = result.mcp_tool_result ?? result.call_tool_result ?? result.result;
@@ -135,8 +151,7 @@ export function startUpload(config, embedded) {
   }
   function isVerified(result) {
     const upload = result?.structuredContent;
-    return !result?.isError && upload?.ticketId === ticket &&
-      (upload.status === 'ready' || (collectionId && upload.status === 'consumed' && upload.assetUrl));
+    return !result?.isError && upload?.ticketId === ticket && upload.status === 'ready';
   }
   function verify(result) {
     ready = true;
@@ -148,41 +163,62 @@ export function startUpload(config, embedded) {
     request('ui/update-model-context', { structuredContent: context }).catch(() => {});
     void continueInChat();
   }
+  function closeTicket(message) {
+    ticketClosed = true;
+    selection = undefined;
+    browserUploadOpened = false;
+    return new Error(message);
+  }
+  const expiredMessage = 'This upload link expired. Open a new upload card.';
   async function checkTicket() {
-    const failure = 'We couldn’t confirm the upload. Try again.';
-    let result;
+    verifying = true;
+    showStatus('Verifying upload…');
+    sync();
+    // Poll read-only status at most four times, with a deadline on each host call.
     try {
-      result = await callTool(config.statusTool, { ticketId: ticket });
-    } catch {
-      throw new Error(failure);
+      for (let attempt = 0; attempt < 4; attempt++) {
+        if (attempt) await new Promise(resolve => setTimeout(resolve, 1000));
+        let result;
+        try {
+          result = await callTool(config.statusTool, { ticketId: ticket }, 2500);
+        } catch {
+          continue;
+        }
+        if (isVerified(result)) {
+          verify(result);
+          return true;
+        }
+        const current = result?.structuredContent;
+        if (!result?.isError && current?.ticketId === ticket && current.status === 'expired') throw closeTicket(expiredMessage);
+        if (!result?.isError && current?.ticketId === ticket && current.status === 'consumed') {
+          throw closeTicket('This file has already been used in the workflow.');
+        }
+      }
+      if (Date.now() >= ticketExpiry) throw closeTicket(expiredMessage);
+      return false;
+    } finally {
+      verifying = false;
+      sync();
     }
-    if (isVerified(result)) {
-      verify(result);
-      return true;
-    }
-    const current = result?.structuredContent;
-    if (result?.isError || current?.ticketId !== ticket) throw new Error(failure);
-    if (current.status === 'pending') return false;
-    if (current.status === 'expired') throw new Error('This upload link has expired.');
-    throw new Error(failure);
   }
   async function transfer() {
-    if (active || ready || !ticket || !selection) return;
+    if (active || ready || ticketClosed || !ticket || !selection) return;
     const file = selection;
     active = true;
+    uploading = true;
     showStatus('');
     sync();
     try {
       if (!file.fileId && file.local) {
         let uploaded;
-        try { uploaded = await bridge.uploadFile(file.local); }
+        try { uploaded = await withTimeout(bridge.uploadFile(file.local), 60_000); }
         catch { throw new Error('We couldn’t upload the file. Try again.'); }
         file.fileId = uploaded?.fileId;
       }
       if (!file.fileId) throw new Error('Choose the file again and retry.');
       let downloaded;
       try {
-        downloaded = await bridge.getFileDownloadUrl({ fileId: file.fileId });
+        downloaded = await withTimeout(bridge.getFileDownloadUrl({ fileId: file.fileId }), 12_000);
       } catch {
         throw new Error('We couldn’t open the file. Try again.');
       }
@@ -198,9 +234,8 @@ export function startUpload(config, embedded) {
         // A lost reply does not tell us whether the server stored the file.
       }
       if (result?.isError) {
-        if (collectionId && await checkTicket().catch(() => false)) return;
         const message = result.content?.[0]?.text;
-        if (message?.includes('ticket expired')) throw new Error('This upload link has expired.');
+        if (message?.includes('ticket expired') || Date.now() >= ticketExpiry) throw closeTicket(expiredMessage);
         if (message?.includes('valid') || message?.includes('size limit')) throw new Error(message);
         throw new Error('We couldn’t finish the upload. Try again.');
       }
@@ -212,6 +247,7 @@ export function startUpload(config, embedded) {
       retry = true;
       showStatus(error.message, 'error');
     } finally {
+      uploading = false;
       active = false;
       sync();
     }
@@ -261,13 +297,13 @@ export function startUpload(config, embedded) {
     browserUploadOpened = true;
   });
   async function refreshUpload() {
-    if (active || ready || !ticket) return;
+    if (active || ready || ticketClosed || !ticket) return;
     active = true;
     sync();
     try {
       if (!await checkTicket()) showStatus('Finish uploading in your browser.');
-    } catch {
-      showStatus('We couldn’t confirm the upload. Try again.', 'error');
+    } catch (error) {
+      showStatus(error.message, 'error');
     } finally {
       active = false;
       sync();
@@ -291,7 +327,7 @@ export function startUpload(config, embedded) {
         return;
       }
       const result = typeof bridge?.sendFollowUpMessage === 'function'
-        ? await bridge.sendFollowUpMessage({ prompt })
+        ? await withTimeout(bridge.sendFollowUpMessage({ prompt }), 8000)
         : await request('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }, 8000);
       if (result?.isError) throw new Error('Host rejected the message.');
       continued = true;
@@ -384,8 +420,12 @@ export function startUpload(config, embedded) {
     sync();
     return;
   }
-  function applyTheme(theme) {
+  function applyTheme(theme, variables) {
     if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
+    for (const name of ['--color-background-primary', '--color-background-secondary',
+      '--color-text-primary', '--color-text-secondary', '--color-border-primary']) {
+      if (typeof variables?.[name] === 'string') document.documentElement.style.setProperty(name, variables[name]);
+    }
   }
   applyTheme(bridge?.theme);
   window.addEventListener('message', event => {
@@ -396,14 +436,14 @@ export function startUpload(config, embedded) {
       pending.delete(data.id);
       finish(data.error, data.result);
     } else if (data.method === 'ui/notifications/tool-result') boot(data.params);
-    else if (data.method === 'ui/notifications/host-context-changed') applyTheme(data.params?.theme);
+    else if (data.method === 'ui/notifications/host-context-changed') applyTheme(data.params?.theme, data.params?.styles?.variables);
   });
   request('ui/initialize', {
     protocolVersion: '2026-01-26',
     appInfo: { name: 'shelfmerch-file-upload', version: '1.0.0' },
     appCapabilities: { availableDisplayModes: ['inline'] },
   }).then(result => {
-    applyTheme(result?.hostContext?.theme);
+    applyTheme(result?.hostContext?.theme, result?.hostContext?.styles?.variables);
     post({ method: 'ui/notifications/initialized' });
   }).catch(() => {});
   boot(bridge?.toolResponseMetadata);
@@ -424,7 +464,7 @@ export function uploadWidgetControls({ mime, extension, button }, attribute = 'i
 <button type="button" ${attribute}="choose" class="upload-chooser" hidden>
   <span ${attribute}="filename">Choose file</span>
 </button>
-<button type="button" ${attribute}="submit" class="upload-primary" hidden>${button}</button>
+<button type="button" ${attribute}="submit" class="upload-primary" disabled hidden>${button}</button>
 <div ${attribute}="selected" class="upload-filename" hidden></div>
 <p ${attribute}="status" class="upload-status" role="status" hidden></p>
 <button type="button" ${attribute}="next" class="upload-primary" hidden>Continue</button>
@@ -450,6 +490,9 @@ export const uploadCardStyles = `
 .upload-filename{color:var(--upload-muted);font-size:13px}
 .upload-card .upload-primary{justify-self:start;min-height:38px;padding:8px 16px;border:0;border-radius:999px;background:light-dark(#171717,#f4f4f4);color:light-dark(#fff,#171717);font-weight:600}
 .upload-card .upload-primary:hover:not(:disabled){opacity:.85}
+.upload-primary.is-busy::before{content:"";display:inline-block;width:.8em;height:.8em;margin-inline-end:.55em;border:1.5px solid currentColor;border-inline-end-color:transparent;border-radius:50%;animation:upload-spin .7s linear infinite}
+@keyframes upload-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.upload-primary.is-busy::before{animation:none}}
 .upload-status{margin:0;font-size:13px;color:var(--upload-muted)}
 .upload-status[data-state="success"]{color:light-dark(#17633c,#90d9aa);font-weight:600}
 .upload-status[data-state="error"]{color:light-dark(#a12626,#ffada7)}
@@ -463,14 +506,14 @@ export const uploadCardStyles = `
 `;
 
 export function readChatUploadApp(config) {
-  const { button, hint } = config;
+  const { title, hint } = config;
   const script = '(' + startUpload.toString() + ')(' + JSON.stringify(uploadWidgetConfig(config)) + ');';
   return { contents: [{
     uri: config.uri,
     mimeType: 'text/html;profile=mcp-app',
     _meta: uploadAppResourceMeta,
     text: `<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${button}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
 <style>
 :root{color-scheme:light dark}
 :root[data-theme="dark"]{color-scheme:dark}
@@ -479,7 +522,7 @@ body{font:14px/1.5 system-ui,sans-serif;margin:0;padding:18px;color:var(--color-
 ${uploadCardStyles}
 </style>
 <main class="upload-card" aria-labelledby="upload-title">
-<header><h1 id="upload-title">${button}</h1><p>${hint}</p></header>
+<header><h1 id="upload-title">${title}</h1><p>${hint}</p></header>
 ${uploadWidgetControls(config)}
 </main>
 <script>${script}</script></html>`,

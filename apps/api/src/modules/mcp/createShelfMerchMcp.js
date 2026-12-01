@@ -413,7 +413,7 @@ import {
 import {
   COLLECTION_PICKER_APP_MIME,
   COLLECTION_PICKER_APP_URI,
-  COLLECTION_PICKER_LEGACY_URI,
+  COLLECTION_PICKER_LEGACY_URIS,
   collectionPickerAppResourceMeta,
   collectionPickerAppToolMeta,
   collectionPickerToolMeta,
@@ -493,12 +493,15 @@ export const shelfMerchMcpHandler = createMcpHandler(
     });
     for (const config of Object.values(CHAT_UPLOADS)) {
       const securitySchemes = [{ type: 'oauth2', scopes: [config.scope] }];
-      server.registerResource(config.tool, config.uri, {
-        title: config.title,
-        mimeType: CATALOG_PRODUCT_CARD_MIME,
-        scopeChallenge: requireScopes(config.scope),
-        _meta: uploadAppResourceMeta,
-      }, async () => readChatUploadApp(config));
+      for (const [index, uri] of [config.uri, ...config.legacyUris].entries()) {
+        const name = index ? config.tool + '_legacy_' + index : config.tool;
+        server.registerResource(name, uri, {
+          title: config.title,
+          mimeType: CATALOG_PRODUCT_CARD_MIME,
+          scopeChallenge: requireScopes(config.scope),
+          _meta: uploadAppResourceMeta,
+        }, async () => readChatUploadApp({ ...config, uri }));
+      }
       server.registerTool(config.tool, {
         title: config.title,
         description: 'Store one user-selected file against its existing ShelfMerch upload ticket.',
@@ -557,7 +560,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
     );
     for (const [name, uri] of [
       ['collection_product_picker', COLLECTION_PICKER_APP_URI],
-      ['collection_product_picker_legacy', COLLECTION_PICKER_LEGACY_URI],
+      ...COLLECTION_PICKER_LEGACY_URIS.map((uri, index) => ['collection_product_picker_legacy_' + (index + 1), uri]),
     ]) server.registerResource(
       name,
       uri,

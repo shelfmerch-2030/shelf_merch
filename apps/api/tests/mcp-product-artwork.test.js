@@ -165,7 +165,7 @@ describe('product artwork MCP', () => {
     const prepared = await prepareProductArtworkUpload({ tenantId: tenant._id, actorUserId: admin.user._id, input: {} });
     const caller = user => ({ authInfo: { extra: { tenantId: user.user.tenantId, userId: user.user._id } } });
     const args = { ticketId: prepared.ticketId, file: {
-      file_id: 'file-example', download_url: 'https://files.oaiusercontent.com/file?signature=private', file_name: 'mark.png',
+      file_id: 'file-example', download_url: 'https://oaisdmntprcentralus.blob.core.windows.net/container/blob?signature=private', file_name: 'mark.png',
       mime_type: 'application/octet-stream',
     } };
     const load = vi.fn((config, file) => downloadChatFile(config, file, {

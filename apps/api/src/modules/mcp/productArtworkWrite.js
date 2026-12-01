@@ -58,7 +58,7 @@ const designSchema = z.object({
 export const PRODUCT_ARTWORK_PREPARE_UPLOAD_DESCRIPTION = [
   'Open the secure in-chat upload card for product artwork. The card offers a browser fallback.',
   'A ChatGPT attachment is not a stored ShelfMerch file. Continue only after the ticket is verified ready.',
-  'PNG only, at least 300 DPI on both axes, maximum 5 MB.',
+  'The upload card displays the artwork requirements. Keep the response brief.',
   'During a swag collection, the card verifies and applies the artwork automatically. Open it only when the workflow needs artwork. Do not ask the user to check a ticket or repeat their request.',
   'For standalone artwork, check that the upload is ready before preparing a design.',
   'Company admins only.',

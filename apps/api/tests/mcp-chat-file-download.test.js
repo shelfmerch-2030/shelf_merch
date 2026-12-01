@@ -5,6 +5,7 @@ import { CHAT_UPLOADS, downloadChatFile } from '../src/modules/mcp/chatFileUploa
 
 const signedPath = '/file-test?signature=private';
 const cdn = 'files-us.oaiusercontent.com';
+const azure = 'oaisdmntprcentralus.blob.core.windows.net';
 const publicAddress = { address: '1.1.1.1', family: 4 };
 const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -17,7 +18,7 @@ function response(statusCode = 200, headers = {}, body = pngBytes) {
 }
 
 describe('ChatGPT file download host policy', () => {
-  it.each(['files.oaiusercontent.com', cdn])('downloads from %s using a pinned public address', async host => {
+  it.each(['files.oaiusercontent.com', cdn, azure])('downloads from %s using a pinned public address', async host => {
     const resolveHost = vi.fn(async () => [publicAddress]);
     const request = vi.fn(async () => response());
     await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + host + signedPath), {
@@ -43,6 +44,11 @@ describe('ChatGPT file download host policy', () => {
     'http://files.oaiusercontent.com/file',
     'https://files.oaiusercontent.com:8443/file',
     'https://files.oaiusercontent.com/file#fragment',
+    'https://anotheraccount.blob.core.windows.net/file',
+    'https://oaisdmntprotherregion.blob.core.windows.net/file',
+    'https://oaisdmntprcentralus.privatelink.blob.core.windows.net/file',
+    'https://oaisdmntprcentralus.blob.core.windows.net.example.org/file',
+    'http://oaisdmntprcentralus.blob.core.windows.net/file',
   ])('blocks %s before DNS lookup', async url => {
     const resolveHost = vi.fn();
     const request = vi.fn();
@@ -66,7 +72,7 @@ describe('ChatGPT file download host policy', () => {
   ])('rejects a mixed public and blocked DNS response containing $address', async blocked => {
     const lookup = async () => [publicAddress, blocked];
     const request = vi.fn();
-    await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + cdn + signedPath), {
+    await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + azure + signedPath), {
       resolveHost: host => resolvePublicHostname(host, lookup),
       request,
     })).rejects.toMatchObject({ code: 'FILE_DOWNLOAD_FAILED' });
@@ -78,7 +84,7 @@ describe('ChatGPT file download host policy', () => {
     async location => {
       const redirected = response(302, { location });
       const request = vi.fn(async () => redirected);
-      await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + cdn + signedPath), {
+      await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + azure + signedPath), {
         resolveHost: async () => [publicAddress], request,
       })).rejects.toMatchObject({ code: 'FILE_DOWNLOAD_FAILED' });
       expect(redirected.destroyed).toBe(true);

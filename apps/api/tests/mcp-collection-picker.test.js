@@ -76,7 +76,7 @@ describe('collection product picker', () => {
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('do not repeat the product list');
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('collections_prepare_product_picker');
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('no Select control');
-    expect(collectionPickerToolMeta()['openai/outputTemplate']).toBe('ui://shelfmerch/collection-product-picker-v2.html');
+    expect(collectionPickerToolMeta()['openai/outputTemplate']).toBe('ui://shelfmerch/collection-product-picker-v4.html');
     expect(collectionPickerAppToolMeta().ui.visibility).toEqual(['app']);
     expect(collectionPickerAppResourceMeta()['openai/ui'].availableDisplayModes).toEqual(['inline']);
     expect(collectionPickerAppResourceMeta()['openai/ui'].preferredDisplayMode).toBe('inline');
@@ -506,7 +506,7 @@ describe('collection product picker', () => {
       expect(calls.some(call => call.method === 'ui/message')).toBe(false);
       artwork.querySelector('[data-upload="choose"]').click();
       const upload = artwork.querySelector('[data-upload="submit"]');
-      await ready(() => !upload.hidden);
+      await ready(() => !upload.disabled);
       upload.click();
       await ready(() => calls.some(call => call.method === 'ui/message'));
       const handoff = calls.find(call => call.method === 'ui/message').params.content[0].text;

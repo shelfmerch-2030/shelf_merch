@@ -9,7 +9,8 @@ const downloadUrl = 'https://files.oaiusercontent.com/example?signature=private'
 
 function mount(config, openai, onUpload, swagCollectionId) {
   const view = new Window({ url: 'https://widget.example.test' });
-  const result = uploadAppResult({ ticketId, expiresAt: '2026-12-01', uploadPageUrl: fallbackUrl, swagCollectionId }, config);
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const result = uploadAppResult({ ticketId, expiresAt, uploadPageUrl: fallbackUrl, swagCollectionId }, config);
   const calls = [];
   const host = {
     postMessage(data) {
@@ -46,12 +47,16 @@ describe('MCP file upload UI', () => {
     const onUpload = vi.fn(() => new Promise(resolve => { confirm = resolve; }));
     const { view, result, calls, element } = mount(config, {
       uploadFile: origin === 'local' ? uploadFile : undefined, selectFiles, getFileDownloadUrl,
+      widgetState: { fileName: 'old-failed-upload' + config.extension },
     }, onUpload);
     try {
       expect(JSON.stringify({ content: result.content, structuredContent: result.structuredContent })).not.toContain('private');
       expect(element('fallback').hidden).toBe(true);
       expect(element('status').hidden).toBe(true);
-      expect(element('submit').hidden).toBe(true);
+      expect(element('submit').hidden).toBe(false);
+      expect(element('submit').disabled).toBe(true);
+      expect(element('submit').textContent).toBe(config.button);
+      expect(element('filename').textContent).toBe('Choose file');
       expect(element('check')).toBeNull();
       if (origin === 'local') {
         const file = new view.File(['file bytes'], fileName, { type: config.mime });
@@ -67,6 +72,9 @@ describe('MCP file upload UI', () => {
       }));
       expect(element('next').hidden).toBe(true);
       expect(element('submit').textContent).toBe('Uploading…');
+      expect(element('submit').disabled && element('choose').disabled).toBe(true);
+      element('submit').dispatchEvent(new view.Event('click'));
+      expect(onUpload).toHaveBeenCalledOnce();
       confirm({ structuredContent: { ticketId, status: 'ready', originalName: fileName } });
       await vi.waitFor(() => expect(calls.find(call => call.method === 'ui/message')).toBeDefined());
       expect(element('status').textContent).toBe('Upload complete');
@@ -99,11 +107,17 @@ describe('MCP file upload UI', () => {
     }
   });
 
-  it.each(['pending', 'ready'])('checks the existing %s ticket after a lost transfer reply', async status => {
+  it.each(['pending', 'ready', 'expired', 'consumed'])('checks the existing %s ticket after a lost transfer reply', async status => {
     const config = CHAT_UPLOADS.artwork;
+    let checks = 0;
+    let transfers = 0;
     const callTool = vi.fn(async name => {
-      if (name === config.tool) throw new Error('Tool invocation interrupted');
-      return { mcp_tool_result: { structuredContent: { ticketId, status, originalName: 'stored-artwork.png' } } };
+      if (name === config.tool) {
+        if (++transfers === 1) throw new Error('Tool invocation interrupted');
+        return { structuredContent: { ticketId, status: 'ready' } };
+      }
+      const current = ++checks === 1 && status === 'ready' ? 'pending' : status;
+      return { mcp_tool_result: { structuredContent: { ticketId, status: current, originalName: 'stored-artwork.png', assetUrl: '/uploads/artwork.png' } } };
     });
     const sendFollowUpMessage = vi.fn(async () => ({}));
     const { view, element, calls } = mount(config, {
@@ -111,24 +125,37 @@ describe('MCP file upload UI', () => {
       getFileDownloadUrl: async () => ({ downloadUrl }),
       callTool,
       sendFollowUpMessage,
-    });
+    }, undefined, status === 'consumed' ? 'b'.repeat(24) : undefined);
     try {
       element('choose').click();
-      await vi.waitFor(() => expect(element('submit').hidden).toBe(false));
+      await vi.waitFor(() => expect(element('submit').disabled).toBe(false));
       element('submit').click();
-      await vi.waitFor(() => expect(element('status').textContent).toContain(
-        status === 'ready' ? 'Upload complete' : 'couldn’t confirm',
-      ));
-      expect(callTool.mock.calls.map(([name]) => name)).toEqual([config.tool, config.statusTool]);
+      if (status === 'pending' || status === 'ready') {
+        await vi.waitFor(() => expect(element('status').textContent).toBe('Verifying upload…'));
+        expect(element('submit').textContent).toBe('Verifying…');
+        expect(element('submit').disabled).toBe(true);
+        expect(element('fallback').hidden).toBe(true);
+        expect(sendFollowUpMessage).not.toHaveBeenCalled();
+      }
+      const expected = { ready: 'Upload complete', pending: 'couldn’t confirm', expired: 'link expired', consumed: 'already been used' };
+      await vi.waitFor(() => expect(element('status').textContent).toContain(expected[status]), { timeout: 4500 });
+      const polls = { ready: 2, pending: 4, expired: 1, consumed: 1 };
+      expect(callTool.mock.calls.map(([name]) => name)).toEqual([config.tool, ...Array(polls[status]).fill(config.statusTool)]);
       expect(callTool).toHaveBeenLastCalledWith(config.statusTool, { ticketId });
       expect(calls.some(call => call.method === 'tools/call')).toBe(false);
       expect(sendFollowUpMessage).toHaveBeenCalledTimes(status === 'ready' ? 1 : 0);
       if (status === 'pending') {
-        expect(element('submit').textContent).toBe('Retry upload');
+        expect(element('submit').textContent).toBe('Try again');
         expect(element('fallback').href).toBe(fallbackUrl);
         expect(element('fallback').hidden).toBe(false);
-      } else {
+        element('submit').click();
+        await vi.waitFor(() => expect(sendFollowUpMessage).toHaveBeenCalledOnce());
+        expect(callTool.mock.calls.at(-1)).toEqual(callTool.mock.calls[0]);
+      } else if (status === 'ready') {
         expect(element('selected').textContent).toBe('stored-artwork.png');
+      } else if (status === 'expired') {
+        expect(element('submit').disabled).toBe(true);
+        expect(element('fallback').hidden).toBe(true);
       }
     } finally {
       await view.happyDOM.abort();
@@ -148,7 +175,7 @@ describe('MCP file upload UI', () => {
     });
     try {
       element('choose').click();
-      await vi.waitFor(() => expect(element('submit').hidden).toBe(false));
+      await vi.waitFor(() => expect(element('submit').disabled).toBe(false));
       element('submit').click();
       await vi.waitFor(() => expect(element('next').hidden).toBe(false));
       expect(element('status').textContent).toBe('Upload complete');
@@ -217,7 +244,7 @@ describe('MCP file upload UI', () => {
     }, undefined, collectionId);
     try {
       element('choose').click();
-      await vi.waitFor(() => expect(element('submit').hidden).toBe(false));
+      await vi.waitFor(() => expect(element('submit').disabled).toBe(false));
       element('submit').click();
       await vi.waitFor(() => expect(element('mockups').querySelectorAll('img')).toHaveLength(2));
       expect([...element('mockups').querySelectorAll('img')].map(image => image.src))

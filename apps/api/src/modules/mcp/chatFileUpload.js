@@ -11,19 +11,22 @@ const MB = 1024 * 1024;
 // https://help.openai.com/en/articles/9247338
 const DNS_HOSTNAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const FILE_HOST_SUFFIX = '.oaiusercontent.com';
+// Observed in ChatGPT's staging file transfer. Azure's parent domain is shared.
+const OPENAI_AZURE_FILE_HOST = 'oaisdmntprcentralus.blob.core.windows.net';
 
 export const CHAT_UPLOADS = {
   artwork: {
     tool: 'products_store_chat_artwork',
     statusTool: 'products_get_artwork_upload',
     button: 'Upload artwork',
-    uri: 'ui://shelfmerch/upload-artwork.html',
+    uri: 'ui://shelfmerch/upload-artwork-v3.html',
+    legacyUris: ['ui://shelfmerch/upload-artwork.html', 'ui://shelfmerch/upload-artwork-v2.html'],
     scope: 'shops:write',
     title: 'Upload product artwork',
     mime: 'image/png',
     extension: '.png',
     maxMb: 5,
-    hint: 'PNG, at least 300 DPI, up to 5 MB.',
+    hint: 'PNG · Minimum 300 DPI · Maximum 5 MB',
     next: 'Continue the artwork workflow using products_get_artwork_upload and the verified ticket. Wait for confirmation before publishing.',
     store: storeChatArtwork,
   },
@@ -31,13 +34,14 @@ export const CHAT_UPLOADS = {
     tool: 'wallets_store_chat_document',
     statusTool: 'wallets_get_document_upload',
     button: 'Upload document',
-    uri: 'ui://shelfmerch/upload-wallet-document.html',
+    uri: 'ui://shelfmerch/upload-wallet-document-v3.html',
+    legacyUris: ['ui://shelfmerch/upload-wallet-document.html', 'ui://shelfmerch/upload-wallet-document-v2.html'],
     scope: 'wallets:setup',
-    title: 'Upload PO or agreement',
+    title: 'Upload PO / Agreement',
     mime: 'application/pdf',
     extension: '.pdf',
     maxMb: 25,
-    hint: 'PDF, up to 25 MB.',
+    hint: 'PDF · Maximum 25 MB',
     next: 'Resume the wallet workflow using the verified ticket as documentTicketId. Prepare the next step for review and wait for confirmation before executing any setup or top-up.',
     store: storeChatWalletDocument,
   },
@@ -89,7 +93,8 @@ export async function downloadChatFile(config, file, { resolveHost = resolvePubl
   const url = parseRemoteUrl(file.download_url);
   const hostname = url?.hostname || '';
   const validHostname = hostname.length <= 253 && DNS_HOSTNAME.test(hostname);
-  if (!validHostname || !hostname.endsWith(FILE_HOST_SUFFIX) ||
+  const allowedHost = hostname.endsWith(FILE_HOST_SUFFIX) || hostname === OPENAI_AZURE_FILE_HOST;
+  if (!validHostname || !allowedHost ||
       url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) {
     throw downloadError('FILE_HOST_NOT_ALLOWED', { downloadHost: validHostname ? hostname : undefined });
   }

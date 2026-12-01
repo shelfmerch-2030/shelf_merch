@@ -124,6 +124,7 @@ function mcpRequest(token, method, params = {}) {
     .set('MCP-Protocol-Version', PROTOCOL)
     .set('mcp-method', method);
   if (typeof params.name === 'string') req.set('Mcp-Name', params.name);
+  if (method === 'resources/read') req.set('Mcp-Name', params.uri);
   if (token) req.set(authHeader(token));
   return req.send({
     jsonrpc: '2.0',
@@ -609,7 +610,28 @@ describe('MCP organization wallet setup', () => {
     expect(denied.status).toBe(403);
     expect(`${denied.headers['www-authenticate'] || ''} ${JSON.stringify(denied.body)}`).toContain('wallets:setup');
 
-    const writeToken = await issueOauth(admin, 'catalog:read wallets:read wallets:setup');
+    const writeToken = await issueOauth(admin, 'catalog:read wallets:read wallets:setup shops:write shops:publish');
+    const tools = await mcpRequest(writeToken, 'tools/list');
+    expect(tools.status, tools.text).toBe(200);
+    const descriptors = rpcBody(tools).result.tools;
+    for (const [name, uri, aliases, hint] of [
+      ['products_prepare_artwork_upload', 'ui://shelfmerch/upload-artwork-v3.html', CHAT_UPLOADS.artwork.legacyUris, CHAT_UPLOADS.artwork.hint],
+      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v3.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
+      ['collections_prepare_product_picker', 'ui://shelfmerch/collection-product-picker-v4.html', [], CHAT_UPLOADS.artwork.hint],
+    ]) {
+      const descriptor = descriptors.find(tool => tool.name === name);
+      expect(descriptor?._meta?.ui?.resourceUri).toBe(uri);
+      expect(descriptor._meta['openai/outputTemplate']).toBe(uri);
+      for (const resourceUri of [uri, ...aliases]) {
+        const resource = await mcpRequest(writeToken, 'resources/read', { uri: resourceUri });
+        expect(resource.status, resource.text).toBe(200);
+        const [content] = rpcBody(resource).result.contents;
+        expect(content.uri).toBe(resourceUri);
+        expect(content.text).toContain(hint);
+        expect(content.text).toContain('class="upload-chooser"');
+        expect(content.text).not.toContain('Check upload status');
+      }
+    }
     const ticketRes = await mcpRequest(writeToken, 'tools/call', {
       name: 'wallets_prepare_document_upload',
       arguments: {},
