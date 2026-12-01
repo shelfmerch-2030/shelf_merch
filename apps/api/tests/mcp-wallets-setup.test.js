@@ -616,9 +616,9 @@ describe('MCP organization wallet setup', () => {
     expect(tools.status, tools.text).toBe(200);
     const descriptors = rpcBody(tools).result.tools;
     for (const [name, uri, aliases, hint] of [
-      ['products_prepare_artwork_upload', 'ui://shelfmerch/upload-artwork-v3.html', CHAT_UPLOADS.artwork.legacyUris, CHAT_UPLOADS.artwork.hint],
-      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v3.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
-      ['collections_prepare_product_picker', 'ui://shelfmerch/collection-product-picker-v4.html', [], CHAT_UPLOADS.artwork.hint],
+      ['products_prepare_artwork_upload', 'ui://shelfmerch/upload-artwork-v4.html', CHAT_UPLOADS.artwork.legacyUris, CHAT_UPLOADS.artwork.hint],
+      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v4.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
+      ['collections_prepare_product_picker', 'ui://shelfmerch/collection-product-picker-v5.html', [], CHAT_UPLOADS.artwork.hint],
     ]) {
       const descriptor = descriptors.find(tool => tool.name === name);
       expect(descriptor?._meta?.ui?.resourceUri).toBe(uri);

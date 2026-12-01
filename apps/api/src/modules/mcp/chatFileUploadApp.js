@@ -33,6 +33,8 @@ export function startUpload(config, embedded) {
   const input = byId('file');
   const browse = byId('choose');
   const submit = byId('submit');
+  const summary = byId('summary');
+  const card = summary.closest('.upload-card');
   const selected = byId('selected');
   const status = byId('status');
   const fallback = byId('fallback');
@@ -155,10 +157,12 @@ export function startUpload(config, embedded) {
   }
   function verify(result) {
     ready = true;
+    card.classList.add('has-upload');
+    summary.hidden = false;
     selected.textContent = result.structuredContent.originalName || selection?.fileName || '';
     selected.hidden = !selected.textContent;
     selection = undefined;
-    showStatus('Upload complete', 'success');
+    showStatus('Upload complete', 'upload-complete');
     const context = { ticketId: ticket, status: 'ready', next: config.next };
     request('ui/update-model-context', { structuredContent: context }).catch(() => {});
     void continueInChat();
@@ -322,7 +326,7 @@ export function startUpload(config, embedded) {
     const prompt = config.next + ' Ticket: ' + ticket;
     try {
       if (collectionId) {
-        showStatus('Uploaded. Creating mockups…');
+        showStatus('Creating mockups…');
         continued = await continueSwag({ artworkTicketId: ticket });
         return;
       }
@@ -332,7 +336,7 @@ export function startUpload(config, embedded) {
       if (result?.isError) throw new Error('Host rejected the message.');
       continued = true;
     } catch {
-      showStatus('Upload complete', 'success');
+      showStatus('Upload complete', 'upload-complete');
     } finally {
       continuing = false;
       sync();
@@ -450,7 +454,7 @@ export function startUpload(config, embedded) {
   sync();
   if (typeof ResizeObserver === 'function') {
     new ResizeObserver(() => post({ method: 'ui/notifications/size-changed', params: {
-      width: document.documentElement.clientWidth, height: document.body.offsetHeight,
+      width: document.documentElement.clientWidth, height: Math.ceil(document.body.getBoundingClientRect().height),
     } })).observe(document.body);
   }
 }
@@ -462,10 +466,17 @@ export function uploadWidgetConfig({ tool, statusTool, button, mime, extension, 
 export function uploadWidgetControls({ mime, extension, button }, attribute = 'id') {
   return `<input ${attribute}="file" type="file" accept="${mime},${extension}" aria-label="Choose a local file" hidden>
 <button type="button" ${attribute}="choose" class="upload-chooser" hidden>
+  <span class="upload-chooser-icon" aria-hidden="true">↑</span>
   <span ${attribute}="filename">Choose file</span>
 </button>
 <button type="button" ${attribute}="submit" class="upload-primary" disabled hidden>${button}</button>
-<div ${attribute}="selected" class="upload-filename" hidden></div>
+<div ${attribute}="summary" class="upload-summary" hidden>
+  <span class="upload-summary-icon" aria-hidden="true">✓</span>
+  <div class="upload-summary-copy">
+    <div class="upload-summary-title">${mime === 'image/png' ? 'Artwork uploaded' : 'Document uploaded'}</div>
+    <div ${attribute}="selected" class="upload-filename" hidden></div>
+  </div>
+</div>
 <p ${attribute}="status" class="upload-status" role="status" hidden></p>
 <button type="button" ${attribute}="next" class="upload-primary" hidden>Continue</button>
 <div ${attribute}="mockups" class="upload-mockups"></div>
@@ -479,15 +490,23 @@ export const uploadCardStyles = `
 .upload-card [hidden]{display:none!important}
 .upload-card :is(h1,h2){font-size:17px;line-height:1.3;letter-spacing:-.015em;margin:0}
 .upload-card header{display:block}
+.upload-card.has-upload header{display:none}
 .upload-card header p{color:var(--upload-muted);margin:4px 0 0;font-size:13px;line-height:1.45}
 .upload-card button{font:inherit;cursor:pointer}
 .upload-card button:disabled{cursor:default;opacity:.65}
 .upload-card :is(button,a):focus-visible{outline:2px solid currentColor;outline-offset:3px}
-.upload-chooser{width:100%;min-width:0;min-height:54px;text-align:left;padding:12px 14px;border:1px dashed var(--upload-border);border-radius:12px;background:var(--upload-surface);color:inherit}
+.upload-chooser{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:60px;text-align:left;padding:10px 12px;border:1px dashed var(--upload-border);border-radius:12px;background:var(--upload-surface);color:inherit}
+.upload-chooser-icon,.upload-summary-icon{display:grid;place-items:center;flex:0 0 34px;height:34px;border-radius:10px;font-size:17px;font-weight:600}
+.upload-chooser-icon{background:light-dark(#e8e8e8,#373737)}
 .upload-chooser:hover:not(:disabled){border-color:var(--upload-muted)}
 .upload-chooser.has-file{border-style:solid}
 .upload-chooser span,.upload-filename{overflow-wrap:anywhere}
 .upload-filename{color:var(--upload-muted);font-size:13px}
+.upload-summary{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--upload-border);border-radius:12px;background:var(--upload-surface)}
+.upload-summary-icon{background:light-dark(#e2f3e8,#19392a);color:light-dark(#17633c,#a0dfb5)}
+.upload-summary-copy{min-width:0}
+.upload-summary-title{font-weight:600;line-height:1.35}
+.upload-summary .upload-filename{margin-top:2px}
 .upload-card .upload-primary{justify-self:start;min-height:38px;padding:8px 16px;border:0;border-radius:999px;background:light-dark(#171717,#f4f4f4);color:light-dark(#fff,#171717);font-weight:600}
 .upload-card .upload-primary:hover:not(:disabled){opacity:.85}
 .upload-primary.is-busy::before{content:"";display:inline-block;width:.8em;height:.8em;margin-inline-end:.55em;border:1.5px solid currentColor;border-inline-end-color:transparent;border-radius:50%;animation:upload-spin .7s linear infinite}
@@ -495,6 +514,7 @@ export const uploadCardStyles = `
 @media(prefers-reduced-motion:reduce){.upload-primary.is-busy::before{animation:none}}
 .upload-status{margin:0;font-size:13px;color:var(--upload-muted)}
 .upload-status[data-state="success"]{color:light-dark(#17633c,#90d9aa);font-weight:600}
+.has-upload .upload-status[data-state="upload-complete"]{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .upload-status[data-state="error"]{color:light-dark(#a12626,#ffada7)}
 .upload-fallback{justify-self:start;color:var(--upload-muted);font-size:12px;text-underline-offset:3px}
 .upload-card :is(.upload-mockups,.upload-stores):empty{display:none}
@@ -518,7 +538,7 @@ export function readChatUploadApp(config) {
 :root{color-scheme:light dark}
 :root[data-theme="dark"]{color-scheme:dark}
 :root[data-theme="light"]{color-scheme:light}
-body{font:14px/1.5 system-ui,sans-serif;margin:0;padding:18px;color:var(--color-text-primary,CanvasText);background:var(--color-background-primary,Canvas)}
+body{font:14px/1.5 system-ui,sans-serif;margin:0;padding:14px 16px;color:var(--color-text-primary,CanvasText);background:var(--color-background-primary,Canvas)}
 ${uploadCardStyles}
 </style>
 <main class="upload-card" aria-labelledby="upload-title">

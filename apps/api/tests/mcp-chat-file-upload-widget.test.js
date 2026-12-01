@@ -53,6 +53,7 @@ describe('MCP file upload UI', () => {
       expect(JSON.stringify({ content: result.content, structuredContent: result.structuredContent })).not.toContain('private');
       expect(element('fallback').hidden).toBe(true);
       expect(element('status').hidden).toBe(true);
+      expect(element('summary').hidden).toBe(true);
       expect(element('submit').hidden).toBe(false);
       expect(element('submit').disabled).toBe(true);
       expect(element('submit').textContent).toBe(config.button);
@@ -73,12 +74,16 @@ describe('MCP file upload UI', () => {
       expect(element('next').hidden).toBe(true);
       expect(element('submit').textContent).toBe('Uploading…');
       expect(element('submit').disabled && element('choose').disabled).toBe(true);
+      expect(element('summary').hidden).toBe(true);
       element('submit').dispatchEvent(new view.Event('click'));
       expect(onUpload).toHaveBeenCalledOnce();
       confirm({ structuredContent: { ticketId, status: 'ready', originalName: fileName } });
       await vi.waitFor(() => expect(calls.find(call => call.method === 'ui/message')).toBeDefined());
       expect(element('status').textContent).toBe('Upload complete');
       expect(element('selected').textContent).toBe(fileName);
+      expect(element('summary').hidden).toBe(false);
+      expect(element('summary').closest('.upload-card').classList.contains('has-upload')).toBe(true);
+      expect(element('summary').textContent).toContain(kind === 'artwork' ? 'Artwork uploaded' : 'Document uploaded');
       expect(element('submit').hidden).toBe(true);
       expect(JSON.stringify(calls.find(call => call.method === 'ui/update-model-context'))).not.toContain('private');
       expect(JSON.stringify(calls.find(call => call.method === 'ui/message'))).toContain(ticketId);
