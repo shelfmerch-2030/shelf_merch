@@ -375,6 +375,9 @@ export function startUpload(config, embedded) {
         mimeType: ['application/pdf', 'application/x-pdf', 'application/octet-stream', ''].includes(file.type)
           ? file.type : '(other)',
       });
+      // The host can attempt the transfer even when the iframe cannot read the local bytes.
+      // ShelfMerch still validates the downloaded PDF before storing it.
+      if (name === 'NotReadableError') return;
       selection = undefined;
       showStatus('Could not read the selected PDF. Select it again.', 'error');
     } finally {

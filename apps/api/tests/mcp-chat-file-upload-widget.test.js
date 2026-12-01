@@ -173,6 +173,51 @@ describe('MCP file upload UI', () => {
     }
   });
 
+  it.each(['accepts', 'rejects'])('still calls the host when the iframe cannot read the PDF and the host %s it', async outcome => {
+    const bytes = await makePdf();
+    const uploadFile = vi.fn(async file => {
+      expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes);
+      if (outcome === 'rejects') throw Object.assign(new Error('private URL'), { status: 415 });
+      return { fileId: 'file-pdf' };
+    });
+    const getFileDownloadUrl = vi.fn(async () => ({ downloadUrl }));
+    const callTool = vi.fn(async () => ({ structuredContent: { ticketId, status: 'ready' } }));
+    const { view, element } = mount(CHAT_UPLOADS.document, { uploadFile, getFileDownloadUrl, callTool });
+    const warn = vi.fn();
+    view.console.warn = warn;
+    try {
+      const file = new view.File([bytes], 'order.pdf', { type: 'application/pdf' });
+      vi.spyOn(file, 'slice').mockReturnValue({
+        text: async () => { throw new view.DOMException('private local path', 'NotReadableError'); },
+      });
+      Object.defineProperty(element('file'), 'files', { value: [file] });
+      element('file').dispatchEvent(new view.Event('change'));
+      await vi.waitFor(() => expect(element('submit').disabled).toBe(false));
+      expect(warn).toHaveBeenCalledWith('ShelfMerch PDF read diagnostic', expect.objectContaining({
+        errorName: 'NotReadableError', sliceIsFunction: true, textIsFunction: true,
+        sizeBytes: bytes.length, mimeType: 'application/pdf',
+      }));
+      expect(element('filename').textContent).toBe('order.pdf');
+      element('submit').click();
+      await vi.waitFor(() => expect(element('status').textContent).toContain(
+        outcome === 'accepts' ? 'Upload complete' : 'rejected the PDF file type',
+      ));
+      expect(uploadFile).toHaveBeenCalledExactlyOnceWith(file);
+      expect(JSON.stringify(warn.mock.calls)).not.toMatch(/private local path|private URL/);
+      if (outcome === 'accepts') {
+        expect(getFileDownloadUrl).toHaveBeenCalledExactlyOnceWith({ fileId: 'file-pdf' });
+        expect(callTool).toHaveBeenCalledExactlyOnceWith(CHAT_UPLOADS.document.tool, expect.objectContaining({ ticketId }));
+        expect(element('summary').hidden).toBe(false);
+      } else {
+        expect(getFileDownloadUrl).not.toHaveBeenCalled();
+        expect(callTool).not.toHaveBeenCalled();
+        expect(element('fallback').hidden).toBe(false);
+      }
+    } finally {
+      await view.happyDOM.abort();
+    }
+  });
+
   it.each(['pending', 'ready', 'expired', 'consumed'])('checks the existing %s ticket after a lost transfer reply', async status => {
     const config = CHAT_UPLOADS.artwork;
     let checks = 0;

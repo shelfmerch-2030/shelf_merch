@@ -617,7 +617,7 @@ describe('MCP organization wallet setup', () => {
     const descriptors = rpcBody(tools).result.tools;
     for (const [name, uri, aliases, hint] of [
       ['products_prepare_artwork_upload', 'ui://shelfmerch/upload-artwork-v4.html', CHAT_UPLOADS.artwork.legacyUris, CHAT_UPLOADS.artwork.hint],
-      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v6.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
+      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v7.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
       ['collections_prepare_product_picker', 'ui://shelfmerch/collection-product-picker-v5.html', [], CHAT_UPLOADS.artwork.hint],
     ]) {
       const descriptor = descriptors.find(tool => tool.name === name);
@@ -721,6 +721,9 @@ describe('MCP organization wallet setup', () => {
     });
     await expect(storeChatUpload(CHAT_UPLOADS.document, caller, args, load(403, 'expired'))).rejects.toMatchObject({ code: 'FILE_LINK_EXPIRED' });
     await expect(storeChatUpload(CHAT_UPLOADS.document, caller, args, load(200, 'not a PDF'))).rejects.toMatchObject({ code: 'INVALID_FILE' });
+    expect(rpcBody(await check()).result.structuredContent).toMatchObject({
+      ticketId: args.ticketId, status: 'pending',
+    });
     await expect(storeChatUpload(CHAT_UPLOADS.document, caller, args, load(200, '%PDF-1.7\n%%EOF'))).resolves.toEqual({
       ticketId: args.ticketId, status: 'ready', originalName: 'purchase-order.pdf',
     });
