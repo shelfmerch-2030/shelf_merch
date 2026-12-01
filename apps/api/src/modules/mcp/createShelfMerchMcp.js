@@ -518,7 +518,13 @@ export const shelfMerchMcpHandler = createMcpHandler(
           const structuredContent = await storeChatUpload(config, ctx, args);
           return { structuredContent, content: [{ type: 'text', text: 'File stored and verified by ShelfMerch.' }] };
         } catch (error) {
-          logger.warn({ tool: config.tool, ticketId: args.ticketId, errCode: error?.code, errName: error?.name }, 'MCP file transfer failed');
+          logger.warn({
+            tool: config.tool,
+            ticketId: args.ticketId,
+            errCode: error?.code,
+            errName: error?.name,
+            downloadHost: error?.code === 'FILE_HOST_NOT_ALLOWED' ? error.details?.downloadHost : undefined,
+          }, 'MCP file transfer failed');
           return { isError: true, content: [{ type: 'text', text: chatUploadError(error) }] };
         }
       });

@@ -7,13 +7,16 @@ import { storeChatArtwork } from './shopsAssetUpload.js';
 import { normalizeWalletPdf, storeChatWalletDocument } from './walletsDocumentUpload.js';
 
 const MB = 1024 * 1024;
-const FILE_HOST = 'files.oaiusercontent.com';
+// OpenAI documents *.oaiusercontent.com for ChatGPT file transfers.
+// https://help.openai.com/en/articles/9247338
+const DNS_HOSTNAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const FILE_HOST_SUFFIX = '.oaiusercontent.com';
 
 export const CHAT_UPLOADS = {
   artwork: {
     tool: 'products_store_chat_artwork',
     statusTool: 'products_get_artwork_upload',
-    button: 'Upload Artwork',
+    button: 'Upload artwork',
     uri: 'ui://shelfmerch/upload-artwork.html',
     scope: 'shops:write',
     title: 'Upload product artwork',
@@ -27,7 +30,7 @@ export const CHAT_UPLOADS = {
   document: {
     tool: 'wallets_store_chat_document',
     statusTool: 'wallets_get_document_upload',
-    button: 'Upload PO',
+    button: 'Upload document',
     uri: 'ui://shelfmerch/upload-wallet-document.html',
     scope: 'wallets:setup',
     title: 'Upload PO or agreement',
@@ -56,8 +59,8 @@ export const chatUploadPrepareOutput = z.object({
   ticketId: z.string(), expiresAt: z.string(), status: z.literal('pending'),
 });
 
-function downloadError(code = 'FILE_DOWNLOAD_FAILED') {
-  return new ApiError(422, 'Could not download the file. Select it again to get a fresh link.', code);
+function downloadError(code = 'FILE_DOWNLOAD_FAILED', details) {
+  return new ApiError(422, 'Could not download the file. Select it again to get a fresh link.', code, details);
 }
 
 function requestFile(url, address, signal) {
@@ -84,8 +87,11 @@ function parseRemoteUrl(value) {
 
 export async function downloadChatFile(config, file, { resolveHost = resolvePublicHostname, request = requestFile } = {}) {
   const url = parseRemoteUrl(file.download_url);
-  if (!url || url.protocol !== 'https:' || url.hostname !== FILE_HOST || url.port || url.username || url.password || url.hash) {
-    throw downloadError('FILE_HOST_NOT_ALLOWED');
+  const hostname = url?.hostname || '';
+  const validHostname = hostname.length <= 253 && DNS_HOSTNAME.test(hostname);
+  if (!validHostname || !hostname.endsWith(FILE_HOST_SUFFIX) ||
+      url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) {
+    throw downloadError('FILE_HOST_NOT_ALLOWED', { downloadHost: validHostname ? hostname : undefined });
   }
   const maxBytes = config.maxMb * MB;
   const signal = AbortSignal.timeout(20_000);

@@ -32,10 +32,11 @@ export function startUpload(config, embedded) {
     : document.getElementById(id);
   const input = byId('file');
   const browse = byId('choose');
+  const submit = byId('submit');
+  const selected = byId('selected');
   const status = byId('status');
   const fallback = byId('fallback');
   const next = byId('next');
-  const check = byId('check');
   const mockups = byId('mockups');
   const stores = byId('stores');
   const publish = byId('publish');
@@ -47,7 +48,8 @@ export function startUpload(config, embedded) {
   let active = false;
   let ready = false;
   let retry = false;
-  let showCheck = false;
+  let selection;
+  let fallbackAvailable = false;
   let browserUploadOpened = false;
   let confirmShopId;
   let continued = false;
@@ -73,15 +75,26 @@ export function startUpload(config, embedded) {
     });
   }
   const canUpload = () => typeof bridge?.uploadFile === 'function';
+  const canChoose = () => typeof bridge?.getFileDownloadUrl === 'function' &&
+    (canUpload() || typeof bridge?.selectFiles === 'function');
   function sync() {
-    browse.hidden = !ticket || ready || typeof bridge?.getFileDownloadUrl !== 'function' ||
-      (!canUpload() && typeof bridge?.selectFiles !== 'function');
-    browse.textContent = retry ? 'Retry upload' : config.button;
-    input.disabled = browse.disabled = active || ready;
-    check.hidden = !showCheck || ready;
-    check.disabled = active;
+    browse.hidden = !ticket || ready || !canChoose();
+    browse.disabled = input.disabled = active || ready;
+    browse.classList.toggle('has-file', Boolean(selection));
+    browse.title = selection ? 'Choose a different file' : '';
+    browse.setAttribute('aria-label', selection ? selection.fileName + '. Choose a different file' : 'Choose file');
+    byId('filename').textContent = selection?.fileName || 'Choose file';
+    submit.hidden = !selection || ready;
+    submit.disabled = active || ready;
+    submit.textContent = active ? 'Uploading…' : retry ? 'Retry upload' : config.button;
+    fallback.hidden = !fallbackAvailable || ready || active || (canChoose() && !retry);
     next.hidden = !ready || continued || continuing;
     next.disabled = continuing;
+  }
+  function showStatus(message, state = '') {
+    status.textContent = message;
+    status.dataset.state = state;
+    status.hidden = !message;
   }
   function boot(result) {
     const envelope = result?.mcp_tool_result ?? result?.call_tool_result ?? result;
@@ -93,13 +106,11 @@ export function startUpload(config, embedded) {
       const url = new URL(upload.fallbackUrl);
       if (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost')) {
         fallback.href = url.href;
-        fallback.hidden = false;
+        fallbackAvailable = true;
       }
     } catch { /* Some hosts do not provide the browser fallback metadata. */ }
     sync();
-    status.textContent = browse.hidden
-      ? (fallback.hidden ? 'In-chat file selection is unavailable on this client.' : 'Use the browser upload option on this client.')
-      : 'Choose one file to upload.';
+    showStatus(canChoose() || fallbackAvailable ? '' : 'File uploads are unavailable in this chat.');
   }
   function acceptedType(mime) {
     const value = String(mime || '').split(';')[0].trim().toLowerCase();
@@ -129,15 +140,16 @@ export function startUpload(config, embedded) {
   }
   function verify(result) {
     ready = true;
-    fallback.hidden = true;
-    byId('selected').textContent = result.structuredContent.originalName || '';
-    status.textContent = 'Uploaded and verified by ShelfMerch.';
+    selected.textContent = result.structuredContent.originalName || selection?.fileName || '';
+    selected.hidden = !selected.textContent;
+    selection = undefined;
+    showStatus('Upload complete', 'success');
     const context = { ticketId: ticket, status: 'ready', next: config.next };
     request('ui/update-model-context', { structuredContent: context }).catch(() => {});
     void continueInChat();
   }
   async function checkTicket() {
-    const failure = 'ShelfMerch could not check this ticket. Use Check upload status to try again.';
+    const failure = 'We couldn’t confirm the upload. Try again.';
     let result;
     try {
       result = await callTool(config.statusTool, { ticketId: ticket });
@@ -151,31 +163,30 @@ export function startUpload(config, embedded) {
     const current = result?.structuredContent;
     if (result?.isError || current?.ticketId !== ticket) throw new Error(failure);
     if (current.status === 'pending') return false;
-    if (current.status === 'expired') throw new Error('This upload ticket expired.');
-    if (current.status === 'consumed') throw new Error('This upload ticket has already been used.');
+    if (current.status === 'expired') throw new Error('This upload link has expired.');
     throw new Error(failure);
   }
-  async function transfer(choose) {
-    if (active || ready || !ticket) return;
+  async function transfer() {
+    if (active || ready || !ticket || !selection) return;
+    const file = selection;
     active = true;
+    showStatus('');
     sync();
     try {
-      const file = await choose();
-      if (!file) {
-        status.textContent = 'Choose one file to upload.';
-        return;
+      if (!file.fileId && file.local) {
+        let uploaded;
+        try { uploaded = await bridge.uploadFile(file.local); }
+        catch { throw new Error('We couldn’t upload the file. Try again.'); }
+        file.fileId = uploaded?.fileId;
       }
-      byId('selected').textContent = file.fileName;
-      validate(file);
-      if (!file.fileId) throw new Error('ChatGPT did not return a file ID. Try selecting it again.');
-      status.textContent = 'Transferring to ShelfMerch…';
+      if (!file.fileId) throw new Error('Choose the file again and retry.');
       let downloaded;
       try {
         downloaded = await bridge.getFileDownloadUrl({ fileId: file.fileId });
       } catch {
-        throw new Error('Could not open the temporary file. Select it again.');
+        throw new Error('We couldn’t open the file. Try again.');
       }
-      if (!downloaded?.downloadUrl) throw new Error('Could not open the temporary file. Select it again.');
+      if (!downloaded?.downloadUrl) throw new Error('We couldn’t open the file. Try again.');
       const args = {
         ticketId: ticket,
         file: { download_url: downloaded.downloadUrl, file_id: file.fileId, file_name: file.fileName, mime_type: file.mimeType || undefined },
@@ -188,73 +199,85 @@ export function startUpload(config, embedded) {
       }
       if (result?.isError) {
         if (collectionId && await checkTicket().catch(() => false)) return;
-        throw new Error(result.content?.[0]?.text || 'ShelfMerch could not store the file.');
+        const message = result.content?.[0]?.text;
+        if (message?.includes('ticket expired')) throw new Error('This upload link has expired.');
+        if (message?.includes('valid') || message?.includes('size limit')) throw new Error(message);
+        throw new Error('We couldn’t finish the upload. Try again.');
       }
       if (isVerified(result)) verify(result);
       else {
-        showCheck = true;
-        status.textContent = 'Checking upload status with ShelfMerch…';
-        if (!await checkTicket()) throw new Error('ShelfMerch still shows this upload as pending. Retry or use browser upload.');
+        if (!await checkTicket()) throw new Error('We couldn’t confirm the upload. Try again.');
       }
     } catch (error) {
       retry = true;
-      status.textContent = error.message;
+      showStatus(error.message, 'error');
     } finally {
       active = false;
-      input.value = '';
       sync();
     }
   }
 
+  function select(file) {
+    retry = false;
+    selection = undefined;
+    try {
+      validate(file);
+      if (file.local && (!file.local.size || file.local.size > config.maxMb * 1024 * 1024)) {
+        throw new Error('Choose a non-empty file up to ' + config.maxMb + ' MB.');
+      }
+      selection = file;
+      showStatus('');
+    } catch (error) {
+      showStatus(error.message, 'error');
+    }
+    sync();
+  }
   input.addEventListener('change', () => {
     const file = input.files[0];
-    if (!file) return;
-    void transfer(async () => {
-      byId('selected').textContent = file.name;
-      validate({ fileName: file.name, mimeType: file.type });
-      if (!file.size || file.size > config.maxMb * 1024 * 1024) throw new Error('Choose a non-empty file within ' + config.maxMb + ' MB.');
-      status.textContent = 'Uploading to ChatGPT…';
-      let uploaded;
-      try { uploaded = await bridge.uploadFile(file); }
-      catch { throw new Error('ChatGPT could not upload the file. Try again or use the browser upload.'); }
-      return { fileId: uploaded?.fileId, fileName: file.name, mimeType: file.type };
-    });
+    input.value = '';
+    if (file) select({ local: file, fileName: file.name, mimeType: file.type });
   });
-  browse.addEventListener('click', () => {
+  browse.addEventListener('click', async () => {
     if (canUpload()) {
       input.click();
       return;
     }
-    void transfer(async () => {
-      let files;
-      try { files = await bridge.selectFiles(); }
-      catch { throw new Error('The ChatGPT file library could not be opened.'); }
+    active = true;
+    sync();
+    try {
+      const files = await bridge.selectFiles();
       if (files?.length > 1) throw new Error('Select just one file.');
-      return files?.[0];
-    });
+      if (files?.[0]) select(files[0]);
+    } catch {
+      retry = true;
+      showStatus('We couldn’t select the file. Try again.', 'error');
+    } finally {
+      active = false;
+      sync();
+    }
   });
+  submit.addEventListener('click', () => void transfer());
   fallback.addEventListener('click', () => {
     browserUploadOpened = true;
-    showCheck = true;
-    sync();
   });
   async function refreshUpload() {
     if (active || ready || !ticket) return;
     active = true;
     sync();
-    status.textContent = 'Checking upload status with ShelfMerch…';
     try {
-      if (!await checkTicket()) status.textContent = 'ShelfMerch still shows this upload as pending.';
-    } catch (error) {
-      status.textContent = error.message;
+      if (!await checkTicket()) showStatus('Finish uploading in your browser.');
+    } catch {
+      showStatus('We couldn’t confirm the upload. Try again.', 'error');
     } finally {
       active = false;
       sync();
     }
   }
-  check.addEventListener('click', refreshUpload);
   window.addEventListener('focus', () => {
     if (browserUploadOpened) void refreshUpload();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (browserUploadOpened && !document.hidden) void refreshUpload();
   });
   async function continueInChat() {
     if (continued || continuing) return;
@@ -263,17 +286,17 @@ export function startUpload(config, embedded) {
     const prompt = config.next + ' Ticket: ' + ticket;
     try {
       if (collectionId) {
-        status.textContent = 'Artwork verified. Creating branded mockups…';
+        showStatus('Uploaded. Creating mockups…');
         continued = await continueSwag({ artworkTicketId: ticket });
         return;
       }
       const result = typeof bridge?.sendFollowUpMessage === 'function'
         ? await bridge.sendFollowUpMessage({ prompt })
-        : await request('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] });
+        : await request('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }, 8000);
       if (result?.isError) throw new Error('Host rejected the message.');
       continued = true;
     } catch {
-      status.textContent = 'Upload verified. Select Continue to try again.';
+      showStatus('Upload complete', 'success');
     } finally {
       continuing = false;
       sync();
@@ -289,7 +312,7 @@ export function startUpload(config, embedded) {
   function paintWorkflow(workflow) {
     if (workflow.step === 'customize') {
       next.textContent = 'Retry mockups';
-      status.textContent = workflow.lastError || 'Some mockups are still missing.';
+      showStatus(workflow.lastError || 'Some mockups are still missing.', 'error');
       return false;
     }
     if (!['review', 'store', 'publish', 'done'].includes(workflow.step)) throw new Error('Workflow unavailable');
@@ -312,17 +335,17 @@ export function startUpload(config, embedded) {
     stores.replaceChildren();
     publish.hidden = true;
     if (workflow.step === 'done' && workflow.published) {
-      status.textContent = workflow.known.name + ' was published to ' + workflow.known.storeName + '.';
+      showStatus(workflow.known.name + ' was published to ' + workflow.known.storeName + '.', 'success');
     } else if (workflow.step === 'publish') {
-      status.textContent = workflow.lastError || 'Publish to ' + workflow.known.storeName + '?';
+      showStatus(workflow.lastError || 'Publish to ' + workflow.known.storeName + '?', workflow.lastError ? 'error' : '');
       publish.textContent = 'Publish to ' + workflow.known.storeName;
       confirmShopId = workflow.known.storeId;
       publish.hidden = false;
       stores.append(storeButton('Change store', () => paintWorkflow({ ...workflow, step: 'store', lastError: '' })));
     } else if (workflow.step === 'review' || workflow.step === 'store') {
-      status.textContent = workflow.lastError || (workflow.stores.length
+      showStatus(workflow.lastError || (workflow.stores.length
         ? 'Your mockups are ready. Which store should we publish to?'
-        : 'Your mockups are ready. Create a store in ShelfMerch to publish.');
+        : 'Your mockups are ready. Create a store in ShelfMerch to publish.'), workflow.lastError ? 'error' : '');
       for (const store of workflow.stores) {
         stores.append(storeButton(store.name, () => submitSwag({ reviewed: true, shopId: store.id })));
       }
@@ -342,11 +365,11 @@ export function startUpload(config, embedded) {
     if (continuing) return;
     continuing = true;
     publish.disabled = true;
-    status.textContent = args.confirmPublish ? 'Publishing…' : 'Saving the store…';
+    showStatus(args.confirmPublish ? 'Publishing…' : 'Saving the store…');
     try {
       await continueSwag(args);
     } catch {
-      status.textContent = 'ShelfMerch could not verify this step. Please try again.';
+      showStatus('We couldn’t finish this step. Try again.', 'error');
     } finally {
       continuing = false;
       publish.disabled = false;
@@ -361,6 +384,10 @@ export function startUpload(config, embedded) {
     sync();
     return;
   }
+  function applyTheme(theme) {
+    if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
+  }
+  applyTheme(bridge?.theme);
   window.addEventListener('message', event => {
     const data = event.data;
     if (event.source !== window.parent || data?.jsonrpc !== '2.0') return;
@@ -369,12 +396,14 @@ export function startUpload(config, embedded) {
       pending.delete(data.id);
       finish(data.error, data.result);
     } else if (data.method === 'ui/notifications/tool-result') boot(data.params);
+    else if (data.method === 'ui/notifications/host-context-changed') applyTheme(data.params?.theme);
   });
   request('ui/initialize', {
     protocolVersion: '2026-01-26',
     appInfo: { name: 'shelfmerch-file-upload', version: '1.0.0' },
     appCapabilities: { availableDisplayModes: ['inline'] },
-  }).then(() => {
+  }).then(result => {
+    applyTheme(result?.hostContext?.theme);
     post({ method: 'ui/notifications/initialized' });
   }).catch(() => {});
   boot(bridge?.toolResponseMetadata);
@@ -392,42 +421,67 @@ export function uploadWidgetConfig({ tool, statusTool, button, mime, extension, 
 
 export function uploadWidgetControls({ mime, extension, button }, attribute = 'id') {
   return `<input ${attribute}="file" type="file" accept="${mime},${extension}" aria-label="Choose a local file" hidden>
-<button type="button" ${attribute}="choose" hidden>${button}</button>
-<div ${attribute}="selected"></div>
-<p ${attribute}="status" role="status">Waiting for a ShelfMerch upload ticket…</p>
-<button type="button" ${attribute}="next" hidden>Continue</button>
-<button type="button" ${attribute}="check" hidden>Check upload status</button>
+<button type="button" ${attribute}="choose" class="upload-chooser" hidden>
+  <span ${attribute}="filename">Choose file</span>
+</button>
+<button type="button" ${attribute}="submit" class="upload-primary" hidden>${button}</button>
+<div ${attribute}="selected" class="upload-filename" hidden></div>
+<p ${attribute}="status" class="upload-status" role="status" hidden></p>
+<button type="button" ${attribute}="next" class="upload-primary" hidden>Continue</button>
 <div ${attribute}="mockups" class="upload-mockups"></div>
-<div ${attribute}="stores"></div>
-<button type="button" ${attribute}="publish" hidden>Publish collection</button>
-<a ${attribute}="fallback" target="_blank" rel="noopener noreferrer" hidden>Use browser upload</a>`;
+<div ${attribute}="stores" class="upload-stores"></div>
+<button type="button" ${attribute}="publish" class="upload-primary" hidden>Publish collection</button>
+<a ${attribute}="fallback" class="upload-fallback" target="_blank" rel="noopener noreferrer" hidden>Upload in browser</a>`;
 }
 
-export const uploadMockupStyles = `
+export const uploadCardStyles = `
+.upload-card{--upload-surface:var(--color-background-secondary,light-dark(#f6f6f6,#232323));--upload-border:var(--color-border-primary,light-dark(#dedede,#414141));--upload-muted:var(--color-text-secondary,light-dark(#595959,#bcbcbc));display:grid;gap:12px;align-items:start;min-width:0}
+.upload-card [hidden]{display:none!important}
+.upload-card :is(h1,h2){font-size:17px;line-height:1.3;letter-spacing:-.015em;margin:0}
+.upload-card header{display:block}
+.upload-card header p{color:var(--upload-muted);margin:4px 0 0;font-size:13px;line-height:1.45}
+.upload-card button{font:inherit;cursor:pointer}
+.upload-card button:disabled{cursor:default;opacity:.65}
+.upload-card :is(button,a):focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.upload-chooser{width:100%;min-width:0;min-height:54px;text-align:left;padding:12px 14px;border:1px dashed var(--upload-border);border-radius:12px;background:var(--upload-surface);color:inherit}
+.upload-chooser:hover:not(:disabled){border-color:var(--upload-muted)}
+.upload-chooser.has-file{border-style:solid}
+.upload-chooser span,.upload-filename{overflow-wrap:anywhere}
+.upload-filename{color:var(--upload-muted);font-size:13px}
+.upload-card .upload-primary{justify-self:start;min-height:38px;padding:8px 16px;border:0;border-radius:999px;background:light-dark(#171717,#f4f4f4);color:light-dark(#fff,#171717);font-weight:600}
+.upload-card .upload-primary:hover:not(:disabled){opacity:.85}
+.upload-status{margin:0;font-size:13px;color:var(--upload-muted)}
+.upload-status[data-state="success"]{color:light-dark(#17633c,#90d9aa);font-weight:600}
+.upload-status[data-state="error"]{color:light-dark(#a12626,#ffada7)}
+.upload-fallback{justify-self:start;color:var(--upload-muted);font-size:12px;text-underline-offset:3px}
+.upload-card :is(.upload-mockups,.upload-stores):empty{display:none}
 .upload-mockups{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}
 .upload-mockups figure{margin:0}
 .upload-mockups img{width:100%;height:160px;object-fit:contain;border-radius:8px}
+.upload-stores{display:flex;gap:8px;flex-wrap:wrap}
+.upload-stores button{padding:6px 12px;border:1px solid var(--upload-border);border-radius:999px;background:var(--upload-surface);color:inherit}
 `;
 
 export function readChatUploadApp(config) {
-  const { title, hint } = config;
+  const { button, hint } = config;
   const script = '(' + startUpload.toString() + ')(' + JSON.stringify(uploadWidgetConfig(config)) + ');';
   return { contents: [{
     uri: config.uri,
     mimeType: 'text/html;profile=mcp-app',
     _meta: uploadAppResourceMeta,
     text: `<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${button}</title>
 <style>
-body{font:14px/1.5 system-ui,sans-serif;margin:0;padding:16px;color:var(--color-text-primary,CanvasText);background:var(--color-background-primary,Canvas);color-scheme:light dark}
-h1{font-size:17px;margin:0}p{margin:6px 0 12px}p:last-of-type{margin-bottom:4px}
-button,input{font:inherit;max-width:100%;margin:4px 8px 4px 0}button{padding:7px 12px;border:1px solid ButtonBorder;border-radius:8px;cursor:pointer}
-#choose{font-weight:600}#selected{overflow-wrap:anywhere}
-${uploadMockupStyles}
-a{color:LinkText} [hidden]{display:none!important}
+:root{color-scheme:light dark}
+:root[data-theme="dark"]{color-scheme:dark}
+:root[data-theme="light"]{color-scheme:light}
+body{font:14px/1.5 system-ui,sans-serif;margin:0;padding:18px;color:var(--color-text-primary,CanvasText);background:var(--color-background-primary,Canvas)}
+${uploadCardStyles}
 </style>
-<h1>${title}</h1><p>${hint}</p>
+<main class="upload-card" aria-labelledby="upload-title">
+<header><h1 id="upload-title">${button}</h1><p>${hint}</p></header>
 ${uploadWidgetControls(config)}
+</main>
 <script>${script}</script></html>`,
   }] };
 }

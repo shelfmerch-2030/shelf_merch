@@ -1,6 +1,6 @@
 import { CATALOG_PRODUCT_CARD_MIME, officialCatalogImageUrl, rupeeLabel } from './catalogProductCard.js';
 import { CHAT_UPLOADS } from './chatFileUpload.js';
-import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadMockupStyles, uploadResourceDomains } from './chatFileUploadApp.js';
+import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadCardStyles, uploadResourceDomains } from './chatFileUploadApp.js';
 
 export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v2.html';
 export const COLLECTION_PICKER_LEGACY_URI = 'ui://shelfmerch/collection-product-picker-v1.html';
@@ -130,6 +130,8 @@ async function callServerTool(name, args) {
 }
 
 function applyTheme(result) {
+  const theme = result?.hostContext?.theme || window.openai?.theme;
+  if (theme === 'dark' || theme === 'light') document.getElementById('artwork').style.colorScheme = theme;
   const variables = result && result.hostContext && result.hostContext.styles
     ? result.hostContext.styles.variables
     : null;
@@ -543,6 +545,7 @@ async function openArtwork() {
       request: (method, params, timeoutMs = 45_000) => request(method, params, timeoutMs),
     });
     root.hidden = false;
+    document.getElementById('picker').classList.add('showing-upload');
     artworkOpen = true;
     setStatus('');
   } catch {
@@ -670,7 +673,7 @@ export function collectionPickerAppHtml() {
   header, .fields, .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   h1 { margin: 0; font-size: 1.05rem; }
   #count, #progress, #status, .shop { margin: 0; color: var(--color-text-secondary, #5c6370); }
-  input, select, .more, #review-button, #back, #confirm, #fallback, #continue-artwork, #artwork button { border: 1px solid var(--color-border-primary, #d5dbe8); background: var(--color-background-primary, #fff); color: inherit; border-radius: 999px; padding: 7px 12px; }
+  input, select, .more, #review-button, #back, #confirm, #fallback, #continue-artwork { border: 1px solid var(--color-border-primary, #d5dbe8); background: var(--color-background-primary, #fff); color: inherit; border-radius: 999px; padding: 7px 12px; }
   input { flex: 1 1 160px; min-width: 0; }
   #confirm { background: #3D5FD9; color: #fff; border-color: #3D5FD9; }
   #confirm:disabled, .select:disabled, .more:disabled { opacity: 0.55; }
@@ -693,9 +696,9 @@ export function collectionPickerAppHtml() {
     .card { gap: 8px; }
   }
   #done { font-weight: 700; }
-  #artwork { overflow: auto; }
-  #artwork [data-upload="selected"] { overflow-wrap: anywhere; }
-  ${uploadMockupStyles}
+  .showing-upload > :is(header, .fields, #done) { display: none; }
+  #artwork { overflow: auto; padding: 4px; }
+  ${uploadCardStyles}
 </style>
 </head>
 <body>
@@ -713,9 +716,8 @@ export function collectionPickerAppHtml() {
   <div id="list"></div>
   <div id="review" hidden></div>
   <p id="done" hidden></p>
-  <section id="artwork" aria-labelledby="artwork-title" hidden>
-    <h2 id="artwork-title">Upload collection artwork</h2>
-    <p>${CHAT_UPLOADS.artwork.hint}</p>
+  <section id="artwork" class="upload-card" aria-labelledby="artwork-title" hidden>
+    <header><h2 id="artwork-title">Upload artwork</h2><p>${CHAT_UPLOADS.artwork.hint}</p></header>
     ${uploadWidgetControls(CHAT_UPLOADS.artwork, 'data-upload')}
   </section>
   <p id="status" aria-live="polite"></p>
