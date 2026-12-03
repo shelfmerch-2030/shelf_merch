@@ -24,6 +24,60 @@ describe('MCP Send Points employee onboarding', () => {
   beforeEach(clearTestDb);
   afterAll(disconnectTestDb);
 
+  it.each([
+    ['uploadFile', 'rejected', 'NotReadableError'],
+    ['uploadFile', 'timeout', 'TimeoutError'],
+    ['uploadFile', 'missing_file_id', null],
+    ['getFileDownloadUrl', 'rejected', null],
+    ['getFileDownloadUrl', 'timeout', 'TimeoutError'],
+    ['getFileDownloadUrl', 'missing_download_url', null],
+  ])('logs safe diagnostics for %s %s', async (stage, classification, errorName) => {
+    const window = new Window({ url: 'https://widget.example.test' });
+    Object.defineProperty(window, 'parent', { value: { postMessage() {} } });
+    const warn = vi.fn();
+    Object.defineProperty(window, 'console', { value: { warn } });
+    const setTimeout = window.setTimeout.bind(window);
+    window.setTimeout = (callback, delay, ...args) => setTimeout(callback, delay === 60000 || delay === 12000 ? 10 : delay, ...args);
+    const sensitive = 'https://example.test/private.xlsx?token=secret';
+    const transfer = () => {
+      if (classification === 'timeout') return new Promise(() => {});
+      if (classification === 'rejected') return Promise.reject({ name: errorName || sensitive, message: sensitive });
+      return Promise.resolve({});
+    };
+    const uploadFile = vi.fn(stage === 'uploadFile' ? transfer : async () => ({ fileId: 'private-id' }));
+    const getFileDownloadUrl = vi.fn(transfer);
+    const callTool = vi.fn();
+    window.openai = {
+      toolResponseMetadata: { setup: {
+        setupId: 'a'.repeat(24), name: 'Rewards', shopId: 'b'.repeat(24), shops: [],
+        recipientIds: [], page: { items: [], pagination: { total: 0 } },
+      } },
+      uploadFile, getFileDownloadUrl, callTool,
+    };
+    try {
+      window.document.write(readPointsSetupApp().contents[0].text);
+      window.eval(window.document.querySelector('script').textContent);
+      const by = id => window.document.getElementById(id);
+      const file = new window.File(['private spreadsheet bytes'], 'private.xlsx', {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      Object.defineProperty(by('spreadsheet'), 'files', { value: [file] });
+      by('spreadsheet').dispatchEvent(new window.Event('change'));
+      by('spreadsheet-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+      await vi.waitFor(() => expect(by('status').textContent).toBe(
+        'ChatGPT could not transfer this spreadsheet. Try again or import from Contacts in ShelfMerch.',
+      ));
+      expect(warn).toHaveBeenCalledExactlyOnceWith('[ShelfMerch] Spreadsheet transfer', {
+        stage, classification, errorName, mimeCategory: 'xlsx', sizeBytes: file.size, nativeFile: true,
+      });
+      expect(by('contacts-link').hidden).toBe(false);
+      expect(getFileDownloadUrl).toHaveBeenCalledTimes(stage === 'uploadFile' ? 0 : 1);
+      expect(callTool).not.toHaveBeenCalled();
+    } finally {
+      await window.happyDOM.abort();
+    }
+  });
+
   it.each(['points', 'inr'])('continues from the %s store rows when the bridge returns a public tool result', async (currencyMode) => {
     const { ctx, tenant } = await company();
     const shop = await makeShop(tenant, { name: 'Rewards store', currencyMode, activeListingKeys: ['test-product'] });

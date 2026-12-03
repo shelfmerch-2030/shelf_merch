@@ -6,13 +6,34 @@ function startPointsSetup() {
   let setup, page, selected = new Set(), busy = false;
   const waiting = new Map();
   let ordinal = 0;
+  class BridgeTimeout extends Error {}
   async function withTimeout(promise, duration) {
     let timeout;
     try {
       return await Promise.race([promise, new Promise((_, reject) => {
-        timeout = setTimeout(() => reject(new Error('The request timed out. Try again.')), duration);
+        timeout = setTimeout(() => reject(new BridgeTimeout('The request timed out. Try again.')), duration);
       })]);
     } finally { clearTimeout(timeout); }
+  }
+  function transferDiagnostic(stage, classification, error, file, type) {
+    const safeNames = ['Error', 'TypeError', 'AbortError', 'NotAllowedError', 'NotReadableError',
+      'NotSupportedError', 'SecurityError', 'TimeoutError', 'NetworkError', 'DataError'];
+    const mime = typeof type === 'string' ? type.toLowerCase().split(';')[0].trim() : '';
+    const mimeCategory = {
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+      'application/vnd.ms-excel': 'xls',
+      'text/csv': 'csv',
+      'application/csv': 'csv',
+      'application/octet-stream': 'binary',
+    };
+    console.warn('[ShelfMerch] Spreadsheet transfer', {
+      stage,
+      classification: error instanceof BridgeTimeout ? 'timeout' : classification,
+      errorName: error instanceof BridgeTimeout ? 'TimeoutError' : safeNames.find(name => name === error?.name) ?? null,
+      mimeCategory: Object.hasOwn(mimeCategory, mime) ? mimeCategory[mime] : mime ? 'other' : 'unknown',
+      sizeBytes: Number.isSafeInteger(file?.size) ? file.size : null,
+      nativeFile: typeof File === 'function' && file instanceof File,
+    });
   }
   function rpc(method, params) {
     const id = ++ordinal;
@@ -323,14 +344,27 @@ function startPointsSetup() {
         throw new Error('File upload is unavailable in this ChatGPT session.');
       }
       by('status').textContent = 'Reading spreadsheet…';
-      let fileId, downloadUrl;
-      try {
-        fileId = libraryFile?.fileId ?? (await withTimeout(bridge.uploadFile(file), 60000)).fileId;
-        ({ downloadUrl } = await withTimeout(bridge.getFileDownloadUrl({ fileId }), 12000));
-      } catch {
+      function transferFailed(stage, classification, error) {
+        transferDiagnostic(stage, classification, error, file, type);
         by('contacts-link').hidden = false;
         throw new Error('ChatGPT could not transfer this spreadsheet. Try again or import from Contacts in ShelfMerch.');
       }
+      let fileId = libraryFile?.fileId;
+      if (!fileId) {
+        try {
+          fileId = (await withTimeout(bridge.uploadFile(file), 60000))?.fileId;
+        } catch (error) {
+          transferFailed('uploadFile', 'rejected', error);
+        }
+      }
+      if (!fileId) transferFailed('uploadFile', 'missing_file_id');
+      let downloadUrl;
+      try {
+        downloadUrl = (await withTimeout(bridge.getFileDownloadUrl({ fileId }), 12000))?.downloadUrl;
+      } catch (error) {
+        transferFailed('getFileDownloadUrl', 'rejected', error);
+      }
+      if (!downloadUrl) transferFailed('getFileDownloadUrl', 'missing_download_url');
       const review = await tool('campaigns_points_setup_import', { setupId: setup.setupId,
         file: { download_url: downloadUrl, file_id: fileId, file_name: name, mime_type: type || undefined } });
       by('status').textContent = '';
