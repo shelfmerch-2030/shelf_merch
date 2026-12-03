@@ -11,7 +11,7 @@ import { MergeHrisEmployee } from '../src/modules/integrations/merge/models/merg
 import { OauthGrantBinding } from '../src/modules/oauth/oauthGrantBinding.model.js';
 import { LOCAL_OAUTH_CLIENT_ID, LOCAL_OAUTH_REDIRECT_URI, mcpResourceUrl } from '../src/modules/oauth/oauth.config.js';
 import { clearTenantLimitCache } from '../src/services/tenantGuardrails.service.js';
-import { authHeader, makeEntity, makeFundedWallet, makeTenant, makeUser } from './helpers.js';
+import { authHeader, makeEntity, makeFundedWallet, makeShop, makeTenant, makeUser } from './helpers.js';
 
 const PROTOCOL = '2026-07-28';
 const SECRET_PHONE = '9000005555';
@@ -283,6 +283,23 @@ function expectRedacted(payload, { allowEmail = false } = {}) {
 }
 
 describe('employee read tools', () => {
+  it('returns Step 1 setup on the MCP wire even when the host drops tool metadata', async () => {
+    const { tenant, admin, password } = await seedDirectory();
+    admin.token = await login(`admin-${tenant.slug}@test.io`, password);
+    const token = await issueOauth(tenant, admin, 'catalog:read employees:read campaigns:draft');
+    const shop = await makeShop(tenant, { currencyMode: 'inr', name: 'INR rewards' });
+    const opened = await callTool(token, 'campaigns_open_points_setup');
+    const { setupId } = opened.structuredContent;
+    const args = { action: 'configure', setupId, name: 'Rewards', shopId: String(shop._id) };
+    const unacknowledged = await callTool(token, 'campaigns_points_setup_action', args);
+    expect(unacknowledged).toMatchObject({ isError: true, structuredContent: { code: 'VALIDATION' } });
+    const configured = await callTool(token, 'campaigns_points_setup_action', { ...args, acknowledgeCredits: true });
+    expect(configured.structuredContent).toMatchObject({
+      setupId, name: 'Rewards', shopId: String(shop._id), currency: 'inr', recipientIds: [],
+    });
+    expect(configured.structuredContent).not.toHaveProperty('page');
+  });
+
   it('keeps existing read grants off employee tools until employees:read is consented', async () => {
     const seeded = await seedDirectory();
     const session = seeded.admin;

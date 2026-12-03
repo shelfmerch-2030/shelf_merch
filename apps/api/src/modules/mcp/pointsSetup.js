@@ -19,7 +19,7 @@ import { downloadChatFileBytes, chatUploadInput } from './chatFileUpload.js';
 import { parseContactImportPreview } from '../imports/imports.service.js';
 import { SPREADSHEET_TYPES } from '../../middleware/upload.middleware.js';
 
-export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v1.html';
+export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v2.html';
 export const POINTS_SETUP_SCOPE = ['campaigns:draft', 'employees:read'];
 const maxRecipients = 500; // Existing points draft contract.
 const id = z.string().regex(/^[a-f0-9]{24}$/i);

@@ -24,6 +24,45 @@ describe('MCP Send Points employee onboarding', () => {
   beforeEach(clearTestDb);
   afterAll(disconnectTestDb);
 
+  it.each(['points', 'inr'])('continues from the %s store rows when the bridge returns a public tool result', async (currencyMode) => {
+    const { ctx, tenant } = await company();
+    const shop = await makeShop(tenant, { name: 'Rewards store', currencyMode, activeListingKeys: ['test-product'] });
+    await Contact.create({ tenantId: tenant._id, name: 'Ada Doe', email: 'ada@example.com' });
+    const setup = await openPointsSetup(ctx);
+    expect(setup.shops[0]).toMatchObject({ name: 'Rewards store', activeProductCount: 1, currencyMode });
+    const window = new Window({ url: 'https://widget.example.test' });
+    Object.defineProperty(window, 'parent', { value: { postMessage() {} } });
+    const callTool = vi.fn(async (_name, args) => ({
+      result: { mcp_tool_result: { structuredContent: await pointsSetupAction(ctx, args), content: [] } },
+    }));
+    window.openai = { toolResponseMetadata: { setup }, callTool };
+    try {
+      window.document.write(readPointsSetupApp().contents[0].text);
+      window.eval(window.document.querySelector('script').textContent);
+      const by = id => window.document.getElementById(id);
+      const radio = by('store').querySelector('input[type=radio]');
+      expect(by('store').textContent).toContain('Rewards store');
+      expect(by('store').textContent).toContain((currencyMode === 'points' ? 'Points' : 'INR Credits') + ' · 1 active product');
+      radio.checked = true;
+      radio.dispatchEvent(new window.Event('change', { bubbles: true }));
+      expect(by('currency-note').hidden).toBe(currencyMode === 'points');
+      by('acknowledge').checked = currencyMode === 'inr';
+      by('name').value = 'Employee rewards';
+      by('setup-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+      await vi.waitFor(() => expect(by('recipients').hidden, by('status').textContent).toBe(false));
+      expect(by('employees').textContent).toContain('Ada Doe');
+      expect(callTool).toHaveBeenCalledExactlyOnceWith('campaigns_points_setup_action', {
+        setupId: setup.setupId, action: 'configure', name: 'Employee rewards', shopId: String(shop._id),
+        acknowledgeCredits: currencyMode === 'inr',
+      });
+      expect(await openPointsSetup(ctx, { setupId: setup.setupId })).toMatchObject({
+        name: 'Employee rewards', shopId: String(shop._id), currency: currencyMode,
+      });
+    } finally {
+      await window.happyDOM.abort();
+    }
+  });
+
   it('offers three onboarding options for an empty directory and requires confirmation to create contacts', async () => {
     const { ctx, tenant } = await company();
     const { setupId, page } = await openPointsSetup(ctx);

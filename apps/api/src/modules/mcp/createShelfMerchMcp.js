@@ -500,6 +500,14 @@ export const shelfMerchMcpHandler = createMcpHandler(
       title: 'Set up Send Points', mimeType: CATALOG_PRODUCT_CARD_MIME,
       scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
     }, async () => readPointsSetupApp());
+    server.registerResource('points_setup_legacy', 'ui://shelfmerch/points-setup-v1.html', {
+      title: 'Set up Send Points', mimeType: CATALOG_PRODUCT_CARD_MIME,
+      scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
+    }, async uri => {
+      const result = readPointsSetupApp();
+      result.contents[0].uri = uri.href;
+      return result;
+    });
     server.registerTool('campaigns_open_points_setup', {
       title: 'Set up Send Points',
       description: 'Open the interactive Send Points setup for company administrators. Choose the store and campaign name, then onboard or select employees. If this conversation already has a setupId, pass it to resume. Opening the card does not create a campaign.',
@@ -523,9 +531,14 @@ export const shelfMerchMcpHandler = createMcpHandler(
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       _meta: { ...collectionPickerAppToolMeta(), securitySchemes: [{ type: 'oauth2', scopes: POINTS_SETUP_SCOPE }] },
     }, async (args, ctx) => {
-      try { return { _meta: { setupResult: await pointsSetupAction(ctx, args) }, content: [] }; }
+      try {
+        const result = await pointsSetupAction(ctx, args);
+        if (args.action === 'configure') return { structuredContent: result, _meta: { setupResult: result }, content: [] };
+        return { _meta: { setupResult: result }, content: [] };
+      }
       catch (error) {
-        return { isError: true, content: [{ type: 'text', text: error instanceof ApiError && error.status < 500
+        const code = error instanceof ApiError && error.code ? error.code : 'POINTS_SETUP_ACTION_FAILED';
+        return { isError: true, structuredContent: { code }, content: [{ type: 'text', text: error instanceof ApiError && error.status < 500
           ? error.message : 'ShelfMerch could not complete this step. Try reopening the setup.' }] };
       }
     });

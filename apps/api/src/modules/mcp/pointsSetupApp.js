@@ -27,15 +27,21 @@ function startPointsSetup() {
     });
   }
   function unwrap(result) {
-    return result?.mcp_tool_result ?? result?.call_tool_result ?? result?.result ?? result;
+    while (result && !result.structuredContent && !result.content && !result.isError &&
+      (result.mcp_tool_result || result.call_tool_result || result.result)) {
+      result = result.mcp_tool_result ?? result.call_tool_result ?? result.result;
+    }
+    return result;
   }
   async function tool(name, args) {
     const response = typeof bridge?.callTool === 'function'
       ? await withTimeout(bridge.callTool(name, args), 60000)
       : await rpc('tools/call', { name, arguments: args });
     const result = unwrap(response);
-    if (result?.isError || !result?._meta?.setupResult) throw new Error(result?.content?.[0]?.text || 'ShelfMerch could not complete this step.');
-    return result._meta.setupResult;
+    if (result?.isError) throw new Error(result.content?.[0]?.text || 'ShelfMerch could not complete this step.');
+    const payload = args.action === 'configure' ? result?.structuredContent : result?._meta?.setupResult;
+    if (!payload) throw new Error('ChatGPT did not return the ShelfMerch response. Reopen the setup to check your progress.');
+    return payload;
   }
   const action = (action, args = {}) => tool('campaigns_points_setup_action', { setupId: setup.setupId, action, ...args });
   function safe(fn) {
@@ -149,13 +155,28 @@ function startPointsSetup() {
     selected = new Set(data.recipientIds);
     by('name').value = data.name;
     for (const shop of data.shops) {
-      const item = document.createElement('option');
+      const row = document.createElement('label');
+      row.className = 'store-row';
+      const item = document.createElement('input');
+      item.type = 'radio';
+      item.name = 'store';
+      item.required = true;
       item.value = shop.id;
+      item.checked = shop.id === data.shopId;
       item.dataset.currency = shop.currencyMode;
-      item.textContent = shop.name + ' · ' + (shop.currencyMode === 'points' ? 'Points' : 'INR Credits');
-      by('store').append(item);
+      const details = document.createElement('span');
+      const title = document.createElement('strong');
+      title.textContent = shop.name;
+      const summary = document.createElement('small');
+      const count = shop.activeProductCount;
+      summary.textContent = (shop.currencyMode === 'points' ? 'Points' : 'INR Credits') +
+        ' · ' + (count === 0 ? 'No active products' : count + (count === 1 ? ' active product' : ' active products'));
+      details.append(title, summary);
+      row.append(item, details);
+      by('store').append(row);
     }
-    by('store').value = data.shopId;
+    by('no-stores').hidden = !!data.shops.length;
+    by('configure-continue').disabled = !data.shops.length;
     if (data.sendReview?.preview) {
       page = data.page;
       by('amount').value = data.amount;
@@ -166,8 +187,10 @@ function startPointsSetup() {
     } else if (data.name && data.shopId) showDirectory(data.page);
     else screen('configuration');
   }
+  const selectedStore = () => by('store').querySelector('input:checked');
   by('store').onchange = () => {
-    by('currency-note').hidden = by('store').selectedOptions[0]?.dataset.currency !== 'inr';
+    by('currency-note').hidden = selectedStore()?.dataset.currency !== 'inr';
+    by('acknowledge').required = !by('currency-note').hidden;
     by('acknowledge').checked = false;
   };
   by('edit-setup').onclick = () => {
@@ -178,9 +201,10 @@ function startPointsSetup() {
     event.preventDefault();
     void safe(async () => {
       Object.assign(setup, await action('configure', {
-        name: by('name').value.trim(), shopId: by('store').value, acknowledgeCredits: by('acknowledge').checked,
+        name: by('name').value.trim(), shopId: selectedStore()?.value, acknowledgeCredits: by('acknowledge').checked,
       }));
-      await search(1);
+      selected = new Set(setup.recipientIds);
+      showDirectory(setup.page);
     })();
   };
   by('options').append(
@@ -402,7 +426,10 @@ export function readPointsSetupApp() {
 <style>
 :root{color-scheme:dark}body{box-sizing:border-box;margin:0;padding:clamp(16px,4vw,24px);font:14px/1.5 system-ui,sans-serif;background:var(--color-background-primary,#171717);color:var(--color-text-primary,#f4f4f4)}
 [hidden]{display:none!important}h2{font-size:19px;line-height:1.35;margin:0 0 8px}p{margin:5px 0 12px}small{display:block;color:#bdbdbd;margin-top:3px}button,input,select{font:inherit;color:inherit}input:not([type=checkbox]),select,button{padding:8px 12px;border:1px solid #535353;border-radius:10px;background:#262626;max-width:100%;box-sizing:border-box}button{cursor:pointer}button:disabled{opacity:.55;cursor:default}button:focus-visible,a:focus-visible{outline:2px solid #b3d1ff;outline-offset:2px}.option{display:block;width:100%;text-align:left;padding:13px 16px;margin:8px 0}.group,form,.employee{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.employee{margin:8px 0}.employee input{flex:1 1 125px;min-width:0}.primary{background:#f1f1f1;color:#171717;font-weight:600}.list{padding:8px 0}.list label{display:flex;align-items:center;gap:8px;padding:5px 0}.muted{color:#bdbdbd}a{color:#b3d1ff}#status{overflow-wrap:anywhere}</style>
-<section id="configuration" hidden><h2>Set up Send Points</h2><form id="setup-form"><input id="name" placeholder="Campaign name" aria-label="Campaign name" maxlength="160" required><select id="store" aria-label="Store" required><option value="">Choose a store</option></select><label id="currency-note" hidden><input id="acknowledge" type="checkbox"> This store sends INR Credits. Continue with INR Credits.</label><button class="primary">Continue</button></form></section>
+<style>
+#setup-form{display:grid;gap:16px}#setup-form fieldset{padding:0;margin:0;border:0;min-width:0}#setup-form legend,#setup-form>label{font-weight:600}#store{display:grid;gap:8px;margin-top:8px}.store-row{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid #535353;border-radius:12px;cursor:pointer;min-width:0;overflow-wrap:anywhere}.store-row:has(input:checked){border-color:#b3d1ff;background:#262626}.store-row input{flex:none;accent-color:#b3d1ff}.store-row small{margin-top:2px}#name{width:100%;margin-top:6px}#configure-continue{width:100%}
+</style>
+<section id="configuration" hidden><h2>Set up Send Points</h2><form id="setup-form"><fieldset><legend>Select a store</legend><div id="store"></div><p id="no-stores" hidden>No live stores are available.</p></fieldset><label for="name">Campaign name<input id="name" placeholder="Enter a campaign name" maxlength="160" required></label><label id="currency-note" hidden><input id="acknowledge" type="checkbox"> This store sends INR Credits. Continue with INR Credits.</label><button class="primary" id="configure-continue">Continue</button></form></section>
 <section id="onboarding" hidden><h2>Add campaign recipients</h2><p id="onboarding-description">No employees found in your directory. Choose how you'd like to add them.</p><div id="options"></div><button id="onboarding-back">Back to recipients</button></section>
 <section id="manual" hidden><h2>Add employees</h2><form id="manual-form"><div id="entries"></div><button type="button" id="add-row">Add another</button><button class="primary">Review employees</button></form><div id="manual-review"></div><button data-onboarding-back>Back</button></section>
 <section id="import" hidden><h2>Import employees</h2><p>CSV, XLSX or XLS · Up to 5 MB and 1,000 rows</p><p><a id="template" download="contacts-import-template.csv">Download import template</a></p><form id="spreadsheet-form"><input id="spreadsheet" type="file" aria-label="Employee spreadsheet" accept=".csv,.xlsx,.xls" required><button type="button" id="spreadsheet-library" hidden>Choose spreadsheet</button><button class="primary" id="spreadsheet-submit" disabled>Review file</button></form><div id="spreadsheet-review"></div><p><a id="contacts-link" target="_blank" rel="noopener noreferrer" hidden>Open ShelfMerch Contacts</a></p><button id="refresh-import">Refresh recipients</button><button data-onboarding-back>Back</button></section>
