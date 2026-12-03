@@ -151,12 +151,12 @@ function toListedContacts(rows, employeesByKey, now) {
   return listed;
 }
 
-async function listContactsWithNames({ tenantId, names, now }) {
+async function listContactsWithNames({ tenantId, names, now, filter = {} }) {
   if (names !== null && !names.length) return [];
   const rows = await Contact.find({
     tenantId,
-    ...(names === null ? {} : departmentMatchFilter(names)),
-  }).sort({ name: 1 });
+    $and: [filter, names === null ? {} : departmentMatchFilter(names)],
+  }).sort({ name: 1, _id: 1 });
   const employeesByKey = await loadDirectoryEmployeesByIdentity({ tenantId, rows });
   return toListedContacts(rows, employeesByKey, now);
 }
@@ -183,13 +183,16 @@ function publicEmployee(row, { includeEmail }) {
 }
 
 /** Directory search for MCP. Uses the same visibility rules without manager backfill writes. */
-export async function searchContactsRead({ tenantId, user, query = {}, now = new Date() }) {
+export async function searchContactsRead({ tenantId, user, query = {}, now = new Date(), allowEmailSearch = false }) {
   const names = await managedEntityNamesForUserRead({ tenantId, user });
-  const visible = await listContactsWithNames({ tenantId, names, now });
   const nameQuery = String(query.query || '').trim().toLowerCase();
   const department = normalizeDept(query.department);
+  const needle = nameQuery ? new RegExp(escapeRegex(nameQuery), 'i') : null;
+  const filter = allowEmailSearch && needle ? { $or: [{ name: needle }, { email: needle }] } : {};
+  const visible = await listContactsWithNames({ tenantId, names, now, filter });
   const filtered = visible.filter((row) => {
-    if (nameQuery && !String(row.name || '').toLowerCase().includes(nameQuery)) return false;
+    if (nameQuery && !String(row.name || '').toLowerCase().includes(nameQuery) &&
+        !(allowEmailSearch && String(row.email || '').toLowerCase().includes(nameQuery))) return false;
     if (department && normalizeDept(row.department) !== department) return false;
     return true;
   });

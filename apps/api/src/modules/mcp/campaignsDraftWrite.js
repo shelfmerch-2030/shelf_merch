@@ -62,6 +62,7 @@ const draftSchema = z.object({
 
 export const CAMPAIGNS_PREPARE_POINTS_DRAFT_DESCRIPTION = [
   'Prepare a Send Points campaign draft without saving the campaign or its recipients.',
+  'For a new company-admin campaign in ChatGPT with interactive cards available, start with campaigns_open_points_setup.',
   'Use this for both dashboard entry points: a store already chosen, or a store the user picks from shops_list.',
   'Requires a shop and a campaign name. Recipients are optional until send.',
   'Company admins paying from their side pass walletId and omit entityId. The debit is the organization wallet unallocated balance. It does not reduce any department allocated budget. The campaign is still stored on the wallet spend entity the dashboard already uses (the oldest department on that wallet, or a default department created only when the draft is saved). Never pick Marketing, Sales, or another department to satisfy entityId.',

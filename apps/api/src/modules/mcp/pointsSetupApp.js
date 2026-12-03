@@ -1,0 +1,414 @@
+import { POINTS_SETUP_URI } from './pointsSetup.js';
+
+function startPointsSetup() {
+  const by = id => document.getElementById(id);
+  const bridge = window.openai;
+  let setup, page, selected = new Set(), busy = false;
+  const waiting = new Map();
+  let ordinal = 0;
+  async function withTimeout(promise, duration) {
+    let timeout;
+    try {
+      return await Promise.race([promise, new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('The request timed out. Try again.')), duration);
+      })]);
+    } finally { clearTimeout(timeout); }
+  }
+  function rpc(method, params) {
+    const id = ++ordinal;
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => { waiting.delete(id); reject(new Error('ShelfMerch did not respond. Try again.')); }, 60000);
+      waiting.set(id, message => {
+        clearTimeout(timeout);
+        if (message.error) reject(new Error('ShelfMerch could not complete this step.'));
+        else resolve(message.result);
+      });
+      parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+    });
+  }
+  function unwrap(result) {
+    return result?.mcp_tool_result ?? result?.call_tool_result ?? result?.result ?? result;
+  }
+  async function tool(name, args) {
+    const response = typeof bridge?.callTool === 'function'
+      ? await withTimeout(bridge.callTool(name, args), 60000)
+      : await rpc('tools/call', { name, arguments: args });
+    const result = unwrap(response);
+    if (result?.isError || !result?._meta?.setupResult) throw new Error(result?.content?.[0]?.text || 'ShelfMerch could not complete this step.');
+    return result._meta.setupResult;
+  }
+  const action = (action, args = {}) => tool('campaigns_points_setup_action', { setupId: setup.setupId, action, ...args });
+  function safe(fn) {
+    return async () => {
+      if (busy) return;
+      busy = true;
+      by('status').textContent = '';
+      try { await fn(); }
+      catch (error) { by('status').textContent = error.message; }
+      finally { busy = false; }
+    };
+  }
+  function button(label, fn) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.textContent = label;
+    el.onclick = safe(fn);
+    return el;
+  }
+  function line(text) {
+    const el = document.createElement('p');
+    el.textContent = text;
+    return el;
+  }
+  function option(label, hint, icon, fn) {
+    const el = button(icon + '  ' + label, fn);
+    el.className = 'option';
+    const detail = document.createElement('small');
+    detail.textContent = hint;
+    el.append(detail);
+    return el;
+  }
+  function screen(id) {
+    for (const el of document.querySelectorAll('section')) el.hidden = el.id !== id;
+  }
+  function onboarding() {
+    screen('onboarding');
+    by('onboarding-back').hidden = !setup.page.pagination.total;
+    by('onboarding-description').hidden = !!setup.page.pagination.total;
+  }
+  function showDirectory(next) {
+    page = next;
+    if (!page.pagination.total && !by('search').value && !by('department').value) return onboarding();
+    screen('recipients');
+    const list = by('employees');
+    list.replaceChildren();
+    for (const item of page.items) {
+      const label = document.createElement('label');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = selected.has(item.id);
+      checkbox.onchange = safe(async () => {
+        const ids = new Set(selected);
+        if (checkbox.checked) ids.add(item.id);
+        else ids.delete(item.id);
+        try { selected = new Set((await action('selection', { ids: [...ids] })).recipientIds); }
+        finally { showDirectory(page); }
+      });
+      label.append(checkbox, document.createTextNode(item.name + (item.department ? ' · ' + item.department : '')));
+      list.append(label);
+    }
+    by('count').textContent = selected.size + ' selected';
+    by('previous').disabled = page.pagination.page <= 1;
+    by('next').disabled = page.pagination.page >= page.pagination.totalPages;
+    by('allocation-next').disabled = selected.size === 0;
+  }
+  async function search(number) {
+    const updated = await action('directory', { page: number, query: by('search').value.trim(), department: by('department').value.trim() });
+    selected = new Set(updated.recipientIds);
+    if (!by('search').value && !by('department').value) setup.page = updated.page;
+    showDirectory(updated.page);
+  }
+  function addRow() {
+    const row = document.createElement('div');
+    row.className = 'employee';
+    for (const [field, label] of [['name', 'Full name'], ['email', 'Work email'], ['department', 'Department'], ['phone', 'Phone']]) {
+      const input = document.createElement('input');
+      input.name = field;
+      input.placeholder = label;
+      input.setAttribute('aria-label', label);
+      input.required = field === 'name' || field === 'email';
+      input.type = field === 'email' ? 'email' : field === 'phone' ? 'tel' : 'text';
+      input.maxLength = field === 'email' ? 200 : field === 'phone' ? 40 : 120;
+      row.append(input);
+    }
+    row.append(button('Remove', () => {
+      if (by('entries').children.length > 1) {
+        row.remove();
+        by('manual-review').replaceChildren();
+      }
+    }));
+    by('entries').append(row);
+  }
+  function displayEmployeeReview(review, output) {
+    output.replaceChildren(line(review.newContacts + ' new · ' + review.invalid + ' invalid · ' + review.duplicates + ' duplicate'));
+    for (const error of review.errors) output.append(line('Row ' + error.row + ' — ' + error.message));
+    if (review.confirmationId) output.append(button('Confirm and add employees', async () => {
+      const result = await action('saveEmployees', { confirmationId: review.confirmationId });
+      setup.page = result.page;
+      selected = new Set(result.recipientIds);
+      showDirectory(result.page);
+      by('status').textContent = result.result.added + ' added · ' + result.result.skipped + ' skipped';
+    }));
+  }
+  function boot(result) {
+    const envelope = unwrap(result);
+    const data = envelope?._meta?.setup ?? envelope?.setup;
+    if (!data?.setupId || setup) return;
+    setup = data;
+    by('contacts-link').href = data.contactsUrl;
+    selected = new Set(data.recipientIds);
+    by('name').value = data.name;
+    for (const shop of data.shops) {
+      const item = document.createElement('option');
+      item.value = shop.id;
+      item.dataset.currency = shop.currencyMode;
+      item.textContent = shop.name + ' · ' + (shop.currencyMode === 'points' ? 'Points' : 'INR Credits');
+      by('store').append(item);
+    }
+    by('store').value = data.shopId;
+    if (data.sendReview?.preview) {
+      page = data.page;
+      by('amount').value = data.amount;
+      by('allocation-form').hidden = data.sendStarted;
+      by('recipient-back').hidden = data.sendStarted;
+      screen('allocation');
+      displaySendReview(data.sendReview);
+    } else if (data.name && data.shopId) showDirectory(data.page);
+    else screen('configuration');
+  }
+  by('store').onchange = () => {
+    by('currency-note').hidden = by('store').selectedOptions[0]?.dataset.currency !== 'inr';
+    by('acknowledge').checked = false;
+  };
+  by('edit-setup').onclick = () => {
+    by('store').onchange();
+    screen('configuration');
+  };
+  by('setup-form').onsubmit = event => {
+    event.preventDefault();
+    void safe(async () => {
+      Object.assign(setup, await action('configure', {
+        name: by('name').value.trim(), shopId: by('store').value, acknowledgeCredits: by('acknowledge').checked,
+      }));
+      await search(1);
+    })();
+  };
+  by('options').append(
+    option('Import employees', 'Upload CSV, XLSX or XLS to add employees in bulk.', '↑', () => screen('import')),
+    option('Connect HRMS', 'Connect your HR platform and sync your employee directory.', '↔', async () => { screen('hrms'); await showHris(); }),
+    option('Add manually', 'Add one or multiple employees.', '+', () => {
+      if (!by('entries').children.length) addRow();
+      by('manual-review').replaceChildren();
+      screen('manual');
+    }),
+  );
+  by('add-row').onclick = () => {
+    if (by('entries').children.length < 100) addRow();
+    by('manual-review').replaceChildren();
+  };
+  by('manual-form').oninput = () => by('manual-review').replaceChildren();
+  by('manual-form').onsubmit = event => {
+    event.preventDefault();
+    void safe(async () => {
+      const rows = Array.from(by('entries').children, row => Object.fromEntries(
+        Array.from(row.querySelectorAll('input'), input => [input.name, input.value]),
+      ));
+      displayEmployeeReview(await action('reviewEmployees', { rows }), by('manual-review'));
+    })();
+  };
+  by('search-form').onsubmit = event => { event.preventDefault(); void safe(() => search(1))(); };
+  by('previous').onclick = safe(() => search(page.pagination.page - 1));
+  by('next').onclick = safe(() => search(page.pagination.page + 1));
+  by('all').onclick = safe(async () => {
+    selected = new Set((await action('selection', { all: true })).recipientIds);
+    showDirectory(page);
+  });
+  by('clear').onclick = safe(async () => {
+    selected = new Set((await action('selection', { ids: [] })).recipientIds);
+    showDirectory(page);
+  });
+  by('add-employees').onclick = onboarding;
+  by('onboarding-back').onclick = safe(() => search(1));
+  for (const item of document.querySelectorAll('[data-onboarding-back]')) item.onclick = onboarding;
+  by('allocation-next').onclick = safe(async () => {
+    const { wallets } = await action('wallets');
+    const previous = by('wallet').value;
+    by('wallet').replaceChildren(new Option('Choose a budget', ''), ...wallets.map(wallet =>
+      new Option(wallet.name + ' (' + wallet.currency + ')', wallet.id)));
+    if (wallets.some(wallet => wallet.id === previous)) by('wallet').value = previous;
+    by('allocation-label').textContent = setup.currency === 'points' ? 'Points per recipient' : 'INR Credits per recipient';
+    screen('allocation');
+  });
+  by('allocation-form').oninput = () => by('send-preview').replaceChildren();
+  by('recipient-back').onclick = () => showDirectory(page);
+  by('allocation-form').onsubmit = event => {
+    event.preventDefault();
+    void safe(async () => {
+      const review = await action('reviewSend', { walletId: by('wallet').value.trim(), amount: Number(by('amount').value) });
+      displaySendReview(review);
+    })();
+  };
+  function displaySendReview(review) {
+      const preview = review.preview;
+      const details = by('send-preview');
+      const wallet = preview.walletImpact;
+      details.replaceChildren(
+        line(preview.name + ' · ' + setup.shops.find(shop => shop.id === setup.shopId)?.name),
+        line(preview.recipientCount + ' recipients · ' + by('amount').value + ' ' + (setup.currency === 'points' ? 'Points' : 'INR Credits') + ' each'),
+        line('Required ₹' + preview.totalBudget + ' · Available ₹' + wallet.unallocatedBefore + ' · Remaining ₹' + wallet.unallocatedAfter),
+      );
+      const people = document.createElement('details');
+      const title = document.createElement('summary');
+      title.textContent = 'Review recipients';
+      people.append(title, ...preview.recipientIdentities.map(person => line(person.name + ' · ' + person.email)));
+      details.append(people, button('Confirm and send', async () => {
+        const outcome = await action('send', { confirmationId: review.confirmationId });
+        by('allocation-form').hidden = true;
+        by('recipient-back').hidden = true;
+        details.replaceChildren(line('Campaign ' + outcome.campaignId),
+          line('Status: ' + outcome.status),
+          line(outcome.invitationsAcknowledged + ' invitations acknowledged'),
+          line('Available budget: ' + outcome.unallocatedAmount));
+      }));
+  }
+
+  const template = 'First Name,Last Name,Email,Phone,Role,Department,Employee Code,Address,City,State,PIN Code,Country\n';
+  by('template').href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(template);
+  let libraryFile;
+  if (typeof bridge?.uploadFile !== 'function' && typeof bridge?.selectFiles === 'function' &&
+      typeof bridge?.getFileDownloadUrl === 'function') {
+    by('spreadsheet').hidden = true;
+    by('spreadsheet').required = false;
+    by('spreadsheet-library').hidden = false;
+    by('spreadsheet-library').onclick = safe(async () => {
+      const files = await withTimeout(bridge.selectFiles(), 60000);
+      if (!files?.length) return;
+      if (files.length !== 1) throw new Error('Choose one spreadsheet.');
+      libraryFile = files[0];
+      by('spreadsheet-library').textContent = libraryFile.fileName || 'Spreadsheet selected';
+      by('spreadsheet-review').replaceChildren();
+      by('spreadsheet-submit').disabled = !libraryFile.fileId;
+    });
+  }
+  by('spreadsheet').onchange = () => {
+    by('spreadsheet-review').replaceChildren();
+    by('contacts-link').hidden = true;
+    by('spreadsheet-submit').disabled = !by('spreadsheet').files.length;
+  };
+  by('spreadsheet-form').onsubmit = event => {
+    event.preventDefault();
+    void safe(async () => {
+      const file = by('spreadsheet').files[0];
+      const name = libraryFile?.fileName ?? file?.name;
+      const type = libraryFile?.mimeType ?? file?.type;
+      if (!/\.(csv|xlsx|xls)$/i.test(name || '') || (file && (file.size > 5 * 1024 * 1024 || !file.size))) {
+        throw new Error('Choose a CSV, XLSX, or XLS file up to 5 MB.');
+      }
+      if ((!libraryFile?.fileId && !bridge?.uploadFile) || !bridge?.getFileDownloadUrl) {
+        by('contacts-link').hidden = false;
+        throw new Error('File upload is unavailable in this ChatGPT session.');
+      }
+      by('status').textContent = 'Reading spreadsheet…';
+      let fileId, downloadUrl;
+      try {
+        fileId = libraryFile?.fileId ?? (await withTimeout(bridge.uploadFile(file), 60000)).fileId;
+        ({ downloadUrl } = await withTimeout(bridge.getFileDownloadUrl({ fileId }), 12000));
+      } catch {
+        by('contacts-link').hidden = false;
+        throw new Error('ChatGPT could not transfer this spreadsheet. Try again or import from Contacts in ShelfMerch.');
+      }
+      const review = await tool('campaigns_points_setup_import', { setupId: setup.setupId,
+        file: { download_url: downloadUrl, file_id: fileId, file_name: name, mime_type: type || undefined } });
+      by('status').textContent = '';
+      displayEmployeeReview(review, by('spreadsheet-review'));
+    })();
+  };
+  by('refresh-import').onclick = safe(() => search(1));
+
+  async function showHris(result) {
+    result ||= await action('hris');
+    const container = by('hris-content');
+    container.replaceChildren();
+    if (!result.providers.length) container.append(line('No HRMS providers are available for this workspace.'));
+    if (result.handoff) {
+      if (result.url) {
+        const link = document.createElement('a');
+        link.href = result.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Continue authorization in ShelfMerch';
+        link.onclick = event => {
+          if (typeof bridge?.openExternal === 'function') {
+            event.preventDefault();
+            bridge.openExternal({ href: result.url });
+          }
+        };
+        container.append(link);
+      }
+      container.append(button('Verify connection', async () => {
+        const verified = await action('checkHris');
+        await showHris(verified);
+        if (verified.handoff) by('status').textContent = 'Complete authorization in ShelfMerch, then verify again.';
+      }), button('Cancel connection', async () => showHris(await action('cancelHris'))));
+    }
+    for (const provider of result.providers) {
+      const connected = provider.status === 'connected';
+      const detail = [provider.status.replaceAll('_', ' '), provider.lastSync && 'Last sync ' + new Date(provider.lastSync).toLocaleString(),
+        provider.syncStatus && provider.syncStatus !== 'idle' && provider.syncStatus.replaceAll('_', ' ')].filter(Boolean).join(' · ');
+      container.append(line(provider.name + ' · ' + detail));
+      container.append(connected
+        ? button('Sync employees', async () => {
+          const sync = await action('syncHris', { provider: provider.provider });
+          if (sync.page) {
+            setup.page = sync.page;
+            showDirectory(sync.page);
+          } else {
+            await showHris(sync);
+            by('status').textContent = 'Syncing employees…';
+            for (let attempt = 0; attempt < 3; attempt++) {
+              await new Promise(resolve => setTimeout(resolve, 2000));
+              const read = await action('hris');
+              const current = read.providers.find(item => item.provider === provider.provider);
+              if (current?.syncStatus === 'failed') {
+                await showHris(read);
+                throw new Error('Employee sync failed. Try again or check the connection in ShelfMerch.');
+              }
+              if (current?.syncStatus === 'success' && current.lastSync !== provider.lastSync) {
+                await search(1);
+                by('status').textContent = 'Employee directory updated.';
+                return;
+              }
+            }
+            by('status').textContent = 'Sync requested. Refresh to see its status.';
+          }
+        })
+        : button('Connect ' + provider.name, async () => showHris(await action('connectHris', { provider: provider.provider }))));
+    }
+    container.append(button('Refresh sync status', () => showHris()), button('Refresh recipients', () => search(1)));
+  }
+  window.addEventListener('message', event => {
+    if (event.source !== parent || event.data?.jsonrpc !== '2.0') return;
+    const handler = waiting.get(event.data.id);
+    if (handler) {
+      waiting.delete(event.data.id);
+      handler(event.data);
+    } else if (event.data.method === 'ui/notifications/tool-result') boot(event.data.params);
+  });
+  rpc('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'shelfmerch-points-setup', version: '1.0.0' }, appCapabilities: {} })
+    .then(() => parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized' }, '*')).catch(() => {});
+  boot(bridge?.toolResponseMetadata);
+  window.addEventListener('openai:set_globals', event => boot(event.detail?.globals?.toolResponseMetadata));
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => {
+    const height = Math.ceil(document.body.getBoundingClientRect().height);
+    bridge?.notifyIntrinsicHeight?.(height);
+    parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height, width: document.body.clientWidth } }, '*');
+  }).observe(document.body);
+}
+
+export function readPointsSetupApp() {
+  return { contents: [{ uri: POINTS_SETUP_URI, mimeType: 'text/html;profile=mcp-app',
+    _meta: { ui: { prefersBorder: true } },
+    text: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark}body{box-sizing:border-box;margin:0;padding:clamp(16px,4vw,24px);font:14px/1.5 system-ui,sans-serif;background:var(--color-background-primary,#171717);color:var(--color-text-primary,#f4f4f4)}
+[hidden]{display:none!important}h2{font-size:19px;line-height:1.35;margin:0 0 8px}p{margin:5px 0 12px}small{display:block;color:#bdbdbd;margin-top:3px}button,input,select{font:inherit;color:inherit}input:not([type=checkbox]),select,button{padding:8px 12px;border:1px solid #535353;border-radius:10px;background:#262626;max-width:100%;box-sizing:border-box}button{cursor:pointer}button:disabled{opacity:.55;cursor:default}button:focus-visible,a:focus-visible{outline:2px solid #b3d1ff;outline-offset:2px}.option{display:block;width:100%;text-align:left;padding:13px 16px;margin:8px 0}.group,form,.employee{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.employee{margin:8px 0}.employee input{flex:1 1 125px;min-width:0}.primary{background:#f1f1f1;color:#171717;font-weight:600}.list{padding:8px 0}.list label{display:flex;align-items:center;gap:8px;padding:5px 0}.muted{color:#bdbdbd}a{color:#b3d1ff}#status{overflow-wrap:anywhere}</style>
+<section id="configuration" hidden><h2>Set up Send Points</h2><form id="setup-form"><input id="name" placeholder="Campaign name" aria-label="Campaign name" maxlength="160" required><select id="store" aria-label="Store" required><option value="">Choose a store</option></select><label id="currency-note" hidden><input id="acknowledge" type="checkbox"> This store sends INR Credits. Continue with INR Credits.</label><button class="primary">Continue</button></form></section>
+<section id="onboarding" hidden><h2>Add campaign recipients</h2><p id="onboarding-description">No employees found in your directory. Choose how you'd like to add them.</p><div id="options"></div><button id="onboarding-back">Back to recipients</button></section>
+<section id="manual" hidden><h2>Add employees</h2><form id="manual-form"><div id="entries"></div><button type="button" id="add-row">Add another</button><button class="primary">Review employees</button></form><div id="manual-review"></div><button data-onboarding-back>Back</button></section>
+<section id="import" hidden><h2>Import employees</h2><p>CSV, XLSX or XLS · Up to 5 MB and 1,000 rows</p><p><a id="template" download="contacts-import-template.csv">Download import template</a></p><form id="spreadsheet-form"><input id="spreadsheet" type="file" aria-label="Employee spreadsheet" accept=".csv,.xlsx,.xls" required><button type="button" id="spreadsheet-library" hidden>Choose spreadsheet</button><button class="primary" id="spreadsheet-submit" disabled>Review file</button></form><div id="spreadsheet-review"></div><p><a id="contacts-link" target="_blank" rel="noopener noreferrer" hidden>Open ShelfMerch Contacts</a></p><button id="refresh-import">Refresh recipients</button><button data-onboarding-back>Back</button></section>
+<section id="hrms" hidden><h2>Connect HRMS</h2><div id="hris-content"></div><button data-onboarding-back>Back</button></section>
+<section id="recipients" hidden><h2>Select recipients</h2><form id="search-form"><input id="search" aria-label="Search by name or email" placeholder="Name or email" maxlength="80"><input id="department" aria-label="Department" placeholder="Department" maxlength="120"><button>Search</button></form><div class="list" id="employees"></div><div class="group"><button id="previous">Previous</button><button id="next">Next</button><span id="count"></span><button id="all">Select all eligible</button><button id="clear">Clear</button></div><p></p><div class="group"><button id="add-employees">Add employees</button><button id="edit-setup">Edit campaign details</button><button class="primary" id="allocation-next">Continue</button></div></section>
+<section id="allocation" hidden><h2>Set rewards</h2><form id="allocation-form"><select id="wallet" aria-label="Organisation budget" required></select><label id="allocation-label" for="amount"></label><input id="amount" type="number" min="1" step="1" required><button class="primary">Review campaign</button></form><div id="send-preview"></div><button id="recipient-back">Back to recipients</button></section>
+<p role="status" id="status"></p><script>(${startPointsSetup.toString()})();</script>`,
+  }] };
+}
