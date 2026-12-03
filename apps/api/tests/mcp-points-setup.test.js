@@ -117,6 +117,105 @@ describe('MCP Send Points employee onboarding', () => {
     }
   });
 
+  it('uses the replacement setup on Continue when the first setup is no longer available', async () => {
+    const { ctx, tenant } = await company();
+    const shop = await makeShop(tenant, { currencyMode: 'points' });
+    const stale = await openPointsSetup(ctx);
+    const fresh = await openPointsSetup(ctx);
+    const owner = { tenantId: tenant._id, userId: ctx.authInfo.extra.userId };
+    const persisted = await McpPointsSetup.findOne({ ...owner, _id: fresh.setupId });
+    expect(persisted.expiresAt.getTime()).toBeGreaterThan(Date.now());
+    await McpPointsSetup.deleteOne({ ...owner, _id: stale.setupId });
+    const configure = { action: 'configure', name: 'Employee rewards', shopId: String(shop._id) };
+    const { user: otherAdmin } = await makeUser(tenant, 'company_admin');
+    const otherCtx = { authInfo: { ...ctx.authInfo, extra: { ...ctx.authInfo.extra, userId: String(otherAdmin._id) } } };
+    await expect(pointsSetupAction(otherCtx, { ...configure, setupId: fresh.setupId })).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    await expect(pointsSetupAction(ctx, { ...configure, setupId: stale.setupId })).rejects.toMatchObject({
+      code: 'NOT_FOUND', message: 'This campaign setup is unavailable or expired.',
+    });
+    const window = new Window({ url: 'https://widget.example.test' });
+    Object.defineProperty(window, 'parent', { value: { postMessage() {} } });
+    const callTool = vi.fn(async (_name, args) => ({ structuredContent: await pointsSetupAction(ctx, args) }));
+    window.openai = { toolResponseMetadata: { setup: stale }, callTool };
+    try {
+      window.document.write(readPointsSetupApp().contents[0].text);
+      window.eval(window.document.querySelector('script').textContent);
+      const by = id => window.document.getElementById(id);
+      const initialize = (setup, setupId = setup.setupId) => window.dispatchEvent(new window.CustomEvent('openai:set_globals', {
+        detail: { globals: { toolResponseMetadata: { setup }, toolOutput: { setupId } } },
+      }));
+      initialize(fresh);
+      initialize(stale, fresh.setupId);
+      expect(by('store').querySelectorAll('input')).toHaveLength(1);
+      by('store').querySelector('input').checked = true;
+      by('name').value = configure.name;
+      initialize(fresh);
+      // An internally consistent replay from the old call must leave Step 1 intact.
+      initialize(stale);
+      by('setup-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+      await vi.waitFor(() => expect(by('onboarding').hidden, by('status').textContent).toBe(false));
+      expect(callTool).toHaveBeenCalledExactlyOnceWith('campaigns_points_setup_action', {
+        ...configure, setupId: fresh.setupId, acknowledgeCredits: false,
+      });
+      expect(await openPointsSetup(ctx, { setupId: fresh.setupId })).toMatchObject({
+        name: configure.name, shopId: configure.shopId, currency: 'points',
+      });
+    } finally {
+      await window.happyDOM.abort();
+    }
+  });
+
+  it('offers an explicit restart after reconnecting to a different workspace', async () => {
+    const original = await company();
+    const current = await company();
+    const oldShop = await makeShop(original.tenant, { name: 'Old workspace store' });
+    await makeShop(current.tenant, { name: 'Current workspace store' });
+    const stale = await openPointsSetup(original.ctx);
+    let replacementId;
+    const window = new Window({ url: 'https://widget.example.test' });
+    Object.defineProperty(window, 'parent', { value: { postMessage() {} } });
+    const callTool = vi.fn(async (name, args) => {
+      if (name === 'campaigns_open_points_setup') {
+        const setup = await openPointsSetup(current.ctx, args);
+        replacementId = setup.setupId;
+        return { structuredContent: { setupId: setup.setupId }, _meta: { setup } };
+      }
+      try {
+        return { structuredContent: await pointsSetupAction(current.ctx, args) };
+      } catch (error) {
+        return { isError: true, structuredContent: { code: error.code }, content: [{ text: error.message }] };
+      }
+    });
+    window.openai = { toolResponseMetadata: { setup: stale }, callTool };
+    try {
+      window.document.write(readPointsSetupApp().contents[0].text);
+      window.eval(window.document.querySelector('script').textContent);
+      const by = id => window.document.getElementById(id);
+      const oldRadio = by('store').querySelector('input');
+      expect(oldRadio.value).toBe(String(oldShop._id));
+      oldRadio.checked = true;
+      by('name').value = 'Old workspace campaign';
+      by('setup-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+      await vi.waitFor(() => expect(by('restart-setup').hidden).toBe(false));
+      expect(by('status').textContent).toBe('This setup is no longer available. Start a new setup in your connected workspace.');
+      expect(callTool).toHaveBeenCalledTimes(1);
+      by('restart-setup').click();
+      await vi.waitFor(() => expect(by('store').textContent).toContain('Current workspace store'));
+      expect(callTool).toHaveBeenLastCalledWith('campaigns_open_points_setup', {});
+      expect(replacementId).not.toBe(stale.setupId);
+      expect(await McpPointsSetup.findOne({
+        tenantId: current.tenant._id, userId: current.ctx.authInfo.extra.userId, _id: replacementId,
+      }).lean()).toMatchObject({ name: '', shopId: '', recipientIds: [] });
+      expect(by('name').value).toBe('');
+      expect(by('store').querySelector('input:checked')).toBeNull();
+      expect(by('restart-setup').hidden).toBe(true);
+    } finally {
+      await window.happyDOM.abort();
+    }
+  });
+
   it('offers three onboarding options for an empty directory and requires confirmation to create contacts', async () => {
     const { ctx, tenant } = await company();
     const { setupId, page } = await openPointsSetup(ctx);

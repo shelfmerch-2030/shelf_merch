@@ -284,17 +284,18 @@ function expectRedacted(payload, { allowEmail = false } = {}) {
 }
 
 describe('employee read tools', () => {
-  it('advertises the v3 Send Points widget and serves the diagnostic script at all three resource URIs', async () => {
+  it('advertises the v5 Send Points widget and serves the current script at the legacy URIs', async () => {
     const { tenant, admin, password } = await seedDirectory();
     admin.token = await login(`admin-${tenant.slug}@test.io`, password);
     const token = await issueOauth(tenant, admin, 'catalog:read employees:read campaigns:draft');
     const uriFor = version => `ui://shelfmerch/points-setup-v${version}.html`;
     const tools = rpcBody(await mcpRequest(token, 'tools/list')).result.tools;
     const setup = tools.find(tool => tool.name === 'campaigns_open_points_setup');
-    expect(setup._meta.ui.resourceUri).toBe(uriFor(3));
-    expect(setup._meta['openai/outputTemplate']).toBe(uriFor(3));
+    expect(setup._meta.ui.resourceUri).toBe(uriFor(5));
+    expect(setup._meta['openai/outputTemplate']).toBe(uriFor(5));
+    expect(setup._meta['openai/widgetAccessible']).toBe(true);
     const resources = rpcBody(await mcpRequest(token, 'resources/list')).result.resources;
-    const uris = [3, 2, 1].map(uriFor);
+    const uris = [5, 4, 3, 2, 1].map(uriFor);
     expect(resources.map(resource => resource.uri)).toEqual(expect.arrayContaining(uris));
     const html = [];
     for (const uri of uris) {
@@ -323,6 +324,36 @@ describe('employee read tools', () => {
       setupId, name: 'Rewards', shopId: String(shop._id), currency: 'inr', recipientIds: [],
     });
     expect(configured.structuredContent).not.toHaveProperty('page');
+  });
+
+  it('resumes a setup across OAuth reauthorization in the same workspace and denies it in another workspace', async () => {
+    const { tenant, other, admin, password } = await seedDirectory();
+    admin.token = await login(`admin-${tenant.slug}@test.io`, password);
+    await RoleAssignment.create({ userId: admin.user._id, tenantId: other._id, role: 'company_admin', scopeType: 'tenant' });
+    const scope = 'catalog:read employees:read campaigns:draft';
+    const initialToken = await issueOauth(tenant, admin, scope);
+    const opened = await callTool(initialToken, 'campaigns_open_points_setup');
+    const { setupId } = opened.structuredContent;
+    const shop = await makeShop(tenant, { currencyMode: 'points' });
+    const configure = { setupId, action: 'configure', name: 'Rewards', shopId: String(shop._id) };
+    const reconnectedToken = await issueOauth(tenant, admin, scope);
+    expect(reconnectedToken).not.toBe(initialToken);
+    expect((await callTool(reconnectedToken, 'campaigns_points_setup_action', configure)).structuredContent).toMatchObject({
+      setupId, name: 'Rewards', shopId: String(shop._id), currency: 'points',
+    });
+    const otherToken = await issueOauth(other, admin, scope);
+    expect(await callTool(otherToken, 'campaigns_points_setup_action', configure)).toMatchObject({
+      isError: true, structuredContent: { code: 'ACTOR_INACTIVE' },
+    });
+    const otherAdmin = await makeUser(other, 'company_admin', 'tenant', { password });
+    otherAdmin.token = await login(otherAdmin.user.email, password);
+    const otherAdminToken = await issueOauth(other, otherAdmin, scope);
+    expect(await callTool(otherAdminToken, 'campaigns_points_setup_action', configure)).toMatchObject({
+      isError: true, structuredContent: { code: 'NOT_FOUND' },
+    });
+    const replacement = await callTool(otherAdminToken, 'campaigns_open_points_setup');
+    expect(replacement.structuredContent.setupId).not.toBe(setupId);
+    expect(replacement._meta.setup).toMatchObject({ name: '', shopId: '', recipientIds: [] });
   });
 
   it('keeps existing read grants off employee tools until employees:read is consented', async () => {

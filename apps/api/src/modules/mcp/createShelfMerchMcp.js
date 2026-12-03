@@ -508,7 +508,8 @@ export const shelfMerchMcpHandler = createMcpHandler(
       scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE), inputSchema: pointsSetupOpenSchema,
       outputSchema: z.object({ setupId: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-      _meta: { ...uploadAppToolMeta({ uri: POINTS_SETUP_URI }), securitySchemes: [{ type: 'oauth2', scopes: POINTS_SETUP_SCOPE }] },
+      _meta: { ...uploadAppToolMeta({ uri: POINTS_SETUP_URI }), 'openai/widgetAccessible': true,
+        securitySchemes: [{ type: 'oauth2', scopes: POINTS_SETUP_SCOPE }] },
     }, async (args, ctx) => {
       try {
         const setup = await openPointsSetup(ctx, args);

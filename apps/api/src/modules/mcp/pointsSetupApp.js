@@ -3,8 +3,9 @@ import { POINTS_SETUP_URI } from './pointsSetup.js';
 function startPointsSetup() {
   const by = id => document.getElementById(id);
   const bridge = window.openai;
-  let setup, page, selected = new Set(), busy = false;
+  let setup, page, selected = new Set(), busy = false, pendingSetup;
   const waiting = new Map();
+  const replacedSetupIds = new Set();
   let ordinal = 0;
   class BridgeTimeout extends Error {}
   async function withTimeout(promise, duration) {
@@ -54,12 +55,19 @@ function startPointsSetup() {
     }
     return result;
   }
-  async function tool(name, args) {
+  async function callTool(name, args) {
     const response = typeof bridge?.callTool === 'function'
       ? await withTimeout(bridge.callTool(name, args), 60000)
       : await rpc('tools/call', { name, arguments: args });
-    const result = unwrap(response);
-    if (result?.isError) throw new Error(result.content?.[0]?.text || 'ShelfMerch could not complete this step.');
+    return unwrap(response);
+  }
+  async function tool(name, args) {
+    const result = await callTool(name, args);
+    if (result?.isError) {
+      const error = new Error(result.content?.[0]?.text || 'ShelfMerch could not complete this step.');
+      error.code = result.structuredContent?.code;
+      throw error;
+    }
     const payload = args.action === 'configure' ? result?.structuredContent : result?._meta?.setupResult;
     if (!payload) throw new Error('ChatGPT did not return the ShelfMerch response. Reopen the setup to check your progress.');
     return payload;
@@ -72,7 +80,14 @@ function startPointsSetup() {
       by('status').textContent = '';
       try { await fn(); }
       catch (error) { by('status').textContent = error.message; }
-      finally { busy = false; }
+      finally {
+        busy = false;
+        if (pendingSetup) {
+          const result = pendingSetup;
+          pendingSetup = undefined;
+          boot(...result);
+        }
+      }
     };
   }
   function button(label, fn) {
@@ -167,14 +182,27 @@ function startPointsSetup() {
       by('status').textContent = result.result.added + ' added · ' + result.result.skipped + ' skipped';
     }));
   }
-  function boot(result) {
+  function boot(result, toolOutput) {
     const envelope = unwrap(result);
     const data = envelope?._meta?.setup ?? envelope?.setup;
-    if (!data?.setupId || setup) return;
+    const outputId = envelope?.structuredContent?.setupId ?? toolOutput?.setupId;
+    if (!data?.setupId || (outputId && outputId !== data.setupId) ||
+        data.setupId === setup?.setupId || replacedSetupIds.has(data.setupId)) return;
+    // A reused Step 1 frame can receive a newly opened setup while it still
+    // holds an older ID. Keep initialized onboarding and send steps intact.
+    if (setup && by('configuration').hidden) return;
+    if (busy) {
+      pendingSetup = [result, toolOutput];
+      return;
+    }
+    if (setup) replacedSetupIds.add(setup.setupId);
     setup = data;
+    by('status').textContent = '';
+    by('restart-setup').hidden = true;
     by('contacts-link').href = data.contactsUrl;
     selected = new Set(data.recipientIds);
     by('name').value = data.name;
+    by('store').replaceChildren();
     for (const shop of data.shops) {
       const row = document.createElement('label');
       row.className = 'store-row';
@@ -198,6 +226,7 @@ function startPointsSetup() {
     }
     by('no-stores').hidden = !!data.shops.length;
     by('configure-continue').disabled = !data.shops.length;
+    by('store').onchange();
     if (data.sendReview?.preview) {
       page = data.page;
       by('amount').value = data.amount;
@@ -221,13 +250,39 @@ function startPointsSetup() {
   by('setup-form').onsubmit = event => {
     event.preventDefault();
     void safe(async () => {
-      Object.assign(setup, await action('configure', {
-        name: by('name').value.trim(), shopId: selectedStore()?.value, acknowledgeCredits: by('acknowledge').checked,
-      }));
+      try {
+        Object.assign(setup, await action('configure', {
+          name: by('name').value.trim(), shopId: selectedStore()?.value, acknowledgeCredits: by('acknowledge').checked,
+        }));
+      } catch (error) {
+        if (error.code === 'ACTOR_INACTIVE' || error.code === 'FORBIDDEN') {
+          by('status').textContent = 'Reconnect to ShelfMerch as a company admin in this setup’s workspace, then try again.';
+          return;
+        }
+        if (error.code !== 'NOT_FOUND' &&
+            !/^(?:INVALID_ARGUMENT:\s*)?This campaign setup is unavailable or expired\.$/.test(error.message)) throw error;
+        by('configure-continue').disabled = true;
+        by('restart-setup').hidden = false;
+        by('status').textContent = 'This setup is no longer available. Start a new setup in your connected workspace.';
+        return;
+      }
       selected = new Set(setup.recipientIds);
       showDirectory(setup.page);
     })();
   };
+  by('restart-setup').onclick = safe(async () => {
+    let result;
+    try {
+      result = await callTool('campaigns_open_points_setup', {});
+    } catch {
+      // A host without widget tool access still supports opening a new card from chat.
+    }
+    if (result?.isError || !result?._meta?.setup?.setupId ||
+        result.structuredContent?.setupId !== result._meta.setup.setupId) {
+      throw new Error('Could not open a new setup here. Ask ChatGPT to open a new Send Points setup.');
+    }
+    boot(result);
+  });
   by('options').append(
     option('Import employees', 'Upload CSV, XLSX or XLS to add employees in bulk.', '↑', () => screen('import')),
     option('Connect HRMS', 'Connect your HR platform and sync your employee directory.', '↔', async () => { screen('hrms'); await showHris(); }),
@@ -444,8 +499,11 @@ function startPointsSetup() {
   });
   rpc('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'shelfmerch-points-setup', version: '1.0.0' }, appCapabilities: {} })
     .then(() => parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized' }, '*')).catch(() => {});
-  boot(bridge?.toolResponseMetadata);
-  window.addEventListener('openai:set_globals', event => boot(event.detail?.globals?.toolResponseMetadata));
+  boot(bridge?.toolResponseMetadata, bridge?.toolOutput);
+  window.addEventListener('openai:set_globals', event => {
+    const globals = event.detail?.globals;
+    boot(globals?.toolResponseMetadata, globals?.toolOutput);
+  });
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => {
     const height = Math.ceil(document.body.getBoundingClientRect().height);
     bridge?.notifyIntrinsicHeight?.(height);
@@ -463,7 +521,7 @@ export function readPointsSetupApp(uri = POINTS_SETUP_URI) {
 <style>
 #setup-form{display:grid;gap:16px}#setup-form fieldset{padding:0;margin:0;border:0;min-width:0}#setup-form legend,#setup-form>label{font-weight:600}#store{display:grid;gap:8px;margin-top:8px}.store-row{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid #535353;border-radius:12px;cursor:pointer;min-width:0;overflow-wrap:anywhere}.store-row:has(input:checked){border-color:#b3d1ff;background:#262626}.store-row input{flex:none;accent-color:#b3d1ff}.store-row small{margin-top:2px}#name{width:100%;margin-top:6px}#configure-continue{width:100%}
 </style>
-<section id="configuration" hidden><h2>Set up Send Points</h2><form id="setup-form"><fieldset><legend>Select a store</legend><div id="store"></div><p id="no-stores" hidden>No live stores are available.</p></fieldset><label for="name">Campaign name<input id="name" placeholder="Enter a campaign name" maxlength="160" required></label><label id="currency-note" hidden><input id="acknowledge" type="checkbox"> This store sends INR Credits. Continue with INR Credits.</label><button class="primary" id="configure-continue">Continue</button></form></section>
+<section id="configuration" hidden><h2>Set up Send Points</h2><form id="setup-form"><fieldset><legend>Select a store</legend><div id="store"></div><p id="no-stores" hidden>No live stores are available.</p></fieldset><label for="name">Campaign name<input id="name" placeholder="Enter a campaign name" maxlength="160" required></label><label id="currency-note" hidden><input id="acknowledge" type="checkbox"> This store sends INR Credits. Continue with INR Credits.</label><button class="primary" id="configure-continue">Continue</button></form><button type="button" id="restart-setup" hidden>Start a new setup</button></section>
 <section id="onboarding" hidden><h2>Add campaign recipients</h2><p id="onboarding-description">No employees found in your directory. Choose how you'd like to add them.</p><div id="options"></div><button id="onboarding-back">Back to recipients</button></section>
 <section id="manual" hidden><h2>Add employees</h2><form id="manual-form"><div id="entries"></div><button type="button" id="add-row">Add another</button><button class="primary">Review employees</button></form><div id="manual-review"></div><button data-onboarding-back>Back</button></section>
 <section id="import" hidden><h2>Import employees</h2><p>CSV, XLSX or XLS · Up to 5 MB and 1,000 rows</p><p><a id="template" download="contacts-import-template.csv">Download import template</a></p><form id="spreadsheet-form"><input id="spreadsheet" type="file" aria-label="Employee spreadsheet" accept=".csv,.xlsx,.xls" required><button type="button" id="spreadsheet-library" hidden>Choose spreadsheet</button><button class="primary" id="spreadsheet-submit" disabled>Review file</button></form><div id="spreadsheet-review"></div><p><a id="contacts-link" target="_blank" rel="noopener noreferrer" hidden>Open ShelfMerch Contacts</a></p><button id="refresh-import">Refresh recipients</button><button data-onboarding-back>Back</button></section>
