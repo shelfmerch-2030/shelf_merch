@@ -45,6 +45,7 @@ function mcpRequest(token, method, params = {}) {
     .set('MCP-Protocol-Version', PROTOCOL)
     .set('Mcp-Method', method);
   if (typeof params.name === 'string') req.set('Mcp-Name', params.name);
+  if (method === 'resources/read') req.set('Mcp-Name', params.uri);
   if (token) req.set(authHeader(token));
   return req.send({
     jsonrpc: '2.0',
@@ -283,6 +284,30 @@ function expectRedacted(payload, { allowEmail = false } = {}) {
 }
 
 describe('employee read tools', () => {
+  it('advertises the v3 Send Points widget and serves the diagnostic script at all three resource URIs', async () => {
+    const { tenant, admin, password } = await seedDirectory();
+    admin.token = await login(`admin-${tenant.slug}@test.io`, password);
+    const token = await issueOauth(tenant, admin, 'catalog:read employees:read campaigns:draft');
+    const uriFor = version => `ui://shelfmerch/points-setup-v${version}.html`;
+    const tools = rpcBody(await mcpRequest(token, 'tools/list')).result.tools;
+    const setup = tools.find(tool => tool.name === 'campaigns_open_points_setup');
+    expect(setup._meta.ui.resourceUri).toBe(uriFor(3));
+    expect(setup._meta['openai/outputTemplate']).toBe(uriFor(3));
+    const resources = rpcBody(await mcpRequest(token, 'resources/list')).result.resources;
+    const uris = [3, 2, 1].map(uriFor);
+    expect(resources.map(resource => resource.uri)).toEqual(expect.arrayContaining(uris));
+    const html = [];
+    for (const uri of uris) {
+      const read = await mcpRequest(token, 'resources/read', { uri });
+      expect(read.status).toBe(200);
+      const [widget] = rpcBody(read).result.contents;
+      expect(widget).toMatchObject({ uri, mimeType: 'text/html;profile=mcp-app' });
+      expect(widget.text).toContain('[ShelfMerch] Spreadsheet transfer');
+      html.push(widget.text);
+    }
+    expect(new Set(html).size).toBe(1);
+  });
+
   it('returns Step 1 setup on the MCP wire even when the host drops tool metadata', async () => {
     const { tenant, admin, password } = await seedDirectory();
     admin.token = await login(`admin-${tenant.slug}@test.io`, password);

@@ -453,8 +453,8 @@ function startPointsSetup() {
   }).observe(document.body);
 }
 
-export function readPointsSetupApp() {
-  return { contents: [{ uri: POINTS_SETUP_URI, mimeType: 'text/html;profile=mcp-app',
+export function readPointsSetupApp(uri = POINTS_SETUP_URI) {
+  return { contents: [{ uri, mimeType: 'text/html;profile=mcp-app',
     _meta: { ui: { prefersBorder: true } },
     text: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>

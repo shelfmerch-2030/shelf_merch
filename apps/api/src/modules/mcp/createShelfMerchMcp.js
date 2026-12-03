@@ -469,7 +469,7 @@ import { CHAT_UPLOADS, chatDownloadHostname, chatUploadError, chatUploadInput, c
 import { readChatUploadApp, uploadAppResourceMeta, uploadAppResult, uploadAppToolMeta } from './chatFileUploadApp.js';
 import { z } from 'zod';
 import { ApiError } from '../../utils/errors.js';
-import { POINTS_SETUP_URI, POINTS_SETUP_SCOPE, openPointsSetup, pointsSetupAction, pointsSetupActionSchema, pointsSetupFile, pointsSetupFileSchema, pointsSetupOpenSchema } from './pointsSetup.js';
+import { POINTS_SETUP_URI, POINTS_SETUP_LEGACY_URIS, POINTS_SETUP_SCOPE, openPointsSetup, pointsSetupAction, pointsSetupActionSchema, pointsSetupFile, pointsSetupFileSchema, pointsSetupOpenSchema } from './pointsSetup.js';
 import { readPointsSetupApp } from './pointsSetupApp.js';
 
 /**
@@ -496,18 +496,12 @@ export const shelfMerchMcpHandler = createMcpHandler(
         },
       },
     });
-    server.registerResource('points_setup', POINTS_SETUP_URI, {
-      title: 'Set up Send Points', mimeType: CATALOG_PRODUCT_CARD_MIME,
-      scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
-    }, async () => readPointsSetupApp());
-    server.registerResource('points_setup_legacy', 'ui://shelfmerch/points-setup-v1.html', {
-      title: 'Set up Send Points', mimeType: CATALOG_PRODUCT_CARD_MIME,
-      scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
-    }, async uri => {
-      const result = readPointsSetupApp();
-      result.contents[0].uri = uri.href;
-      return result;
-    });
+    for (const [index, uri] of [POINTS_SETUP_URI, ...POINTS_SETUP_LEGACY_URIS].entries()) {
+      server.registerResource(index === 0 ? 'points_setup' : `points_setup_legacy_${index}`, uri, {
+        title: 'Set up Send Points', mimeType: CATALOG_PRODUCT_CARD_MIME,
+        scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
+      }, async () => readPointsSetupApp(uri));
+    }
     server.registerTool('campaigns_open_points_setup', {
       title: 'Set up Send Points',
       description: 'Open the interactive Send Points setup for company administrators. Choose the store and campaign name, then onboard or select employees. If this conversation already has a setupId, pass it to resume. Opening the card does not create a campaign.',
