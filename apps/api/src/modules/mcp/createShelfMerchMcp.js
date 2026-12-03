@@ -467,6 +467,10 @@ import {
 
 import { CHAT_UPLOADS, chatDownloadHostname, chatUploadError, chatUploadInput, chatUploadOutput, chatUploadPrepareOutput, storeChatUpload } from './chatFileUpload.js';
 import { readChatUploadApp, uploadAppResourceMeta, uploadAppResult, uploadAppToolMeta } from './chatFileUploadApp.js';
+import { z } from 'zod';
+import { ApiError } from '../../utils/errors.js';
+import { POINTS_SETUP_URI, POINTS_SETUP_SCOPE, openPointsSetup, pointsSetupAction, pointsSetupActionSchema, pointsSetupFile, pointsSetupFileSchema, pointsSetupOpenSchema } from './pointsSetup.js';
+import { readPointsSetupApp } from './pointsSetupApp.js';
 
 /**
  * Stateless JSON handler. A fresh server is built per request and nothing is
@@ -491,6 +495,54 @@ export const shelfMerchMcpHandler = createMcpHandler(
           mimeTypes: [CATALOG_PRODUCT_CARD_MIME],
         },
       },
+    });
+    server.registerResource('points_setup', POINTS_SETUP_URI, {
+      title: 'Set up Send Points', mimeType: CATALOG_PRODUCT_CARD_MIME,
+      scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
+    }, async () => readPointsSetupApp());
+    server.registerTool('campaigns_open_points_setup', {
+      title: 'Set up Send Points',
+      description: 'Open the interactive Send Points setup for company administrators. Choose the store and campaign name, then onboard or select employees. If this conversation already has a setupId, pass it to resume. Opening the card does not create a campaign.',
+      scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE), inputSchema: pointsSetupOpenSchema,
+      outputSchema: z.object({ setupId: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      _meta: { ...uploadAppToolMeta({ uri: POINTS_SETUP_URI }), securitySchemes: [{ type: 'oauth2', scopes: POINTS_SETUP_SCOPE }] },
+    }, async (args, ctx) => {
+      try {
+        const setup = await openPointsSetup(ctx, args);
+        return { structuredContent: { setupId: setup.setupId }, _meta: { setup },
+          content: [{ type: 'text', text: 'Continue in the Send Points setup card.' }] };
+      } catch (error) {
+        return { isError: true, content: [{ type: 'text', text: error instanceof ApiError ? error.message : 'Could not open Send Points.' }] };
+      }
+    });
+    server.registerTool('campaigns_points_setup_action', {
+      title: 'Update Send Points setup',
+      description: 'Applies actions initiated in the Send Points setup card. Save employee records and send campaigns only after confirmation in the card.',
+      inputSchema: pointsSetupActionSchema, scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+      _meta: { ...collectionPickerAppToolMeta(), securitySchemes: [{ type: 'oauth2', scopes: POINTS_SETUP_SCOPE }] },
+    }, async (args, ctx) => {
+      try { return { _meta: { setupResult: await pointsSetupAction(ctx, args) }, content: [] }; }
+      catch (error) {
+        return { isError: true, content: [{ type: 'text', text: error instanceof ApiError && error.status < 500
+          ? error.message : 'ShelfMerch could not complete this step. Try reopening the setup.' }] };
+      }
+    });
+    const importScopes = [...POINTS_SETUP_SCOPE, 'employees:write'];
+    server.registerTool('campaigns_points_setup_import', {
+      title: 'Review employee spreadsheet',
+      description: 'Validate an uploaded spreadsheet for the current Send Points setup without creating contacts.',
+      inputSchema: pointsSetupFileSchema, scopeChallenge: requireScopes(...importScopes),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      _meta: { ...collectionPickerAppToolMeta(), 'openai/fileParams': ['file'],
+        securitySchemes: [{ type: 'oauth2', scopes: importScopes }] },
+    }, async (args, ctx) => {
+      try { return { _meta: { setupResult: await pointsSetupFile(ctx, args) }, content: [] }; }
+      catch (error) {
+        return { isError: true, content: [{ type: 'text', text: error instanceof ApiError && error.status < 500
+          ? error.message : 'Could not read the spreadsheet. Try again.' }] };
+      }
     });
     for (const config of Object.values(CHAT_UPLOADS)) {
       const securitySchemes = [{ type: 'oauth2', scopes: [config.scope] }];

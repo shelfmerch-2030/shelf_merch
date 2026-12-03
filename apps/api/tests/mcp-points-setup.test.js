@@ -1,0 +1,205 @@
+import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Window } from 'happy-dom';
+import * as XLSX from 'xlsx';
+import { Contact } from '../src/modules/contacts/contact.model.js';
+import { env } from '../src/config/env.js';
+import { McpPointsSetup } from '../src/modules/mcp/mcpPointsSetup.model.js';
+import { openPointsSetup, pointsSetupAction, pointsSetupFile } from '../src/modules/mcp/pointsSetup.js';
+import { readPointsSetupApp } from '../src/modules/mcp/pointsSetupApp.js';
+import { connectTestDb, disconnectTestDb, clearTestDb } from './setup.js';
+import { makeTenant, makeUser, makeFundedWallet, makeShop } from './helpers.js';
+import { Campaign } from '../src/modules/campaigns/campaign.model.js';
+import * as merge from '../src/modules/integrations/merge/merge.service.js';
+
+const scopes = ['campaigns:draft', 'employees:read', 'employees:write', 'wallets:read', 'wallets:allocate', 'campaigns:send'];
+
+async function company() {
+  const tenant = await makeTenant();
+  const { user } = await makeUser(tenant, 'company_admin');
+  return { tenant, ctx: { authInfo: { scopes, extra: { tenantId: String(tenant._id), userId: String(user._id) } } } };
+}
+
+describe('MCP Send Points employee onboarding', () => {
+  beforeAll(connectTestDb);
+  beforeEach(clearTestDb);
+  afterAll(disconnectTestDb);
+
+  it('offers three onboarding options for an empty directory and requires confirmation to create contacts', async () => {
+    const { ctx, tenant } = await company();
+    const { setupId, page } = await openPointsSetup(ctx);
+    expect(page.items).toEqual([]);
+    const html = readPointsSetupApp().contents[0].text;
+    for (const title of ['Import employees', 'Connect HRMS', 'Add manually']) expect(html).toContain(title);
+    const action = (action, args = {}) => pointsSetupAction(ctx, { setupId, action, ...args });
+    await expect(action('saveEmployees', { confirmationId: 'missing' })).rejects.toMatchObject({ status: 409 });
+    const rows = [{ name: 'Ada Doe', email: 'ada@example.com' }, { name: 'Invalid', email: 'bad' },
+      { name: 'Duplicate', email: 'ADA@example.com' }];
+    const review = await action('reviewEmployees', { rows });
+    expect(review).toMatchObject({ newContacts: 1, invalid: 1, duplicates: 1 });
+    expect(await Contact.countDocuments({ tenantId: tenant._id })).toBe(0);
+    const result = await action('saveEmployees', { confirmationId: review.confirmationId });
+    expect(result.result).toMatchObject({ added: 1 });
+    expect(result.recipientIds).toEqual([]);
+    expect(result.page.items[0].name).toBe('Ada Doe');
+    await action('saveEmployees', { confirmationId: review.confirmationId });
+    expect(await Contact.countDocuments({ tenantId: tenant._id })).toBe(1);
+  });
+
+  it.each(['csv', 'xlsx', 'xls'])('reads %s bytes and previews without persistence', async (format) => {
+    const { ctx, tenant } = await company();
+    const { setupId } = await openPointsSetup(ctx);
+    const columns = [['First Name', 'Last Name', 'Email'], ['Ada', 'Doe', 'ada@example.com']];
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(columns), 'Employees');
+    const bytes = format === 'csv' ? Buffer.from(columns.map(row => row.join(',')).join('\n'))
+      : XLSX.write(book, { type: 'buffer', bookType: format === 'xls' ? 'biff8' : 'xlsx' });
+    const args = { setupId, file: { file_name: 'employees.' + format } };
+    await expect(pointsSetupFile(ctx, args, async () => Buffer.from('%PDF-1.4'))).rejects.toMatchObject({ code: 'INVALID_FILE' });
+    const review = await pointsSetupFile(ctx, args, async () => bytes);
+    expect(review).toMatchObject({ newContacts: 1, invalid: 0, duplicates: 0 });
+    expect(await Contact.countDocuments({ tenantId: tenant._id })).toBe(0);
+    const result = await pointsSetupAction(ctx, { setupId, action: 'saveEmployees', confirmationId: review.confirmationId });
+    expect(result.page.items[0].name).toBe('Ada Doe');
+    expect(await pointsSetupFile(ctx, args, async () => bytes)).toMatchObject({ duplicates: 1, newContacts: 0 });
+  });
+
+  it.each(['local', 'library'])('uses the %s widget file bridge and returns to recipients after confirmed import', async (source) => {
+    const { ctx, tenant } = await company();
+    const setup = await openPointsSetup(ctx);
+    const window = new Window({ url: 'https://widget.example.test' });
+    const csv = 'Name,Email\nGrace Hopper,grace@example.com\n';
+    const callTool = vi.fn(async (name, args) => ({
+      _meta: { setupResult: name === 'campaigns_points_setup_import'
+        ? await pointsSetupFile(ctx, args, async () => Buffer.from(csv))
+        : await pointsSetupAction(ctx, args) },
+    }));
+    window.openai = {
+      toolResponseMetadata: { setup: { ...setup, name: 'Test campaign', shopId: 'shop' } },
+      callTool,
+      uploadFile: source === 'local' ? vi.fn(async () => ({ fileId: 'test-file' })) : undefined,
+      selectFiles: vi.fn(async () => [{ fileId: 'test-file', fileName: 'employees.csv', mimeType: 'text/csv' }]),
+      getFileDownloadUrl: vi.fn(async () => ({ downloadUrl: 'https://files.oaiusercontent.com/test' })),
+    };
+    const parent = { postMessage() {} };
+    Object.defineProperty(window, 'parent', { value: parent });
+    try {
+      window.document.write(readPointsSetupApp().contents[0].text);
+      window.eval(window.document.querySelector('script').textContent);
+      const by = id => window.document.getElementById(id);
+      expect(by('manual').hidden).toBe(true);
+      by('options').querySelector('button').click();
+      await Promise.resolve();
+      const file = new window.File([csv], 'employees.csv', { type: 'text/csv' });
+      if (source === 'local') {
+        Object.defineProperty(by('spreadsheet'), 'files', { value: [file] });
+        by('spreadsheet').dispatchEvent(new window.Event('change'));
+      } else {
+        by('spreadsheet-library').click();
+        await vi.waitFor(() => expect(by('spreadsheet-submit').disabled).toBe(false));
+      }
+      by('spreadsheet-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+      await vi.waitFor(() => expect(by('spreadsheet-review').textContent, by('status').textContent).toContain('1 new'));
+      if (source === 'local') expect(window.openai.uploadFile).toHaveBeenCalledWith(file);
+      else expect(window.openai.selectFiles).toHaveBeenCalledOnce();
+      expect(await Contact.countDocuments({ tenantId: tenant._id })).toBe(0);
+      by('spreadsheet-review').querySelector('button').click();
+      await vi.waitFor(() => expect(by('employees').textContent).toContain('Grace Hopper'));
+      expect(by('count').textContent).toBe('0 selected');
+    } finally {
+      await window.happyDOM.abort();
+    }
+  });
+
+  it('paginates, searches by work email, preserves selection, and rejects cross-tenant access', async () => {
+    const { ctx, tenant } = await company();
+    const other = await company();
+    const items = await Contact.insertMany(Array.from({ length: 56 }, (_, i) => ({
+      tenantId: tenant._id, name: 'Employee ' + String(i).padStart(2, '0'), email: 'person' + i + '@example.com',
+      department: i % 2 ? 'Sales' : 'Engineering',
+    })));
+    const foreign = await Contact.create({ tenantId: other.tenant._id, name: 'Foreign', email: 'foreign@example.com' });
+    const { setupId, page } = await openPointsSetup(ctx);
+    expect(page.pagination).toMatchObject({ total: 56, totalPages: 3 });
+    const action = (action, args = {}) => pointsSetupAction(ctx, { setupId, action, ...args });
+    const page3 = await action('directory', { page: 3 });
+    expect(page3.page.items).toHaveLength(6);
+    const found = await action('directory', { query: 'person55@', department: 'Sales' });
+    expect(found.page.items.map(item => item.name)).toEqual(['Employee 55']);
+    const ids = [String(items[0]._id), String(items[55]._id)];
+    await action('selection', { ids });
+    expect((await openPointsSetup(ctx, { setupId })).recipientIds).toEqual(ids);
+    await expect(openPointsSetup(other.ctx, { setupId })).rejects.toMatchObject({ status: 404 });
+    await expect(action('selection', { ids: [String(foreign._id)] })).rejects.toMatchObject({ status: 404 });
+    await expect(pointsSetupAction({ authInfo: { ...ctx.authInfo, scopes: scopes.slice(0, 2) } },
+      { setupId, action: 'reviewEmployees', rows: [] })).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('restores a provider handoff and handles expiry and cancellation', async () => {
+    const previous = env.MERGE_API_KEY;
+    env.MERGE_API_KEY = 'test-key-unused-for-local-handoff';
+    try {
+      const { ctx } = await company();
+      const { setupId } = await openPointsSetup(ctx);
+      const action = (action, args = {}) => pointsSetupAction(ctx, { setupId, action, ...args });
+      const start = await action('connectHris', { provider: 'workday' });
+      expect(new URL(start.url).searchParams.get('provider')).toBe('workday');
+      expect((await action('hris')).handoff.provider).toBe('workday');
+      expect((await action('checkHris')).handoff.provider).toBe('workday');
+      await McpPointsSetup.updateOne({ _id: setupId, tenantId: ctx.authInfo.extra.tenantId },
+        { $set: { 'hrisHandoff.expiresAt': new Date(0) } });
+      await expect(action('checkHris')).rejects.toMatchObject({ status: 410 });
+      expect((await action('cancelHris')).handoff).toBeNull();
+    } finally {
+      env.MERGE_API_KEY = previous;
+    }
+  });
+
+  it('keeps campaign state and previews the actual points and INR conversions without sending', async () => {
+    const { ctx, tenant } = await company();
+    const wallet = await makeFundedWallet(tenant, { amount: 1000 });
+    const points = await makeShop(tenant, { currencyMode: 'points', name: 'Points store' });
+    const credits = await makeShop(tenant, { currencyMode: 'inr', name: 'Credits store' });
+    const contact = await Contact.create({ tenantId: tenant._id, name: 'Ada', email: 'ada@example.com' });
+    const { setupId } = await openPointsSetup(ctx);
+    const action = (action, args = {}) => pointsSetupAction(ctx, { setupId, action, ...args });
+    const name = 'New hire rewards';
+    await action('configure', { name, shopId: String(points._id) });
+    await action('selection', { ids: [String(contact._id)] });
+    const reward = { walletId: String(wallet._id), amount: 500 };
+    expect((await action('reviewSend', reward)).preview).toMatchObject({ recipientCount: 1, totalBudget: 250 });
+    await expect(action('configure', { name, shopId: String(credits._id) })).rejects.toMatchObject({ status: 422 });
+    await action('configure', { name, shopId: String(credits._id), acknowledgeCredits: true });
+    expect((await action('reviewSend', reward)).preview).toMatchObject({ recipientCount: 1, totalBudget: 500 });
+    expect(await openPointsSetup(ctx, { setupId })).toMatchObject({ name, currency: 'inr', recipientIds: [String(contact._id)] });
+    await expect(action('reviewSend', { ...reward, amount: 2000 })).rejects.toMatchObject({ code: 'INSUFFICIENT_FUNDS' });
+    expect(await Campaign.countDocuments({ tenantId: tenant._id })).toBe(0);
+  });
+
+  it('requests a sync only for a verified connected provider in the same tenant', async () => {
+    const prior = env.MERGE_API_KEY;
+    env.MERGE_API_KEY = 'configured-for-test';
+    const connection = { status: 'connected', encryptedAccountToken: 'never-returned' };
+    const list = vi.spyOn(merge, 'listMergeConnections').mockResolvedValue({
+      connections: [{ provider: 'workday', status: 'connected', id: 'test-id', lastSyncStatus: 'idle' }],
+    });
+    const owned = vi.spyOn(merge, 'getOwnedMergeConnection').mockResolvedValue(connection);
+    const enqueue = vi.spyOn(merge, 'enqueueMergeConnectionSync').mockResolvedValue({ queued: true });
+    try {
+      const { ctx, tenant } = await company();
+      const { setupId } = await openPointsSetup(ctx);
+      const action = (provider) => pointsSetupAction(ctx, { setupId, action: 'syncHris', provider });
+      await expect(action('bamboohr')).rejects.toMatchObject({ status: 409 });
+      expect(enqueue).not.toHaveBeenCalled();
+      const result = await action('workday');
+      expect(result.queued).toBe(true);
+      expect(owned).toHaveBeenCalledWith(expect.objectContaining({ tenantId: String(tenant._id), connectionId: 'test-id' }));
+      expect(enqueue).toHaveBeenCalledWith(connection, expect.objectContaining({ reason: 'manual' }));
+      expect(JSON.stringify(result)).not.toContain('never-returned');
+    } finally {
+      env.MERGE_API_KEY = prior;
+      list.mockRestore();
+      owned.mockRestore();
+      enqueue.mockRestore();
+    }
+  });
+});

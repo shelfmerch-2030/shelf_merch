@@ -106,14 +106,14 @@ export function chatDownloadHostname(downloadUrl) {
   return safeDownloadHostname(parseRemoteUrl(downloadUrl));
 }
 
-export async function downloadChatFile(config, file, { resolveHost = resolvePublicHostname, request = requestFile } = {}) {
+export async function downloadChatFileBytes(maxMb, file, { resolveHost = resolvePublicHostname, request = requestFile } = {}) {
   const url = parseRemoteUrl(file.download_url);
   const hostname = safeDownloadHostname(url);
   if (!hostname || (!hostname.endsWith(FILE_HOST_SUFFIX) && !OPENAI_AZURE_FILE_HOSTS.has(hostname)) ||
       url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) {
     throw downloadError('FILE_HOST_NOT_ALLOWED', { downloadHost: hostname });
   }
-  const maxBytes = config.maxMb * MB;
+  const maxBytes = maxMb * MB;
   const signal = AbortSignal.timeout(20_000);
   let buffer;
   try {
@@ -141,6 +141,11 @@ export async function downloadChatFile(config, file, { resolveHost = resolvePubl
     if (error instanceof ApiError) throw error;
     throw downloadError();
   }
+  return buffer;
+}
+
+export async function downloadChatFile(config, file, transport) {
+  const buffer = await downloadChatFileBytes(config.maxMb, file, transport);
   const originalname = (file.file_name || 'upload' + config.extension).split(/[\\/]/).pop();
   if (config.mime === 'application/pdf') {
     const pdf = normalizeWalletPdf({ buffer, originalname, mimetype: file.mime_type || '' });

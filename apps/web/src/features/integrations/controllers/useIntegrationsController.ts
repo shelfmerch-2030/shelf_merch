@@ -117,6 +117,11 @@ export function useIntegrationsController(): IntegrationsVm {
   const pendingMergeIntegration = useRef<MergeHrisIntegration | null>(null);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    const provider = searchParams.get("provider");
+    const tile = USER_MANAGEMENT_TOOLS.find((item) => item.id === provider);
+    if (tile) setSelected(tile);
+  }, [searchParams]);
   const queryClient = useQueryClient();
   const user = getStoredUser();
   const canManage = canAccessTenantArea(user?.role, "integrations", "write");

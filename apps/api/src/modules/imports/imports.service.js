@@ -1,5 +1,6 @@
 import { parse } from 'csv-parse/sync';
 import * as XLSX from 'xlsx';
+import { inflateRawSync } from 'node:zlib';
 import { Contact } from '../contacts/contact.model.js';
 import { ImportJob } from './importJob.model.js';
 
@@ -32,11 +33,14 @@ function isExcelFile(fileName) {
   return /\.(xlsx|xls)$/i.test(fileName ?? '');
 }
 
-function parseImportRows(buffer, fileName) {
+function parseImportRows(buffer, fileName, maxRows) {
   if (isExcelFile(fileName)) {
-    const workbook = XLSX.read(buffer, { type: 'buffer' });
+    const workbook = XLSX.read(buffer, { type: 'buffer', ...(maxRows ? { sheetRows: maxRows + 2 } : {}) });
     const sheet = workbook.Sheets[workbook.SheetNames[0]];
     if (!sheet) return [];
+    if (maxRows && sheet['!ref'] && XLSX.utils.decode_range(sheet['!ref']).e.c >= 100) {
+      throw new Error('Spreadsheet column limit');
+    }
     return XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
   }
   return parse(buffer, {
@@ -44,7 +48,62 @@ function parseImportRows(buffer, fileName) {
     skip_empty_lines: true,
     trim: true,
     bom: true,
+    ...(maxRows ? { to: maxRows + 1 } : {}),
   });
+}
+
+function validateXlsxArchive(buffer) {
+  // The workbook parser inflates every ZIP member. Check the actual expanded
+  // sizes first, including streams whose headers understate their size.
+  const end = buffer.lastIndexOf(Buffer.from('504b0506', 'hex'));
+  const invalid = () => new Error('Invalid or oversized XLSX archive');
+  if (end < 0 || end + 22 > buffer.length || buffer.readUInt32LE(end + 4) !== 0) throw invalid();
+  const count = buffer.readUInt16LE(end + 10);
+  let cursor = buffer.readUInt32LE(end + 16);
+  let remaining = 32 * 1024 * 1024;
+  if (count !== buffer.readUInt16LE(end + 8) || count > 512 ||
+      cursor + buffer.readUInt32LE(end + 12) !== end) throw invalid();
+  for (let entry = 0; entry < count; entry++) {
+    if (cursor + 46 > end || buffer.readUInt32LE(cursor) !== 0x02014b50) throw invalid();
+    const compressed = buffer.readUInt32LE(cursor + 20);
+    const expanded = buffer.readUInt32LE(cursor + 24);
+    const local = buffer.readUInt32LE(cursor + 42);
+    if (local + 30 > cursor || buffer.readUInt32LE(local) !== 0x04034b50 || expanded > remaining) throw invalid();
+    const method = buffer.readUInt16LE(local + 8);
+    const flags = buffer.readUInt16LE(local + 6);
+    const data = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
+    const localSize = buffer.readUInt32LE(local + 18);
+    const localExpanded = buffer.readUInt32LE(local + 22);
+    if (data + compressed > cursor || method !== buffer.readUInt16LE(cursor + 10) ||
+        (flags & 0x2041) || (localSize !== compressed && (!(flags & 8) || localSize !== 0)) ||
+        (localExpanded !== expanded && (!(flags & 8) || localExpanded !== 0))) throw invalid();
+    if (method === 8) {
+      const stream = inflateRawSync(buffer.subarray(data, data + compressed), { maxOutputLength: Math.max(1, expanded), info: true });
+      if (stream.buffer.length !== expanded || stream.engine.bytesWritten !== compressed) throw invalid();
+    } else if (method !== 0 || compressed !== expanded || (flags & 8)) throw invalid();
+    remaining -= expanded;
+    cursor += 46 + buffer.readUInt16LE(cursor + 28) + buffer.readUInt16LE(cursor + 30) + buffer.readUInt16LE(cursor + 32);
+  }
+  if (cursor !== end) throw invalid();
+}
+
+export function parseContactImportPreview(buffer, fileName, maxRows = 1000) {
+  const extension = String(fileName).toLowerCase().split('.').pop();
+  const magic = buffer.subarray(0, 8).toString('hex');
+  if (!['csv', 'xlsx', 'xls'].includes(extension) ||
+      (extension === 'xlsx' && !magic.startsWith('504b0304')) ||
+      (extension === 'xls' && magic !== 'd0cf11e0a1b11ae1') ||
+      (extension === 'csv' && buffer.includes(0))) throw new Error('Unsupported spreadsheet format');
+  if (extension === 'xlsx') validateXlsxArchive(buffer);
+  const rows = parseImportRows(buffer, fileName, maxRows);
+  if (!rows.length || rows.length > maxRows) throw new Error('Spreadsheet row limit');
+  const columns = resolveColumns(Object.keys(rows[0]));
+  if ((!columns.name && !columns.nameParts) || !columns.email) throw new Error('Name and email headers are required');
+  return rows.map((row, index) => ({
+    line: index + 2,
+    ...Object.fromEntries(['name', 'email', 'phone', 'department', 'employeeCode'].map(field => [field, pickField(row, columns, field)])),
+    address: buildAddress(row, columns) || undefined,
+  }));
 }
 
 function resolveColumns(headers) {
