@@ -178,15 +178,19 @@ it('leaves a failed transfer pending and rejects invalid bytes, MIME, size and e
   expect(read).not.toHaveBeenCalled();
 });
 
-it('uses the native file for the signed PUT and displays success only after ticket verification', async () => {
+it.each(['success', 'blocked', 'http_403'])('traces the native PDF transfer when PUT is %s', async outcome => {
   const { ticketId } = await fixture();
   const window = new Window({ url: 'https://widget.example.test' });
+  const diagnostic = vi.spyOn(window.console, 'info').mockImplementation(() => {});
+  const schedule = window.setTimeout.bind(window);
+  window.setTimeout = (callback, delay, ...args) => schedule(callback, delay === 1000 ? 1 : delay, ...args);
+  const signed = directPdfOrigin() + '/test-object?signature=secret';
   const put = vi.fn();
   const uploadId = 'd'.repeat(32);
   let finish;
   const callTool = vi.fn(async name => {
     if (name === 'wallets_begin_direct_pdf_upload') return { content: [],
-      _meta: { directPdf: { uploadId, url: directPdfOrigin() + '/test-object', headers: {} } } };
+      _meta: { directPdf: { uploadId, url: signed, headers: {} } } };
     if (name === 'wallets_finish_direct_pdf_upload') return new Promise(resolve => { finish = resolve; });
     return {};
   });
@@ -195,10 +199,14 @@ it('uses the native file for the signed PUT and displays success only after tick
   }, CHAT_UPLOADS.document)._meta };
   window.XMLHttpRequest = class {
     upload = {};
-    status = 200;
+    status = outcome === 'http_403' ? 403 : 200;
     open(method, url) { this.method = method; this.url = url; }
     setRequestHeader() {}
-    send(file) { put(this.method, this.url, file); this.onload(); }
+    send(file) {
+      put(this.method, this.url, file);
+      if (outcome === 'blocked') this.onerror();
+      else this.onload();
+    }
   };
   try {
     window.document.write(readChatUploadApp(CHAT_UPLOADS.document).contents[0].text);
@@ -209,12 +217,22 @@ it('uses the native file for the signed PUT and displays success only after tick
     by('file').dispatchEvent(new window.Event('change'));
     await vi.waitFor(() => expect(by('submit').disabled).toBe(false));
     by('submit').click();
+    if (outcome !== 'success') {
+      await vi.waitFor(() => expect(by('status').textContent).toContain('Direct upload could not finish'));
+      const expected = outcome === 'blocked' ? { result: 'network_cors_csp_or_file_error' } : { result: 'http_error', status: 403 };
+      expect(diagnostic).toHaveBeenCalledWith('ShelfMerch PDF transfer diagnostic',
+        expect.objectContaining({ path: 'direct_s3', stage: 'put', ...expected }));
+      expect(callTool.mock.calls.some(([name]) => name === 'wallets_finish_direct_pdf_upload')).toBe(false);
+      expect(JSON.stringify(diagnostic.mock.calls)).not.toContain('secret');
+      return;
+    }
     await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
-    expect(put).toHaveBeenCalledExactlyOnceWith('PUT', directPdfOrigin() + '/test-object', file);
+    expect(put).toHaveBeenCalledExactlyOnceWith('PUT', signed, file);
     expect(by('summary').hidden).toBe(true);
     finish({ content: [], _meta: { directPdf: { ticketId, status: 'ready' } } });
     await vi.waitFor(() => expect(by('summary').hidden).toBe(false));
   } finally {
+    diagnostic.mockRestore();
     await window.happyDOM.abort();
   }
 });

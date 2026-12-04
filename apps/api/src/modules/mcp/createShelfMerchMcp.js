@@ -583,7 +583,15 @@ export const shelfMerchMcpHandler = createMcpHandler(
           _meta: { ...collectionPickerAppToolMeta(), securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }] },
         }, async (args, ctx) => {
           try { return { _meta: { directPdf: await handler(ctx, args) }, content: [] }; }
-          catch {
+          catch (error) {
+            const status = error?.$metadata?.httpStatusCode;
+            const allowedCodes = ['FORBIDDEN', 'NOT_FOUND', 'CONFIRMATION_UNAVAILABLE', 'CONFIRMATION_EXPIRED',
+              'CONFIRMATION_REUSED', 'INVALID_FILE', 'UNSUPPORTED_FILE_TYPE', 'PRIVATE_STORAGE_UNAVAILABLE'];
+            logger.warn({
+              tool: name, requestId: getRequestContext()?.requestId,
+              code: allowedCodes.includes(error?.code) ? error.code : undefined,
+              s3Status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined,
+            }, 'MCP direct PDF upload failed');
             return { isError: true, content: [{ type: 'text', text: 'ShelfMerch could not complete the direct PDF upload.' }] };
           }
         });

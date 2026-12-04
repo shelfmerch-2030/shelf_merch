@@ -91,6 +91,12 @@ export function startUpload(config, embedded) {
     });
   }
   const canUpload = () => typeof bridge?.uploadFile === 'function';
+  function pdfTransferDiagnostic(path, stage, result, status) {
+    if (!config.pdfDiagnostic) return;
+    console.info('ShelfMerch PDF transfer diagnostic', {
+      path, stage, result, ...(Number.isInteger(status) && status >= 100 && status <= 599 ? { status } : {}),
+    });
+  }
   const canDownload = () => typeof bridge?.getFileDownloadUrl === 'function';
   const canChoose = () => config.directOrigin || (canDownload() &&
     (canUpload() || typeof bridge?.selectFiles === 'function'));
@@ -278,13 +284,19 @@ export function startUpload(config, embedded) {
     sync();
     try {
       if (config.directOrigin && file.local && !file.directFailed) {
+        let stage = 'authorize';
+        let resultCode = 'request_failed';
         try {
           if (!file.directId) {
             const reply = await callTool('wallets_begin_direct_pdf_upload', {
               ticketId: ticket, name: file.fileName, size: file.local.size, mime: file.mimeType || '',
             });
             const grant = reply?._meta?.directPdf;
+            resultCode = reply?.isError ? 'tool_rejected' : 'invalid_grant';
             if (reply?.isError || !grant?.uploadId || new URL(grant.url).origin !== config.directOrigin) throw new Error();
+            pdfTransferDiagnostic('direct_s3', stage, 'ok');
+            stage = 'put';
+            resultCode = 'browser_request_failed';
             await new Promise((resolve, reject) => {
               const xhr = new XMLHttpRequest();
               xhr.open('PUT', grant.url);
@@ -293,19 +305,32 @@ export function startUpload(config, embedded) {
               xhr.upload.onprogress = event => {
                 if (event.lengthComputable) showStatus('Uploading PDF · ' + Math.round(event.loaded / event.total * 100) + '%');
               };
-              xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error());
-              xhr.onerror = xhr.ontimeout = xhr.onabort = () => reject(new Error());
+              xhr.onload = () => {
+                const ok = xhr.status >= 200 && xhr.status < 300;
+                pdfTransferDiagnostic('direct_s3', stage, ok ? 'ok' : 'http_error', xhr.status);
+                resultCode = 'http_error';
+                if (ok) resolve();
+                else reject(new Error());
+              };
+              xhr.onerror = () => { resultCode = 'network_cors_csp_or_file_error'; reject(new Error()); };
+              xhr.ontimeout = () => { resultCode = 'timeout'; reject(new Error()); };
+              xhr.onabort = () => { resultCode = 'aborted'; reject(new Error()); };
               xhr.send(file.local);
             });
             file.directId = grant.uploadId;
           }
+          stage = 'verify';
+          resultCode = 'request_failed';
           showStatus('Verifying PDF…');
           const reply = await callTool('wallets_finish_direct_pdf_upload', { ticketId: ticket, uploadId: file.directId });
           const result = { structuredContent: reply?._meta?.directPdf };
+          resultCode = reply?.isError ? 'tool_rejected' : 'unverified_ticket';
           if (reply?.isError || !isVerified(result)) throw new Error();
+          pdfTransferDiagnostic('direct_s3', stage, 'ok');
           verify(result);
           return;
         } catch {
+          pdfTransferDiagnostic('direct_s3', stage, resultCode);
           if (await checkTicket().catch(() => false)) return;
           file.directFailed = !file.directId;
           throw new Error(file.directId ? 'Could not verify the PDF. Check the connection and try again.'
@@ -315,6 +340,8 @@ export function startUpload(config, embedded) {
               : 'Direct upload could not finish. Upload in ShelfMerch using the browser link.');
         }
       }
+      pdfTransferDiagnostic('chatgpt_fallback', 'route', !config.directOrigin ? 'direct_unavailable'
+        : file.directFailed ? 'previous_direct_attempt_failed' : 'no_native_file');
       if (!file.fileId && file.local) {
         let uploaded;
         try { uploaded = await withTimeout(bridge.uploadFile(file.local), 60_000); }
@@ -392,9 +419,10 @@ export function startUpload(config, embedded) {
         (blob = file.slice(-4096)).text(),
       ]);
       if (!/%PDF-\d\.\d(?:\r|\n)/.test(head) || !/%%EOF\s*$/.test(tail)) {
+        pdfTransferDiagnostic('local', 'read', 'invalid_pdf');
         selection = undefined;
         showStatus('This does not look like a complete PDF. Export it as a PDF and select it again.', 'error');
-      }
+      } else pdfTransferDiagnostic('local', 'read', 'pdf_header_and_eof_readable');
     } catch (error) {
       const sliceIsFunction = typeof file.slice === 'function';
       const textIsFunction = typeof blob?.text === 'function';
@@ -450,6 +478,7 @@ export function startUpload(config, embedded) {
   });
   submit.addEventListener('click', () => void transfer());
   fallback.addEventListener('click', () => {
+    pdfTransferDiagnostic('browser_fallback', 'route', 'opened');
     browserUploadOpened = true;
   });
   async function refreshUpload() {
@@ -618,7 +647,8 @@ export function startUpload(config, embedded) {
 
 export function uploadWidgetConfig({ tool, statusTool, button, mime, extension, maxMb, next }) {
   return { tool, statusTool, button, mime, extension, maxMb, next,
-    ...(tool === 'wallets_store_chat_document' && directPdfOrigin() ? { directOrigin: directPdfOrigin() } : {}) };
+    ...(tool === 'wallets_store_chat_document' && appEnv() === 'staging'
+      ? { directOrigin: directPdfOrigin(), pdfDiagnostic: true } : {}) };
 }
 
 export function uploadWidgetHeader({ title, hint }, heading = 'h1', id = 'upload-title') {
@@ -728,7 +758,8 @@ ${uploadCardStyles}
 </style>
 <main class="upload-card" aria-labelledby="upload-title">
 ${uploadWidgetHeader(config)}
-${showOrigin ? '<p>Staging PDF widget origin: <code id="pdf-runtime-origin">Unavailable</code></p>' : ''}
+${showOrigin ? '<p>Staging PDF widget origin: <code id="pdf-runtime-origin">Unavailable</code><br>Direct S3: ' +
+      (widget.directOrigin || 'Unavailable for this API process') + '</p>' : ''}
 ${uploadWidgetControls(config)}
 </main>
 <script>${originDiagnostic}${script}</script></html>`,
