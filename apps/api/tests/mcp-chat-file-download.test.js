@@ -7,7 +7,9 @@ vi.hoisted(async () => {
   const { readFileSync } = await import('node:fs');
   const { parse } = await import('dotenv');
   const template = parse(readFileSync(new URL('../../../deploy/env.staging.template', import.meta.url)));
-  vi.stubEnv('MCP_OPENAI_AZURE_FILE_ACCOUNTS', ' verifiedtestregion , ' + template.MCP_OPENAI_AZURE_FILE_ACCOUNTS);
+  const accounts = template.MCP_OPENAI_AZURE_FILE_ACCOUNTS;
+  if (!accounts) throw new Error('The staging template must define the Azure file accounts.');
+  vi.stubEnv('MCP_OPENAI_AZURE_FILE_ACCOUNTS', ` verifiedtestregion , ${accounts}`);
 });
 
 const signedPath = '/file-test?signature=private';
@@ -61,6 +63,7 @@ describe('ChatGPT file download host policy', () => {
     'https://files.oaiusercontent.com/file#fragment',
     'https://anotheraccount.blob.core.windows.net/file',
     'https://oaisdmntprotherregion.blob.core.windows.net/file',
+    'https://oaisdmntprnortheu2.blob.core.windows.net/file',
     'https://oaisdmntprdenmarkeast2.blob.core.windows.net/file',
     'https://oaisdmntprdenmarkeast.blob.core.windows.net.example.org/file',
     'https://oaisdmntpreastus30.blob.core.windows.net/file',
