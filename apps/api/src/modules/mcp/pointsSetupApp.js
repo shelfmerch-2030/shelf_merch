@@ -42,7 +42,12 @@ function startPointsSetup() {
       const timeout = setTimeout(() => { waiting.delete(id); reject(new Error('ShelfMerch did not respond. Try again.')); }, 60000);
       waiting.set(id, message => {
         clearTimeout(timeout);
-        if (message.error) reject(new Error('ShelfMerch could not complete this step.'));
+        if (message.error) {
+          const error = new Error('ShelfMerch could not complete this step.');
+          error.code = message.error.code;
+          error.status = message.error.data?.status;
+          reject(error);
+        }
         else resolve(message.result);
       });
       parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
@@ -72,7 +77,18 @@ function startPointsSetup() {
     if (!payload) throw new Error('ChatGPT did not return the ShelfMerch response. Reopen the setup to check your progress.');
     return payload;
   }
-  const action = (action, args = {}) => tool('campaigns_points_setup_action', { setupId: setup.setupId, action, ...args });
+  async function action(action, args = {}) {
+    try {
+      return await tool('campaigns_points_setup_action', { setupId: setup.setupId, action, ...args });
+    } catch (error) {
+      if ((action === 'reviewSend' || action === 'send') &&
+          ([error?.status, error?.statusCode, error?.code].some(value => [401, 403, 'FORBIDDEN', 'insufficient_scope'].includes(value)) ||
+            /insufficient[_\s]scope|permission is required|\b(?:401|403)\b/i.test(error?.message || ''))) {
+        throw new Error('Reconnect ShelfMerch and approve wallet allocation and campaign sending permissions, then try again.');
+      }
+      throw error;
+    }
+  }
   function safe(fn) {
     return async () => {
       if (busy) return;

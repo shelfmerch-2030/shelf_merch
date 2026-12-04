@@ -469,7 +469,7 @@ import { CHAT_UPLOADS, chatDownloadHostname, chatUploadError, chatUploadInput, c
 import { readChatUploadApp, uploadAppResourceMeta, uploadAppResult, uploadAppToolMeta } from './chatFileUploadApp.js';
 import { z } from 'zod';
 import { ApiError } from '../../utils/errors.js';
-import { POINTS_SETUP_URI, POINTS_SETUP_LEGACY_URIS, POINTS_SETUP_SCOPE, openPointsSetup, pointsSetupAction, pointsSetupActionSchema, pointsSetupFile, pointsSetupFileSchema, pointsSetupOpenSchema } from './pointsSetup.js';
+import { POINTS_SETUP_URI, POINTS_SETUP_LEGACY_URIS, POINTS_SETUP_SCOPE, POINTS_SEND_SCOPE, openPointsSetup, pointsSetupAction, pointsSetupActionSchema, pointsSetupFile, pointsSetupFileSchema, pointsSetupOpenSchema } from './pointsSetup.js';
 import { readPointsSetupApp } from './pointsSetupApp.js';
 
 /**
@@ -486,6 +486,9 @@ function requireAnyScope(...scopes) {
     return { scopes };
   };
 }
+const pointsSetupScopeChallenge = requireScopes(...POINTS_SETUP_SCOPE);
+const pointsSendScopeChallenge = requireScopes(...POINTS_SETUP_SCOPE, ...POINTS_SEND_SCOPE);
+
 export const shelfMerchMcpHandler = createMcpHandler(
   () => {
     const server = new McpServer({ name: 'shelfmerch', version: '0.1.0' });
@@ -522,7 +525,13 @@ export const shelfMerchMcpHandler = createMcpHandler(
     server.registerTool('campaigns_points_setup_action', {
       title: 'Update Send Points setup',
       description: 'Applies actions initiated in the Send Points setup card. Save employee records and send campaigns only after confirmation in the card.',
-      inputSchema: pointsSetupActionSchema, scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
+      inputSchema: pointsSetupActionSchema,
+      scopeChallenge: context => {
+        const action = context.request.params?.arguments?.action;
+        return action === 'reviewSend' || action === 'send'
+          ? pointsSendScopeChallenge(context)
+          : pointsSetupScopeChallenge(context);
+      },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       _meta: { ...collectionPickerAppToolMeta(), securitySchemes: [{ type: 'oauth2', scopes: POINTS_SETUP_SCOPE }] },
     }, async (args, ctx) => {

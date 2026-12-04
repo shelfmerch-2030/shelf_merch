@@ -284,18 +284,18 @@ function expectRedacted(payload, { allowEmail = false } = {}) {
 }
 
 describe('employee read tools', () => {
-  it('advertises the v5 Send Points widget and serves the current script at the legacy URIs', async () => {
+  it('advertises the v6 Send Points widget and serves the current script at the legacy URIs', async () => {
     const { tenant, admin, password } = await seedDirectory();
     admin.token = await login(`admin-${tenant.slug}@test.io`, password);
     const token = await issueOauth(tenant, admin, 'catalog:read employees:read campaigns:draft');
     const uriFor = version => `ui://shelfmerch/points-setup-v${version}.html`;
     const tools = rpcBody(await mcpRequest(token, 'tools/list')).result.tools;
     const setup = tools.find(tool => tool.name === 'campaigns_open_points_setup');
-    expect(setup._meta.ui.resourceUri).toBe(uriFor(5));
-    expect(setup._meta['openai/outputTemplate']).toBe(uriFor(5));
+    expect(setup._meta.ui.resourceUri).toBe(uriFor(6));
+    expect(setup._meta['openai/outputTemplate']).toBe(uriFor(6));
     expect(setup._meta['openai/widgetAccessible']).toBe(true);
     const resources = rpcBody(await mcpRequest(token, 'resources/list')).result.resources;
-    const uris = [5, 4, 3, 2, 1].map(uriFor);
+    const uris = [6, 5, 4, 3, 2, 1].map(uriFor);
     expect(resources.map(resource => resource.uri)).toEqual(expect.arrayContaining(uris));
     const html = [];
     for (const uri of uris) {
@@ -354,6 +354,42 @@ describe('employee read tools', () => {
     const replacement = await callTool(otherAdminToken, 'campaigns_open_points_setup');
     expect(replacement.structuredContent.setupId).not.toBe(setupId);
     expect(replacement._meta.setup).toMatchObject({ name: '', shopId: '', recipientIds: [] });
+  });
+
+  it('challenges reward review for only the missing send permissions and previews 13 recipients after consent', async () => {
+    const { tenant, admin, password } = await seedDirectory();
+    admin.token = await login(`admin-${tenant.slug}@test.io`, password);
+    const scope = 'catalog:read employees:read campaigns:draft employees:write wallets:read';
+    const limited = await issueOauth(tenant, admin, scope);
+    const shop = await makeShop(tenant, { currencyMode: 'inr' });
+    const wallet = await makeFundedWallet(tenant, { amount: 10000 });
+    const contacts = await Contact.insertMany(Array.from({ length: 13 }, (_, index) => ({
+      tenantId: tenant._id, name: `Recipient ${index}`, email: `recipient-${index}@example.test`,
+    })));
+    const { setupId } = (await callTool(limited, 'campaigns_open_points_setup')).structuredContent;
+    const name = 'campaigns_points_setup_action';
+    await callTool(limited, name, { setupId, action: 'configure', name: 'Rewards', shopId: String(shop._id), acknowledgeCredits: true });
+    await callTool(limited, name, { setupId, action: 'selection', ids: contacts.map(contact => String(contact._id)) });
+    expect((await callTool(limited, name, { setupId, action: 'wallets' }))._meta.setupResult.wallets)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: String(wallet._id) })]));
+    const review = { setupId, action: 'reviewSend', walletId: String(wallet._id), amount: 500 };
+    for (const args of [review, { setupId, action: 'send', confirmationId: 'test-confirmation' }]) {
+      const denied = await mcpRequest(limited, 'tools/call', { name, arguments: args });
+      expect(denied.status, JSON.stringify(rpcBody(denied)?.result?.content)).toBe(403);
+      const challenge = denied.headers['www-authenticate'];
+      expect(challenge).toContain('insufficient_scope');
+      expect(challenge).toContain('wallets:allocate');
+      expect(challenge).toContain('campaigns:send');
+      expect(challenge).not.toContain('employees:write');
+    }
+    const upgraded = await issueOauth(tenant, admin, scope + ' wallets:allocate campaigns:send');
+    const result = await callTool(upgraded, name, review);
+    expect(result._meta.setupResult.preview).toMatchObject({ recipientCount: 13, totalBudget: 6500,
+      walletImpact: { unallocatedBefore: 10000, unallocatedAfter: 3500 } });
+    const balances = await callTool(upgraded, name, { setupId, action: 'wallets' });
+    expect(balances._meta.setupResult.wallets).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: String(wallet._id), balance: 10000, unallocatedAmount: 10000 }),
+    ]));
   });
 
   it('keeps existing read grants off employee tools until employees:read is consented', async () => {
