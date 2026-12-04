@@ -36,6 +36,7 @@ router.post(
   asyncHandler(controller.setup),
 );
 router.get('/:id', canRead, validate({ params: walletIdParams }), asyncHandler(controller.getOne));
+router.get('/:id/funding-document', canWrite, validate({ params: walletIdParams }), asyncHandler(controller.downloadFundingPdf));
 router.patch('/:id', canWrite, validate({ params: walletIdParams, body: updateWalletSchema }), asyncHandler(controller.update));
 router.delete('/:id', canWrite, validate({ params: walletIdParams }), asyncHandler(controller.remove));
 router.post(

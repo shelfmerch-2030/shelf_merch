@@ -43,6 +43,7 @@ type RequestOptions = RequestInit & {
   auth?: boolean;
   idempotencyKey?: string;
   responseMeta?: boolean;
+  responseType?: "blob";
 };
 
 export type ResponseMeta<T> = {
@@ -240,7 +241,7 @@ export async function apiFetch<T = unknown>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T | ResponseMeta<T>> {
-  const { auth = true, idempotencyKey, responseMeta = false, headers: extraHeaders, ...init } = options;
+  const { auth = true, idempotencyKey, responseMeta = false, responseType, headers: extraHeaders, ...init } = options;
   const headers = new Headers(extraHeaders);
 
   if (!headers.has("Content-Type") && init.body && !(init.body instanceof FormData)) {
@@ -278,7 +279,7 @@ export async function apiFetch<T = unknown>(
     res = await fetch(url, { ...init, headers: retryHeaders, credentials: init.credentials ?? "include" });
   }
 
-  const body = await parseBody(res);
+  const body = res.ok && responseType === "blob" ? await res.blob() : await parseBody(res);
   if (!res.ok) {
     const err = errorFromResponse(res.status, body);
     if (auth && err.status === 401 && err.code === "SESSION_EXPIRED") {

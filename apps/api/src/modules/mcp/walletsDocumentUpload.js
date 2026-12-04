@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { ApiError, ForbiddenError } from '../../utils/errors.js';
 import { rolesForTenantArea } from '../../middleware/tenantAccess.middleware.js';
-import { uploadFile } from '../../services/storage.service.js';
+import { persistPrivateWalletPdf, uploadFile } from '../../services/storage.service.js';
+import { appEnv } from '../../config/deployment.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { McpWalletDocumentTicket } from './mcpWalletDocumentTicket.model.js';
 import { loadMcpActor } from './mcpWriteSafety.js';
@@ -208,7 +209,7 @@ export async function completeWalletDocumentUpload({ ticketId, uploadToken, file
   await ensureIndexes();
   if (!uploadToken) throw new ApiError(401, 'Upload token required', 'UNAUTHORIZED');
   if (!file) throw new ApiError(400, 'No file uploaded', 'FILE_REQUIRED');
-  const ticket = await McpWalletDocumentTicket.findOne({ ticketId }).setOptions({ skipTenantGuard: true });
+  const ticket = await McpWalletDocumentTicket.findOne({ ticketId }).select('+directUpload').setOptions({ skipTenantGuard: true });
   if (!ticket) throw new ApiError(404, 'Upload ticket not found', 'NOT_FOUND');
   if (!tokenMatches(ticket.tokenHash, uploadToken)) {
     throw new ApiError(401, 'Upload token is invalid', 'UNAUTHORIZED');
@@ -219,7 +220,7 @@ export async function completeWalletDocumentUpload({ ticketId, uploadToken, file
 export async function storeChatWalletDocument({ tenantId, actorUserId, ticketId, loadFile }) {
   await ensureIndexes();
   assertWriter(await loadMcpActor({ tenantId, actorUserId }));
-  const ticket = await McpWalletDocumentTicket.findOne({ tenantId, userId: actorUserId, ticketId });
+  const ticket = await McpWalletDocumentTicket.findOne({ tenantId, userId: actorUserId, ticketId }).select('+directUpload');
   if (!ticket) throw new ApiError(404, 'Upload ticket not found', 'NOT_FOUND');
   return storeWalletDocument(ticket, loadFile);
 }
@@ -255,7 +256,9 @@ async function storeWalletDocument(ticket, loadFile) {
   if (!file) {
     throw new ApiError(415, 'Only PDF documents are accepted for wallet funding.', 'UNSUPPORTED_FILE_TYPE');
   }
-  const { url } = await uploadFile({ tenantId: ticket.tenantId, kind: 'document', file });
+  const privateUpload = ticket.directUpload || (appEnv() === 'staging' && env.MCP_S3_PDF_UPLOAD_ENABLED === 'true');
+  const url = privateUpload ? await persistPrivateWalletPdf({ tenantId: ticket.tenantId, ticketId, file })
+    : (await uploadFile({ tenantId: ticket.tenantId, kind: 'document', file })).url;
   // Invalidate bearer token after first successful store (replay prevention).
   const deadHash = sha256(`used:${randomBytes(16).toString('hex')}`);
   const updated = await McpWalletDocumentTicket.findOneAndUpdate(
@@ -333,6 +336,9 @@ export async function resolveSetupDocumentUrl({
   }
   if (!documentUrl) {
     throw new ApiError(422, 'Purchase order document reference is required', 'DOCUMENT_REQUIRED');
+  }
+  if (String(documentUrl).trim().startsWith('mcp-private:')) {
+    throw new ApiError(400, 'Use the verified upload ticket for private documents.', 'INVALID_DOCUMENT_URL');
   }
   return documentUrl;
 }

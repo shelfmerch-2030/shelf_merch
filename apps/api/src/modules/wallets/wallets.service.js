@@ -7,7 +7,7 @@ import { BudgetAllocationNotice } from './budgetAllocationNotice.model.js';
 import { Entity } from '../entities/entity.model.js';
 import * as entitiesService from '../entities/entities.service.js';
 import * as ledger from '../../services/ledger.service.js';
-import { uploadFile } from '../../services/storage.service.js';
+import { getPrivateWalletPdf, privateWalletPdfKey, uploadFile } from '../../services/storage.service.js';
 import { transitionState, transitionThrough, validNextStatuses } from '../../services/stateMachine.service.js';
 import { ApiError, NotFoundError } from '../../utils/errors.js';
 import { getPagination, paginatedResponse } from '../../utils/pagination.js';
@@ -147,6 +147,7 @@ export function assertTenantDocumentUrl(tenantId, url) {
     throw new ApiError(400, 'Document reference is not valid for this workspace', 'INVALID_DOCUMENT_URL');
   }
   const tid = String(tenantId);
+  if (privateWalletPdfKey(tid, value)) return value;
   const marker = `/${tid}/document/`;
   const localPrefix = `/uploads${marker}`;
   if (value.startsWith(localPrefix) && value.length > localPrefix.length && !value.includes('?')) {
@@ -165,6 +166,11 @@ export function assertTenantDocumentUrl(tenantId, url) {
     }
   }
   throw new ApiError(400, 'Document reference is not valid for this workspace', 'INVALID_DOCUMENT_URL');
+}
+
+export async function readWalletFundingPdf({ tenantId, walletId }) {
+  const wallet = await Wallet.findOne({ tenantId, _id: walletId }).select('fundingDocument.fileUrl').lean();
+  return getPrivateWalletPdf(tenantId, wallet?.fundingDocument?.fileUrl);
 }
 
 async function attachFundingDocument({ tenantId, wallet, file, documentUrl }) {

@@ -3,20 +3,23 @@ import { Readable } from 'node:stream';
 import { S3Client } from '@aws-sdk/client-s3';
 import PDFDocument from 'pdfkit';
 import { Window } from 'happy-dom';
+import request from 'supertest';
 import { env } from '../src/config/env.js';
 import { beginDirectPdf, beginDirectPdfSchema, finishDirectPdf, directPdfOrigin } from '../src/modules/mcp/walletsDirectUpload.js';
-import { prepareWalletDocumentUpload } from '../src/modules/mcp/walletsDocumentUpload.js';
+import { prepareWalletDocumentUpload, resolveSetupDocumentUrl, storeChatWalletDocument } from '../src/modules/mcp/walletsDocumentUpload.js';
 import { McpWalletDocumentTicket } from '../src/modules/mcp/mcpWalletDocumentTicket.model.js';
-import { readTemporaryS3Upload, signTemporaryS3Upload } from '../src/services/storage.service.js';
+import { Wallet } from '../src/modules/wallets/wallet.model.js';
+import { createApp } from '../src/app.js';
+import { getPrivateWalletPdf, readTemporaryS3Upload, signTemporaryS3Upload } from '../src/services/storage.service.js';
 import { readChatUploadApp, uploadAppResult } from '../src/modules/mcp/chatFileUploadApp.js';
 import { CHAT_UPLOADS } from '../src/modules/mcp/chatFileUpload.js';
 import { clearTestDb, connectTestDb, disconnectTestDb } from './setup.js';
-import { makeTenant, makeUser } from './helpers.js';
+import { authHeader, makeFundedWallet, makeTenant, makeUser } from './helpers.js';
 
 const configuration = {
   APP_ENV: 'staging', MCP_S3_PDF_UPLOAD_ENABLED: 'true', STORAGE_DRIVER: 'local',
   AWS_ACCESS_KEY_ID: 'test-key', AWS_SECRET_ACCESS_KEY: 'test-secret', AWS_REGION: 'eu-north-1',
-  S3_BUCKET_NAME: 'test-shelfmerch-bucket',
+  S3_BUCKET_NAME: 'test-public-bucket', MCP_PRIVATE_S3_BUCKET: 'shelfmerch-mcp-private', MCP_PRIVATE_S3_REGION: 'ap-south-1',
 };
 const original = Object.fromEntries(Object.keys(configuration).map(key => [key, env[key]]));
 let bytes;
@@ -47,6 +50,7 @@ it('signs the exact configured origin, size, MIME and no-overwrite precondition 
     mime: 'application/pdf', expiresIn: 90 });
   const url = new URL(signed.url);
   expect(url.origin).toBe(directPdfOrigin());
+  expect(url.hostname).toBe('shelfmerch-mcp-private.s3.ap-south-1.amazonaws.com');
   expect(url.searchParams.get('X-Amz-SignedHeaders')).toBe('content-length;content-type;host;if-none-match');
   expect(url.searchParams.get('X-Amz-Expires')).toBe('90');
   expect([...url.searchParams.keys()].some(key => key.toLowerCase().includes('checksum'))).toBe(false);
@@ -71,8 +75,22 @@ it('binds the object to the actor and verifies the existing PDF ticket exactly o
   }
   await expect(finishDirectPdf(ctx, { ...finish, uploadId: 'a'.repeat(32) }, read)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   expect(read).not.toHaveBeenCalled();
-  expect(await finishDirectPdf(ctx, finish, read)).toMatchObject({ ticketId, status: 'ready' });
-  expect(await finishDirectPdf(ctx, finish, read)).toMatchObject({ ticketId, status: 'ready' });
+  const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValue({});
+  try {
+    const documentUrl = `mcp-private:${actor.tenantId}/wallet-pdf/${ticketId}.pdf`;
+    expect(await finishDirectPdf(ctx, finish, read)).toMatchObject({ ticketId, status: 'ready', documentUrl });
+    expect(await finishDirectPdf(ctx, finish, read)).toMatchObject({ ticketId, status: 'ready', documentUrl });
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][0].input).toMatchObject({
+      Bucket: configuration.MCP_PRIVATE_S3_BUCKET, Key: documentUrl.replace('mcp-private:', 'mcp-private/'),
+      Body: bytes, IfNoneMatch: '*',
+    });
+    expect(send.mock.calls[0][0].input.ACL).toBeUndefined();
+    await expect(resolveSetupDocumentUrl({ ...actor, documentTicketId: ticketId })).resolves.toBe(documentUrl);
+    await expect(resolveSetupDocumentUrl({ ...actor, documentUrl })).rejects.toMatchObject({ code: 'INVALID_DOCUMENT_URL' });
+    await expect(getPrivateWalletPdf(otherWorkspace.actor.tenantId, documentUrl)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(send).toHaveBeenCalledOnce();
+  } finally { send.mockRestore(); }
   expect(read).toHaveBeenCalledOnce();
 });
 
@@ -92,8 +110,53 @@ it('rejects mismatched object headers and enforces the signed byte count on stre
     }
     send.mockResolvedValueOnce({ ContentType: mime, ContentLength: bytes.length, Body: Readable.from([bytes]) });
     expect(await readTemporaryS3Upload(args)).toEqual(bytes);
-    expect(send.mock.calls.at(-1)[0].input).toEqual({ Bucket: configuration.S3_BUCKET_NAME, Key: args.key });
+    expect(send.mock.calls.at(-1)[0].input).toEqual({ Bucket: configuration.MCP_PRIVATE_S3_BUCKET, Key: args.key });
   } finally {
+    send.mockRestore();
+  }
+});
+
+it('serves an attached private PDF only through the authorized wallet workspace', async () => {
+  const tenant = await makeTenant();
+  const admin = await makeUser(tenant, 'company_admin');
+  const outsider = await makeUser(await makeTenant(), 'company_admin');
+  const wallet = await makeFundedWallet(tenant);
+  const ticketId = 'a'.repeat(32);
+  const objectKey = `mcp-private/${tenant._id}/wallet-pdf/${ticketId}.pdf`;
+  await Wallet.updateOne({ tenantId: tenant._id, _id: wallet._id }, {
+    $set: { 'fundingDocument.fileUrl': `mcp-private:${tenant._id}/wallet-pdf/${ticketId}.pdf` },
+  });
+  const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValue({
+    Body: Readable.from([bytes]), ContentType: 'application/pdf',
+  });
+  const app = createApp();
+  const route = `/api/v1/wallets/${wallet._id}/funding-document`;
+  try {
+    await request(app).get(route).expect(401);
+    await request(app).get(route).set(authHeader(outsider.token)).expect(404);
+    expect(send).not.toHaveBeenCalled();
+    await request(app).get(route).set(authHeader(admin.token)).expect(200)
+      .expect('Content-Type', /application\/pdf/).expect('Cache-Control', 'private, no-store');
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][0].input).toEqual({ Bucket: configuration.MCP_PRIVATE_S3_BUCKET, Key: objectKey });
+  } finally { send.mockRestore(); }
+});
+
+it.each(['', configuration.S3_BUCKET_NAME])('fails closed when the configured private bucket is %j', async bucket => {
+  const { actor, ticketId } = await fixture();
+  env.MCP_PRIVATE_S3_BUCKET = bucket;
+  const send = vi.spyOn(S3Client.prototype, 'send');
+  try {
+    expect(directPdfOrigin()).toBeNull();
+    await expect(signTemporaryS3Upload({ key: 'mcp-staging/file.pdf', size: bytes.length,
+      mime: 'application/pdf', expiresIn: 30 })).rejects.toMatchObject({ code: 'PRIVATE_STORAGE_UNAVAILABLE' });
+    await expect(storeChatWalletDocument({ ...actor, ticketId, loadFile: async () => ({
+      buffer: bytes, originalname: 'test.pdf', mimetype: 'application/pdf',
+    }) })).rejects.toMatchObject({ code: 'PRIVATE_STORAGE_UNAVAILABLE' });
+    expect(send).not.toHaveBeenCalled();
+    expect((await McpWalletDocumentTicket.findOne({ tenantId: actor.tenantId, ticketId })).status).toBe('pending');
+  } finally {
+    env.MCP_PRIVATE_S3_BUCKET = configuration.MCP_PRIVATE_S3_BUCKET;
     send.mockRestore();
   }
 });

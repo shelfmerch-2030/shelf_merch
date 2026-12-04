@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { inr } from "@/components/platform/platform-ui";
 import { PageHeader } from "@/components/tenant/PageHeader";
 import { useTenantAccess } from "@/hooks/useTenantAccess";
+import { apiFetch } from "@/services/api";
 import {
   fmtDate,
   deptPaletteColor,
@@ -18,6 +19,20 @@ import { WalletHistory } from "./WalletHistory";
 import { EmptyBudgetState } from "./budget/EmptyBudgetState";
 import { RequestTopupDialog } from "./budget/RequestTopupDialog";
 import { WalletDetailsDialog } from "./WalletDetailsDialog";
+
+async function downloadPrivateAgreement(walletId: string) {
+  try {
+    const blob = await apiFetch<Blob>(`/wallets/${encodeURIComponent(walletId)}/funding-document`, { responseType: "blob" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "funding-agreement.pdf";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch {
+    toast.error("Could not download the agreement.");
+  }
+}
 
 function ManagerInviteBadge({ status }: { status: "unassigned" | "pending" | "active" }) {
   if (status === "active") {
@@ -141,7 +156,11 @@ export function OrgDashboard({
                   <Plus size={16} /> Request top-up
                 </button>
               ) : null}
-              {o.fundingFileUrl ? (
+              {o.fundingFileUrl?.startsWith("mcp-private:") ? (
+                <button type="button" className="btn btn-ghost" onClick={() => void downloadPrivateAgreement(walletId)}>
+                  <ArrowDownToLine size={16} /> Download agreement
+                </button>
+              ) : o.fundingFileUrl ? (
                 <a
                   href={o.fundingFileUrl}
                   target="_blank"

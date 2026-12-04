@@ -1,6 +1,8 @@
 import * as walletsService from './wallets.service.js';
 import { validNextStatuses } from '../../services/stateMachine.service.js';
 import { writeAudit } from '../../services/audit.service.js';
+import { pipeline } from 'node:stream/promises';
+import { NotFoundError } from '../../utils/errors.js';
 
 export async function list(req, res) {
   res.json(await walletsService.listWalletsForCaller({ tenantId: req.tenantId, user: req.user }));
@@ -12,6 +14,17 @@ export async function getOne(req, res) {
     walletId: req.params.id,
     user: req.user,
   }));
+}
+
+export async function downloadFundingPdf(req, res) {
+  const object = await walletsService.readWalletFundingPdf({ tenantId: req.tenantId, walletId: req.params.id });
+  if (!object.Body || object.ContentType !== 'application/pdf') {
+    object.Body?.destroy();
+    throw new NotFoundError('Document not found.');
+  }
+  res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.attachment('funding-agreement.pdf');
+  await pipeline(object.Body, res);
 }
 
 export async function create(req, res) {
