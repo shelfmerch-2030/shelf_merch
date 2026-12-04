@@ -3,6 +3,7 @@ import PDFDocument from 'pdfkit';
 import { describe, expect, it, vi } from 'vitest';
 import { CHAT_UPLOADS } from '../src/modules/mcp/chatFileUpload.js';
 import { readChatUploadApp, uploadAppResult } from '../src/modules/mcp/chatFileUploadApp.js';
+import { env } from '../src/config/env.js';
 
 const ticketId = 'a'.repeat(32);
 const fallbackUrl = 'https://staging.shelfmerch.io/upload#uploadToken=private';
@@ -44,6 +45,33 @@ function mount(config, openai, onUpload, swagCollectionId, upload = {}) {
 }
 
 describe('MCP file upload UI', () => {
+  it('shows only the runtime origin on staging PDF cards with direct upload disabled', async () => {
+    const previous = { APP_ENV: env.APP_ENV, MCP_S3_PDF_UPLOAD_ENABLED: env.MCP_S3_PDF_UPLOAD_ENABLED };
+    const view = new Window({ url: 'https://widget.example.test/path?token=private' });
+    try {
+      Object.assign(env, { APP_ENV: 'staging', MCP_S3_PDF_UPLOAD_ENABLED: 'false' });
+      const [resource] = readChatUploadApp(CHAT_UPLOADS.document).contents;
+      expect(resource._meta.ui.csp.connectDomains).toBeUndefined();
+      view.document.write(resource.text);
+      const script = view.document.querySelector('script').textContent;
+      const diagnostic = script.slice(0, script.indexOf('(function startUpload'));
+      const output = view.document.getElementById('pdf-runtime-origin');
+      view.eval(diagnostic);
+      expect(output.textContent).toBe('https://widget.example.test');
+      view.eval('Object.defineProperty(globalThis, "origin", { value: "null", configurable: true })');
+      view.eval(diagnostic);
+      expect(output.textContent).toBe('null (opaque origin)');
+      const blockedRuntime = { get location() { throw new Error('Blocked'); } };
+      new Function('globalThis', 'document', diagnostic)(blockedRuntime, view.document);
+      expect(output.textContent).toBe('Unavailable');
+      expect(readChatUploadApp(CHAT_UPLOADS.artwork).contents[0].text).not.toContain('pdf-runtime-origin');
+      env.APP_ENV = 'production';
+      expect(readChatUploadApp(CHAT_UPLOADS.document).contents[0].text).not.toContain('pdf-runtime-origin');
+    } finally {
+      Object.assign(env, previous);
+      await view.happyDOM.abort();
+    }
+  });
   it('reports the padded card dimensions to both host interfaces after initialization', async () => {
     const notifyIntrinsicHeight = vi.fn();
     const { view, calls } = mount(CHAT_UPLOADS.document, { notifyIntrinsicHeight });

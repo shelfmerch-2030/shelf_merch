@@ -1,6 +1,7 @@
 import { catalogProductCardResourceDomains, catalogSiteOrigin } from './catalogProductCard.js';
 import { storageImageOrigins } from '../../services/storage.service.js';
 import { directPdfOrigin } from './walletsDirectUpload.js';
+import { appEnv } from '../../config/deployment.js';
 
 export function uploadResourceDomains() {
   return [...new Set([...catalogProductCardResourceDomains(), ...storageImageOrigins(), catalogSiteOrigin()])];
@@ -696,6 +697,18 @@ export const uploadCardStyles = `
 export function readChatUploadApp(config) {
   const { title } = config;
   const widget = uploadWidgetConfig(config);
+  const showOrigin = appEnv() === 'staging' && config.tool === 'wallets_store_chat_document';
+  const originDiagnostic = showOrigin ? `
+    (() => {
+      const output = document.getElementById('pdf-runtime-origin');
+      let origin;
+      try {
+        origin = globalThis.location?.origin;
+        if (globalThis.origin === 'null') origin = 'null';
+      } catch { origin = undefined; }
+      output.textContent = origin === 'null' ? 'null (opaque origin)' : origin || 'Unavailable';
+    })();
+  ` : '';
   const script = '(' + startUpload.toString() + ')(' + JSON.stringify(widget) + ');';
   return { contents: [{
     uri: config.uri,
@@ -715,8 +728,9 @@ ${uploadCardStyles}
 </style>
 <main class="upload-card" aria-labelledby="upload-title">
 ${uploadWidgetHeader(config)}
+${showOrigin ? '<p>Staging PDF widget origin: <code id="pdf-runtime-origin">Unavailable</code></p>' : ''}
 ${uploadWidgetControls(config)}
 </main>
-<script>${script}</script></html>`,
+<script>${originDiagnostic}${script}</script></html>`,
   }] };
 }
