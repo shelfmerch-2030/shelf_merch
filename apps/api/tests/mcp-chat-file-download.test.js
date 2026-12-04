@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { resolvePublicHostname } from '../src/modules/copilot/copilotExternalListingMedia.js';
 import { CHAT_UPLOADS, downloadChatFile } from '../src/modules/mcp/chatFileUpload.js';
 
-vi.hoisted(() => vi.stubEnv('MCP_OPENAI_AZURE_FILE_ACCOUNTS', ' verifiedtestregion '));
+vi.hoisted(() => vi.stubEnv('MCP_OPENAI_AZURE_FILE_ACCOUNTS', ' verifiedtestregion , oaisdmntprnortheu '));
 
 const signedPath = '/file-test?signature=private';
 const cdn = 'files-us.oaiusercontent.com';
@@ -23,7 +23,8 @@ function response(statusCode = 200, headers = {}, body = pngBytes) {
 }
 
 describe('ChatGPT file download host policy', () => {
-  it.each(['files.oaiusercontent.com', cdn, centralUs, eastUs3, australiaEast, indiaSouthCentral, 'verifiedtestregion.blob.core.windows.net'])(
+  it.each(['files.oaiusercontent.com', cdn, centralUs, eastUs3, australiaEast, indiaSouthCentral,
+    'verifiedtestregion.blob.core.windows.net', 'oaisdmntprnortheu.blob.core.windows.net'])(
     'downloads from %s using a pinned public address',
     async host => {
       const resolveHost = vi.fn(async () => [publicAddress]);
@@ -54,6 +55,7 @@ describe('ChatGPT file download host policy', () => {
     'https://files.oaiusercontent.com/file#fragment',
     'https://anotheraccount.blob.core.windows.net/file',
     'https://oaisdmntprotherregion.blob.core.windows.net/file',
+    'https://oaisdmntprnortheu2.blob.core.windows.net/file',
     'https://oaisdmntpreastus30.blob.core.windows.net/file',
     'https://oaisdmntprindiasocentral2.blob.core.windows.net/file',
     'https://oaisdmntprindiasocentral.blob.core.windows.net.example.org/file',
