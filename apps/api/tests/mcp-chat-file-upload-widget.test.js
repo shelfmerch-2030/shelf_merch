@@ -1,4 +1,6 @@
 import { Window } from 'happy-dom';
+import { readFileSync } from 'node:fs';
+import { parse } from 'dotenv';
 import PDFDocument from 'pdfkit';
 import { describe, expect, it, vi } from 'vitest';
 import { CHAT_UPLOADS } from '../src/modules/mcp/chatFileUpload.js';
@@ -46,10 +48,14 @@ function mount(config, openai, onUpload, swagCollectionId, upload = {}) {
 
 describe('MCP file upload UI', () => {
   it('shows only the runtime origin on staging PDF cards with direct upload disabled', async () => {
-    const previous = { APP_ENV: env.APP_ENV, MCP_S3_PDF_UPLOAD_ENABLED: env.MCP_S3_PDF_UPLOAD_ENABLED };
+    const previous = { NODE_ENV: env.NODE_ENV, APP_ENV: env.APP_ENV, MCP_S3_PDF_UPLOAD_ENABLED: env.MCP_S3_PDF_UPLOAD_ENABLED };
+    const template = parse(readFileSync(new URL('../../../deploy/env.staging.template', import.meta.url)));
     const view = new Window({ url: 'https://widget.example.test/path?token=private' });
     try {
-      Object.assign(env, { APP_ENV: 'staging', MCP_S3_PDF_UPLOAD_ENABLED: 'false' });
+      Object.assign(env, { NODE_ENV: template.NODE_ENV, APP_ENV: undefined, MCP_S3_PDF_UPLOAD_ENABLED: template.MCP_S3_PDF_UPLOAD_ENABLED });
+      expect(readChatUploadApp(CHAT_UPLOADS.document).contents[0].text).not.toContain('pdf-runtime-origin');
+      env.APP_ENV = template.APP_ENV;
+      expect(env.MCP_S3_PDF_UPLOAD_ENABLED).toBe('false');
       const [resource] = readChatUploadApp(CHAT_UPLOADS.document).contents;
       expect(resource._meta.ui.csp.connectDomains).toBeUndefined();
       view.document.write(resource.text);
