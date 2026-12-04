@@ -6,6 +6,7 @@ function startPointsSetup() {
   let setup, page, selected = new Set(), busy = false, pendingSetup;
   const waiting = new Map();
   const replacedSetupIds = new Set();
+  const submittedConfirmations = new Set();
   let ordinal = 0;
   class BridgeTimeout extends Error {}
   async function withTimeout(promise, duration) {
@@ -131,15 +132,15 @@ function startPointsSetup() {
   }
   function onboarding() {
     screen('onboarding');
-    by('onboarding-back').hidden = !setup.page.pagination.total;
     by('onboarding-description').hidden = !!setup.page.pagination.total;
+    by('method-selection-count').textContent = selected.size ? selected.size + ' selected' : '';
   }
   function showDirectory(next) {
     page = next;
-    if (!page.pagination.total && !by('search').value && !by('department').value) return onboarding();
     screen('recipients');
     const list = by('employees');
     list.replaceChildren();
+    if (!page.items.length) list.append(line('No employees found.'));
     for (const item of page.items) {
       const label = document.createElement('label');
       const checkbox = document.createElement('input');
@@ -204,15 +205,27 @@ function startPointsSetup() {
     const outputId = envelope?.structuredContent?.setupId ?? toolOutput?.setupId;
     if (!data?.setupId || (outputId && outputId !== data.setupId) ||
         data.setupId === setup?.setupId || replacedSetupIds.has(data.setupId)) return;
-    // A reused Step 1 frame can receive a newly opened setup while it still
-    // holds an older ID. Keep initialized onboarding and send steps intact.
-    if (setup && by('configuration').hidden) return;
+    // Outside Step 1, require the host to corroborate a replacement setup
+    // with its tool output before discarding the current panel.
+    if (setup && by('configuration').hidden && outputId !== data.setupId) return;
     if (busy) {
       pendingSetup = [result, toolOutput];
       return;
     }
     if (setup) replacedSetupIds.add(setup.setupId);
     setup = data;
+    page = data.page;
+    for (const id of ['search', 'department', 'amount', 'spreadsheet']) by(id).value = '';
+    for (const id of ['entries', 'manual-review', 'spreadsheet-review', 'hris-content', 'employees', 'send-preview']) {
+      by(id).replaceChildren();
+    }
+    by('send-preview').classList.remove('send-success');
+    libraryFile = undefined;
+    by('spreadsheet-library').textContent = 'Choose spreadsheet';
+    by('spreadsheet-submit').disabled = true;
+    by('contacts-link').hidden = true;
+    by('allocation-form').hidden = false;
+    by('recipient-back').hidden = false;
     by('status').textContent = '';
     by('restart-setup').hidden = true;
     by('contacts-link').href = data.contactsUrl;
@@ -250,7 +263,7 @@ function startPointsSetup() {
       by('recipient-back').hidden = data.sendStarted;
       screen('allocation');
       displaySendReview(data.sendReview);
-    } else if (data.name && data.shopId) showDirectory(data.page);
+    } else if (data.name && data.shopId) onboarding();
     else screen('configuration');
   }
   const selectedStore = () => by('store').querySelector('input:checked');
@@ -283,7 +296,7 @@ function startPointsSetup() {
         return;
       }
       selected = new Set(setup.recipientIds);
-      showDirectory(setup.page);
+      onboarding();
     })();
   };
   by('restart-setup').onclick = safe(async () => {
@@ -300,9 +313,12 @@ function startPointsSetup() {
     boot(result);
   });
   by('options').append(
-    option('Import employees', 'Upload CSV, XLSX or XLS to add employees in bulk.', '↑', () => screen('import')),
-    option('Connect HRMS', 'Connect your HR platform and sync your employee directory.', '↔', async () => { screen('hrms'); await showHris(); }),
-    option('Add manually', 'Add one or multiple employees.', '+', () => {
+    option('Select Existing Employees', 'Search and select from your employee directory.', '✓', () => {
+      showDirectory(page ?? setup.page);
+    }),
+    option('Upload Excel / CSV', 'Upload CSV, XLSX or XLS to add employees in bulk.', '↑', () => screen('import')),
+    option('Import from HRMS', 'Connect your HR platform and sync your employee directory.', '↔', async () => { screen('hrms'); await showHris(); }),
+    option('Add Employees Manually', 'Add one or multiple employees.', '+', () => {
       if (!by('entries').children.length) addRow();
       by('manual-review').replaceChildren();
       screen('manual');
@@ -334,8 +350,10 @@ function startPointsSetup() {
     showDirectory(page);
   });
   by('add-employees').onclick = onboarding;
-  by('onboarding-back').onclick = safe(() => search(1));
-  for (const item of document.querySelectorAll('[data-onboarding-back]')) item.onclick = onboarding;
+  for (const item of document.querySelectorAll('[data-onboarding-back]')) {
+    item.textContent = 'Change selection method';
+    item.onclick = onboarding;
+  }
   by('allocation-next').onclick = safe(async () => {
     const { wallets } = await action('wallets');
     const previous = by('wallet').value;
@@ -367,15 +385,75 @@ function startPointsSetup() {
       const title = document.createElement('summary');
       title.textContent = 'Review recipients';
       people.append(title, ...preview.recipientIdentities.map(person => line(person.name + ' · ' + person.email)));
-      details.append(people, button('Confirm and send', async () => {
-        const outcome = await action('send', { confirmationId: review.confirmationId });
+      const uncertain = 'The request may have completed. Check campaign status before trying again.';
+      const feedback = line('');
+      feedback.setAttribute('role', 'status');
+      feedback.className = 'send-feedback';
+      const confirm = button('Confirm and send', async () => {
+        if (submittedConfirmations.has(review.confirmationId)) return;
+        submittedConfirmations.add(review.confirmationId);
+        confirm.disabled = true;
         by('allocation-form').hidden = true;
         by('recipient-back').hidden = true;
-        details.replaceChildren(line('Campaign ' + outcome.campaignId),
-          line('Status: ' + outcome.status),
-          line(outcome.invitationsAcknowledged + ' invitations acknowledged'),
-          line('Available budget: ' + outcome.unallocatedAmount));
-      }));
+        feedback.classList.add('send-processing');
+        feedback.textContent = 'Sending points to employees. Please wait...';
+        let outcome;
+        try {
+          try { bridge?.setWidgetState?.({ submittedConfirmation: review.confirmationId }); } catch { /* Keep the local guard. */ }
+          outcome = await action('send', { confirmationId: review.confirmationId });
+        } catch (error) {
+          if (['IDEMPOTENT_REPLAY_IN_FLIGHT', 'SEND_POINTS_IN_PROGRESS'].includes(error?.code) ||
+              /operation is already in progress|send is already running/i.test(error?.message || '')) {
+            feedback.textContent = 'Your campaign is already processing. Check campaign status before trying again.';
+          } else if (error?.code === 'CONFIRMATION_EXPIRED' || error?.code === 'CONFIRMATION_INVALID') {
+            feedback.classList.remove('send-processing');
+            feedback.textContent = 'This confirmation is no longer valid. Open a fresh campaign review.';
+          } else {
+            feedback.classList.remove('send-processing');
+            feedback.textContent = uncertain;
+          }
+          return;
+        }
+        if (outcome?.outcome === 'in_progress') {
+          feedback.textContent = 'Your campaign is already processing. Check campaign status before trying again.';
+          return;
+        }
+        if (outcome?.outcome !== 'completed') {
+          feedback.classList.remove('send-processing');
+          feedback.textContent = uncertain;
+          return;
+        }
+        const name = outcome.campaignName || outcome.name;
+        const reference = outcome.campaignId || outcome.id || outcome.confirmationId;
+        const points = outcome.currencyMode === 'points';
+        const heading = document.createElement('h3');
+        heading.textContent = 'Points sent successfully';
+        details.classList.add('send-success');
+        details.replaceChildren(heading);
+        if (name) details.append(line(name));
+        if (Number.isFinite(outcome.recipientCount)) details.append(line(outcome.recipientCount + ' recipients'));
+        if (Number.isFinite(outcome.creditsPerRecipient)) {
+          details.append(line((points ? outcome.creditsPerRecipient * 2 : outcome.creditsPerRecipient) +
+            (points ? ' Points per recipient' : ' INR Credits per recipient')));
+        }
+        if (Number.isFinite(outcome.totalBudget)) details.append(line('Total allocation: ₹' + outcome.totalBudget.toLocaleString('en-IN')));
+        if (outcome.fundingName) details.append(line('Wallet: ' + outcome.fundingName));
+        if (reference) details.append(line('Campaign reference: ' + reference));
+        void rpc('ui/update-model-context', { structuredContent: {
+          outcome: outcome.outcome, campaignId: outcome.campaignId || outcome.id, confirmationId: outcome.confirmationId,
+          campaignName: name, recipientCount: outcome.recipientCount, creditsPerRecipient: outcome.creditsPerRecipient,
+          currencyMode: outcome.currencyMode, totalBudget: outcome.totalBudget, fundingName: outcome.fundingName,
+          invitationStatus: outcome.invitationStatus,
+        } }).catch(() => {});
+      });
+      const submitted = setup.sendStarted || bridge?.widgetState?.submittedConfirmation === review.confirmationId;
+      confirm.disabled = Boolean(submitted);
+      if (submitted) {
+        by('allocation-form').hidden = true;
+        by('recipient-back').hidden = true;
+        feedback.textContent = uncertain;
+      }
+      details.append(people, confirm, feedback);
   }
 
   const template = 'First Name,Last Name,Email,Phone,Role,Department,Employee Code,Address,City,State,PIN Code,Country\n';
@@ -535,14 +613,15 @@ export function readPointsSetupApp(uri = POINTS_SETUP_URI) {
 :root{color-scheme:dark}body{box-sizing:border-box;margin:0;padding:clamp(16px,4vw,24px);font:14px/1.5 system-ui,sans-serif;background:var(--color-background-primary,#171717);color:var(--color-text-primary,#f4f4f4)}
 [hidden]{display:none!important}h2{font-size:19px;line-height:1.35;margin:0 0 8px}p{margin:5px 0 12px}small{display:block;color:#bdbdbd;margin-top:3px}button,input,select{font:inherit;color:inherit}input:not([type=checkbox]),select,button{padding:8px 12px;border:1px solid #535353;border-radius:10px;background:#262626;max-width:100%;box-sizing:border-box}button{cursor:pointer}button:disabled{opacity:.55;cursor:default}button:focus-visible,a:focus-visible{outline:2px solid #b3d1ff;outline-offset:2px}.option{display:block;width:100%;text-align:left;padding:13px 16px;margin:8px 0}.group,form,.employee{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.employee{margin:8px 0}.employee input{flex:1 1 125px;min-width:0}.primary{background:#f1f1f1;color:#171717;font-weight:600}.list{padding:8px 0}.list label{display:flex;align-items:center;gap:8px;padding:5px 0}.muted{color:#bdbdbd}a{color:#b3d1ff}#status{overflow-wrap:anywhere}</style>
 <style>
+#send-preview .send-feedback:empty{display:none}.send-processing{display:flex;align-items:center;gap:9px}.send-processing::before{content:"";width:14px;height:14px;flex:none;border:2px solid currentColor;border-inline-end-color:transparent;border-radius:50%;animation:send-spin .8s linear infinite}@keyframes send-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.send-processing::before{animation:none}}.send-success{margin-top:12px;padding:12px 16px;border:1px solid #535353;border-radius:12px}.send-success h3{margin:0 0 8px}
 #setup-form{display:grid;gap:16px}#setup-form fieldset{padding:0;margin:0;border:0;min-width:0}#setup-form legend,#setup-form>label{font-weight:600}#store{display:grid;gap:8px;margin-top:8px}.store-row{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid #535353;border-radius:12px;cursor:pointer;min-width:0;overflow-wrap:anywhere}.store-row:has(input:checked){border-color:#b3d1ff;background:#262626}.store-row input{flex:none;accent-color:#b3d1ff}.store-row small{margin-top:2px}#name{width:100%;margin-top:6px}#configure-continue{width:100%}
 </style>
 <section id="configuration" hidden><h2>Set up Send Points</h2><form id="setup-form"><fieldset><legend>Select a store</legend><div id="store"></div><p id="no-stores" hidden>No live stores are available.</p></fieldset><label for="name">Campaign name<input id="name" placeholder="Enter a campaign name" maxlength="160" required></label><label id="currency-note" hidden><input id="acknowledge" type="checkbox"> This store sends INR Credits. Continue with INR Credits.</label><button class="primary" id="configure-continue">Continue</button></form><button type="button" id="restart-setup" hidden>Start a new setup</button></section>
-<section id="onboarding" hidden><h2>Add campaign recipients</h2><p id="onboarding-description">No employees found in your directory. Choose how you'd like to add them.</p><div id="options"></div><button id="onboarding-back">Back to recipients</button></section>
+<section id="onboarding" hidden><h2>Add campaign recipients</h2><p id="onboarding-description">No employees found in your directory. Choose how you'd like to add them.</p><p id="method-selection-count" aria-live="polite"></p><div id="options"></div></section>
 <section id="manual" hidden><h2>Add employees</h2><form id="manual-form"><div id="entries"></div><button type="button" id="add-row">Add another</button><button class="primary">Review employees</button></form><div id="manual-review"></div><button data-onboarding-back>Back</button></section>
 <section id="import" hidden><h2>Import employees</h2><p>CSV, XLSX or XLS · Up to 5 MB and 1,000 rows</p><p><a id="template" download="contacts-import-template.csv">Download import template</a></p><form id="spreadsheet-form"><input id="spreadsheet" type="file" aria-label="Employee spreadsheet" accept=".csv,.xlsx,.xls" required><button type="button" id="spreadsheet-library" hidden>Choose spreadsheet</button><button class="primary" id="spreadsheet-submit" disabled>Review file</button></form><div id="spreadsheet-review"></div><p><a id="contacts-link" target="_blank" rel="noopener noreferrer" hidden>Open ShelfMerch Contacts</a></p><button id="refresh-import">Refresh recipients</button><button data-onboarding-back>Back</button></section>
 <section id="hrms" hidden><h2>Connect HRMS</h2><div id="hris-content"></div><button data-onboarding-back>Back</button></section>
-<section id="recipients" hidden><h2>Select recipients</h2><form id="search-form"><input id="search" aria-label="Search by name or email" placeholder="Name or email" maxlength="80"><input id="department" aria-label="Department" placeholder="Department" maxlength="120"><button>Search</button></form><div class="list" id="employees"></div><div class="group"><button id="previous">Previous</button><button id="next">Next</button><span id="count"></span><button id="all">Select all eligible</button><button id="clear">Clear</button></div><p></p><div class="group"><button id="add-employees">Add employees</button><button id="edit-setup">Edit campaign details</button><button class="primary" id="allocation-next">Continue</button></div></section>
+<section id="recipients" hidden><h2>Select recipients</h2><form id="search-form"><input id="search" aria-label="Search by name or email" placeholder="Name or email" maxlength="80"><input id="department" aria-label="Department" placeholder="Department" maxlength="120"><button>Search</button></form><div class="list" id="employees"></div><div class="group"><button id="previous">Previous</button><button id="next">Next</button><span id="count"></span><button id="all">Select all eligible</button><button id="clear">Clear</button></div><p></p><div class="group"><button id="add-employees">Change selection method</button><button id="edit-setup">Edit campaign details</button><button class="primary" id="allocation-next">Continue</button></div></section>
 <section id="allocation" hidden><h2>Set rewards</h2><form id="allocation-form"><select id="wallet" aria-label="Organisation budget" required></select><label id="allocation-label" for="amount"></label><input id="amount" type="number" min="1" step="1" required><button class="primary">Review campaign</button></form><div id="send-preview"></div><button id="recipient-back">Back to recipients</button></section>
 <p role="status" id="status"></p><script>(${startPointsSetup.toString()})();</script>`,
   }] };

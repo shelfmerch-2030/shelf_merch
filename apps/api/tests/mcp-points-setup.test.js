@@ -103,7 +103,8 @@ describe('MCP Send Points employee onboarding', () => {
       by('acknowledge').checked = currencyMode === 'inr';
       by('name').value = 'Employee rewards';
       by('setup-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
-      await vi.waitFor(() => expect(by('recipients').hidden, by('status').textContent).toBe(false));
+      await vi.waitFor(() => expect(by('onboarding').hidden, by('status').textContent).toBe(false));
+      by('options').querySelector('button').click();
       expect(by('employees').textContent).toContain('Ada Doe');
       expect(callTool).toHaveBeenCalledExactlyOnceWith('campaigns_points_setup_action', {
         setupId: setup.setupId, action: 'configure', name: 'Employee rewards', shopId: String(shop._id),
@@ -216,12 +217,12 @@ describe('MCP Send Points employee onboarding', () => {
     }
   });
 
-  it('offers three onboarding options for an empty directory and requires confirmation to create contacts', async () => {
+  it('offers four onboarding options for an empty directory and requires confirmation to create contacts', async () => {
     const { ctx, tenant } = await company();
     const { setupId, page } = await openPointsSetup(ctx);
     expect(page.items).toEqual([]);
     const html = readPointsSetupApp().contents[0].text;
-    for (const title of ['Import employees', 'Connect HRMS', 'Add manually']) expect(html).toContain(title);
+    for (const title of ['Select Existing Employees', 'Upload Excel / CSV', 'Import from HRMS', 'Add Employees Manually']) expect(html).toContain(title);
     const action = (action, args = {}) => pointsSetupAction(ctx, { setupId, action, ...args });
     await expect(action('saveEmployees', { confirmationId: 'missing' })).rejects.toMatchObject({ status: 409 });
     const rows = [{ name: 'Ada Doe', email: 'ada@example.com' }, { name: 'Invalid', email: 'bad' },
@@ -279,7 +280,7 @@ describe('MCP Send Points employee onboarding', () => {
       window.eval(window.document.querySelector('script').textContent);
       const by = id => window.document.getElementById(id);
       expect(by('manual').hidden).toBe(true);
-      by('options').querySelector('button').click();
+      by('options').querySelectorAll('button')[1].click();
       await Promise.resolve();
       const file = new window.File([csv], 'employees.csv', { type: 'text/csv' });
       if (source === 'local') {
