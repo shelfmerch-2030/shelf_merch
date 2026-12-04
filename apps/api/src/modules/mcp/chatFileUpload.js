@@ -127,24 +127,27 @@ export async function downloadChatFileBytes(maxMb, file, { resolveHost = resolve
   const hostname = safeDownloadHostname(url);
   if (!hostname || (!hostname.endsWith(FILE_HOST_SUFFIX) && !OPENAI_AZURE_FILE_HOSTS.has(hostname)) ||
       url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) {
-    throw downloadError('FILE_HOST_NOT_ALLOWED', { downloadHost: hostname });
+    throw downloadError('FILE_HOST_NOT_ALLOWED', { downloadHost: hostname, stage: 'url_policy' });
   }
   const maxBytes = maxMb * MB;
   const signal = AbortSignal.timeout(20_000);
   let buffer;
+  let stage = 'dns';
   try {
     const [address] = (await resolveHost(hostname)) || [];
-    if (!address) throw downloadError();
+    if (!address) throw downloadError('FILE_DOWNLOAD_FAILED', { stage: 'dns_no_public_address' });
     signal.throwIfAborted();
+    stage = 'https_request';
     const response = await request(url, address, signal);
     if (response.statusCode !== 200 || Number(response.headers['content-length']) > maxBytes) {
       response.destroy();
       if (response.statusCode === 401 || response.statusCode === 403 || response.statusCode === 404 || response.statusCode === 410) {
-        throw downloadError('FILE_LINK_EXPIRED');
+        throw downloadError('FILE_LINK_EXPIRED', { stage: 'http_response', httpStatus: response.statusCode });
       }
       if (response.statusCode === 200) throw new ApiError(413, 'The file exceeds the upload size limit.', 'FILE_TOO_LARGE');
-      throw downloadError();
+      throw downloadError('FILE_DOWNLOAD_FAILED', { stage: 'http_response', httpStatus: response.statusCode });
     }
+    stage = 'response_body';
     const chunks = [];
     let size = 0;
     for await (const chunk of response) {
@@ -155,7 +158,7 @@ export async function downloadChatFileBytes(maxMb, file, { resolveHost = resolve
     buffer = Buffer.concat(chunks);
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    throw downloadError();
+    throw downloadError('FILE_DOWNLOAD_FAILED', { stage, timedOut: signal.aborted });
   }
   return buffer;
 }

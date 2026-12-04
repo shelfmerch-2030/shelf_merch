@@ -10,12 +10,12 @@ const setup = (setupId, recipientIds = []) => ({
 });
 const methods = ['Select Existing Employees', 'Upload Excel / CSV', 'Import from HRMS', 'Add Employees Manually'];
 
-function mount(data) {
+function mount(data, fileBridge = {}) {
   const window = new Window({ url: 'https://widget.example.test' });
   Object.defineProperty(window, 'parent', { value: { postMessage() {} } });
   const callTool = vi.fn(async () => ({ _meta: { setupResult: { providers: [] } } }));
   const uploadFile = vi.fn();
-  window.openai = { toolResponseMetadata: { setup: data }, widgetState: { method: 'import' }, callTool, uploadFile };
+  window.openai = { toolResponseMetadata: { setup: data }, widgetState: { method: 'import' }, callTool, uploadFile, ...fileBridge };
   window.document.write(readPointsSetupApp().contents[0].text);
   window.eval(window.document.querySelector('script').textContent);
   const by = id => window.document.getElementById(id);
@@ -30,6 +30,35 @@ function mount(data) {
   }
   return { window, by, choose, switchMethod, expectChooser, callTool, uploadFile };
 }
+
+it('requests the spreadsheet URL immediately before import and requires reselection on a known download failure', async () => {
+  const bridge = {
+    uploadFile: vi.fn(async () => ({ fileId: 'selected-file' })),
+    getFileDownloadUrl: vi.fn(async () => ({ downloadUrl: 'https://files.oaiusercontent.com/fresh' })),
+    callTool: vi.fn(async () => ({ isError: true, structuredContent: { code: 'FILE_LINK_EXPIRED' } })),
+  };
+  const view = mount(setup('current', [employee.id]), bridge);
+  try {
+    view.choose(1);
+    await Promise.resolve();
+    const file = new view.window.File(['fake XLSX bytes'], 'employees.xlsx');
+    Object.defineProperty(view.by('spreadsheet'), 'files', { value: [file] });
+    view.by('spreadsheet').dispatchEvent(new view.window.Event('change'));
+    view.by('spreadsheet-form').dispatchEvent(new view.window.Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(view.by('status').textContent).toContain('Choose it again for a fresh link'));
+    expect(bridge.uploadFile).toHaveBeenCalledExactlyOnceWith(file);
+    expect(bridge.getFileDownloadUrl).toHaveBeenCalledExactlyOnceWith({ fileId: 'selected-file' });
+    expect(bridge.callTool).toHaveBeenCalledExactlyOnceWith('campaigns_points_setup_import', expect.objectContaining({
+      setupId: 'current', file: expect.objectContaining({ download_url: 'https://files.oaiusercontent.com/fresh' }),
+    }));
+    expect(bridge.uploadFile.mock.invocationCallOrder[0]).toBeLessThan(bridge.getFileDownloadUrl.mock.invocationCallOrder[0]);
+    expect(bridge.getFileDownloadUrl.mock.invocationCallOrder[0]).toBeLessThan(bridge.callTool.mock.invocationCallOrder[0]);
+    expect(view.by('spreadsheet-submit').disabled).toBe(true);
+    expect(view.by('contacts-link').hidden).toBe(false);
+    view.switchMethod('import');
+    expect(view.by('method-selection-count').textContent).toBe('1 selected');
+  } finally { await view.window.happyDOM.abort(); }
+});
 
 it('opens all methods on a new card even if the host supplies old spreadsheet UI state', async () => {
   const view = mount(setup('fresh'));

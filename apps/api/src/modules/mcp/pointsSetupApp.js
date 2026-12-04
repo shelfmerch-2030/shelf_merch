@@ -514,8 +514,21 @@ function startPointsSetup() {
         transferFailed('getFileDownloadUrl', 'rejected', error);
       }
       if (!downloadUrl) transferFailed('getFileDownloadUrl', 'missing_download_url');
-      const review = await tool('campaigns_points_setup_import', { setupId: setup.setupId,
-        file: { download_url: downloadUrl, file_id: fileId, file_name: name, mime_type: type || undefined } });
+      let review;
+      try {
+        review = await tool('campaigns_points_setup_import', { setupId: setup.setupId,
+          file: { download_url: downloadUrl, file_id: fileId, file_name: name, mime_type: type || undefined } });
+      } catch (error) {
+        if (!['FILE_HOST_NOT_ALLOWED', 'FILE_LINK_EXPIRED', 'FILE_DOWNLOAD_FAILED'].includes(error?.code)) throw error;
+        libraryFile = undefined;
+        by('spreadsheet').value = '';
+        by('spreadsheet-library').textContent = 'Choose spreadsheet';
+        by('spreadsheet-submit').disabled = true;
+        by('contacts-link').hidden = false;
+        throw new Error(error.code === 'FILE_HOST_NOT_ALLOWED'
+          ? 'ShelfMerch could not use this download host. Import the spreadsheet in ShelfMerch Contacts.'
+          : 'ShelfMerch could not retrieve the spreadsheet. Choose it again for a fresh link.');
+      }
       by('status').textContent = '';
       displayEmployeeReview(review, by('spreadsheet-review'));
     })();

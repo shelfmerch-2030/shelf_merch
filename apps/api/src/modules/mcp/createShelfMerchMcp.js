@@ -557,6 +557,15 @@ export const shelfMerchMcpHandler = createMcpHandler(
     }, async (args, ctx) => {
       try { return { _meta: { setupResult: await pointsSetupFile(ctx, args) }, content: [] }; }
       catch (error) {
+        if (['FILE_HOST_NOT_ALLOWED', 'FILE_LINK_EXPIRED', 'FILE_DOWNLOAD_FAILED'].includes(error?.code)) {
+          logger.warn({
+            tool: 'campaigns_points_setup_import', requestId: getRequestContext()?.requestId,
+            downloadHost: chatDownloadHostname(args.file.download_url), errCode: error.code,
+            stage: error.details?.stage, httpStatus: error.details?.httpStatus, timedOut: error.details?.timedOut,
+          }, 'MCP spreadsheet download failed');
+          return { isError: true, structuredContent: { code: error.code },
+            content: [{ type: 'text', text: chatUploadError(error) }] };
+        }
         return { isError: true, content: [{ type: 'text', text: error instanceof ApiError && error.status < 500
           ? error.message : 'Could not read the spreadsheet. Try again.' }] };
       }

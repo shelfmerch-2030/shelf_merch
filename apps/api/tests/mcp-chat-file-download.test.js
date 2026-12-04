@@ -88,7 +88,7 @@ describe('ChatGPT file download host policy', () => {
     await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + eastUs3 + signedPath), {
       resolveHost: host => resolvePublicHostname(host, lookup),
       request,
-    })).rejects.toMatchObject({ code: 'FILE_DOWNLOAD_FAILED' });
+    })).rejects.toMatchObject({ code: 'FILE_DOWNLOAD_FAILED', details: { stage: 'dns_no_public_address' } });
     expect(request).not.toHaveBeenCalled();
   });
 
@@ -99,11 +99,23 @@ describe('ChatGPT file download host policy', () => {
       const request = vi.fn(async () => redirected);
       await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + eastUs3 + signedPath), {
         resolveHost: async () => [publicAddress], request,
-      })).rejects.toMatchObject({ code: 'FILE_DOWNLOAD_FAILED' });
+      })).rejects.toMatchObject({ code: 'FILE_DOWNLOAD_FAILED', details: { stage: 'http_response', httpStatus: 302 } });
       expect(redirected.destroyed).toBe(true);
       expect(request).toHaveBeenCalledOnce();
     },
   );
+
+  it.each([[403, 'FILE_LINK_EXPIRED'], [503, 'FILE_DOWNLOAD_FAILED']])('records upstream HTTP %i safely', async (status, code) => {
+    await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + eastUs3 + signedPath), {
+      resolveHost: async () => [publicAddress], request: async () => response(status),
+    })).rejects.toMatchObject({ code, details: { stage: 'http_response', httpStatus: status } });
+  });
+
+  it('separates request errors from HTTP responses without retaining the exception', async () => {
+    await expect(downloadChatFile(CHAT_UPLOADS.artwork, file('https://' + eastUs3 + signedPath), {
+      resolveHost: async () => [publicAddress], request: async () => { throw new Error(signedPath); },
+    })).rejects.toMatchObject({ code: 'FILE_DOWNLOAD_FAILED', details: { stage: 'https_request', timedOut: false } });
+  });
 
   it.each([{ 'content-length': '8' }, {}])('enforces the byte limit with headers %j', async headers => {
     await expect(downloadChatFile({ ...CHAT_UPLOADS.artwork, maxMb: 0.000001 }, file('https://' + cdn + signedPath), {
