@@ -130,6 +130,7 @@ const envSchema = z.object({
   AWS_REGION: z.string().optional().default(''),
   S3_BUCKET_NAME: z.string().optional().default(''),
   S3_PUBLIC_BASE_URL: z.string().optional().default(''),
+  MCP_S3_PDF_UPLOAD_ENABLED: z.enum(['true', 'false']).default('false'),
   STORAGE_DRIVER: z.enum(['auto', 'local', 's3', 'r2']).default('auto'),
 
   RAZORPAY_KEY_ID: z.string().optional().default(''),

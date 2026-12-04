@@ -12,6 +12,9 @@ const mcpWalletDocumentTicketSchema = new mongoose.Schema(
     documentUrl: { type: String, default: '' },
     mimeType: { type: String, default: '' },
     originalName: { type: String, default: '' },
+    directUpload: { type: new mongoose.Schema({
+      id: String, key: String, size: Number, originalName: String, expiresAt: Date,
+    }, { _id: false }), default: null, select: false },
     expiresAt: { type: Date, required: true },
   },
   { timestamps: true },

@@ -1,5 +1,6 @@
 import { catalogProductCardResourceDomains, catalogSiteOrigin } from './catalogProductCard.js';
 import { storageImageOrigins } from '../../services/storage.service.js';
+import { directPdfOrigin } from './walletsDirectUpload.js';
 
 export function uploadResourceDomains() {
   return [...new Set([...catalogProductCardResourceDomains(), ...storageImageOrigins(), catalogSiteOrigin()])];
@@ -89,8 +90,9 @@ export function startUpload(config, embedded) {
     });
   }
   const canUpload = () => typeof bridge?.uploadFile === 'function';
-  const canChoose = () => typeof bridge?.getFileDownloadUrl === 'function' &&
-    (canUpload() || typeof bridge?.selectFiles === 'function');
+  const canDownload = () => typeof bridge?.getFileDownloadUrl === 'function';
+  const canChoose = () => config.directOrigin || (canDownload() &&
+    (canUpload() || typeof bridge?.selectFiles === 'function'));
   function sync() {
     browse.hidden = !ticket || ready || !canChoose();
     browse.disabled = input.disabled = active || ready || ticketClosed;
@@ -100,7 +102,8 @@ export function startUpload(config, embedded) {
     browse.setAttribute('aria-label', selection ? selection.fileName + '. Choose a different file' : chooseLabel);
     byId('filename').textContent = selection?.fileName || chooseLabel;
     submit.hidden = !ticket || ready || !canChoose();
-    submit.disabled = !selection || active || ready || ticketClosed;
+    submit.disabled = !selection || active || ready || ticketClosed ||
+      (selection.directFailed && (!canUpload() || !canDownload()));
     submit.textContent = verifying ? 'Verifying…' : uploading ? 'Uploading…' : retry && !ticketClosed ? 'Try again' : config.button;
     submit.classList.toggle('is-busy', verifying || uploading);
     fallback.hidden = !fallbackAvailable || ready || active || ticketClosed || (canChoose() && !retry);
@@ -273,6 +276,44 @@ export function startUpload(config, embedded) {
     showStatus('');
     sync();
     try {
+      if (config.directOrigin && file.local && !file.directFailed) {
+        try {
+          if (!file.directId) {
+            const reply = await callTool('wallets_begin_direct_pdf_upload', {
+              ticketId: ticket, name: file.fileName, size: file.local.size, mime: file.mimeType || '',
+            });
+            const grant = reply?._meta?.directPdf;
+            if (reply?.isError || !grant?.uploadId || new URL(grant.url).origin !== config.directOrigin) throw new Error();
+            await new Promise((resolve, reject) => {
+              const xhr = new XMLHttpRequest();
+              xhr.open('PUT', grant.url);
+              xhr.timeout = 90000;
+              for (const [name, value] of Object.entries(grant.headers)) xhr.setRequestHeader(name, value);
+              xhr.upload.onprogress = event => {
+                if (event.lengthComputable) showStatus('Uploading PDF · ' + Math.round(event.loaded / event.total * 100) + '%');
+              };
+              xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error());
+              xhr.onerror = xhr.ontimeout = xhr.onabort = () => reject(new Error());
+              xhr.send(file.local);
+            });
+            file.directId = grant.uploadId;
+          }
+          showStatus('Verifying PDF…');
+          const reply = await callTool('wallets_finish_direct_pdf_upload', { ticketId: ticket, uploadId: file.directId });
+          const result = { structuredContent: reply?._meta?.directPdf };
+          if (reply?.isError || !isVerified(result)) throw new Error();
+          verify(result);
+          return;
+        } catch {
+          if (await checkTicket().catch(() => false)) return;
+          file.directFailed = !file.directId;
+          throw new Error(file.directId ? 'Could not verify the PDF. Check the connection and try again.'
+            : canUpload() && canDownload() ? 'Direct upload could not finish. Try again to upload through ChatGPT.'
+              : canDownload() && typeof bridge?.selectFiles === 'function'
+                ? 'Direct upload could not finish. Choose a file from ChatGPT or use the browser link.'
+              : 'Direct upload could not finish. Upload in ShelfMerch using the browser link.');
+        }
+      }
       if (!file.fileId && file.local) {
         let uploaded;
         try { uploaded = await withTimeout(bridge.uploadFile(file.local), 60_000); }
@@ -387,7 +428,8 @@ export function startUpload(config, embedded) {
     }
   });
   browse.addEventListener('click', async () => {
-    if (canUpload()) {
+    if (canUpload() || (config.directOrigin &&
+        (!selection?.directFailed || !canDownload() || typeof bridge?.selectFiles !== 'function'))) {
       input.click();
       return;
     }
@@ -574,7 +616,8 @@ export function startUpload(config, embedded) {
 }
 
 export function uploadWidgetConfig({ tool, statusTool, button, mime, extension, maxMb, next }) {
-  return { tool, statusTool, button, mime, extension, maxMb, next };
+  return { tool, statusTool, button, mime, extension, maxMb, next,
+    ...(tool === 'wallets_store_chat_document' && directPdfOrigin() ? { directOrigin: directPdfOrigin() } : {}) };
 }
 
 export function uploadWidgetHeader({ title, hint }, heading = 'h1', id = 'upload-title') {
@@ -652,11 +695,15 @@ export const uploadCardStyles = `
 
 export function readChatUploadApp(config) {
   const { title } = config;
-  const script = '(' + startUpload.toString() + ')(' + JSON.stringify(uploadWidgetConfig(config)) + ');';
+  const widget = uploadWidgetConfig(config);
+  const script = '(' + startUpload.toString() + ')(' + JSON.stringify(widget) + ');';
   return { contents: [{
     uri: config.uri,
     mimeType: 'text/html;profile=mcp-app',
-    _meta: uploadAppResourceMeta,
+    _meta: widget.directOrigin ? {
+      ...uploadAppResourceMeta,
+      ui: { ...uploadAppResourceMeta.ui, csp: { ...uploadAppResourceMeta.ui.csp, connectDomains: [widget.directOrigin] } },
+    } : uploadAppResourceMeta,
     text: `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
 <style>

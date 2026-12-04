@@ -64,6 +64,8 @@ it.each(['success', 'in progress', 'timeout', 'disconnected', 'expired', 'unveri
         for (const detail of ['Verified rewards', '13 recipients', '1000 INR Credits', '₹13,000', 'Verified wallet', 'backend-campaign']) {
           expect(panel.textContent).toContain(detail);
         }
+        expect(panel.querySelector('dl').textContent).toContain('Total allocation₹13,000');
+        expect(panel.querySelector('.receipt-reference').textContent).toContain('backend-campaign');
         expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
           method: 'ui/update-model-context', params: { structuredContent: expect.objectContaining({
             outcome: 'completed', campaignId: 'backend-campaign',

@@ -467,6 +467,7 @@ import {
 
 import { CHAT_UPLOADS, chatDownloadHostname, chatUploadError, chatUploadInput, chatUploadOutput, chatUploadPrepareOutput, storeChatUpload } from './chatFileUpload.js';
 import { readChatUploadApp, uploadAppResourceMeta, uploadAppResult, uploadAppToolMeta } from './chatFileUploadApp.js';
+import { beginDirectPdf, beginDirectPdfSchema, directPdfOrigin, finishDirectPdf, finishDirectPdfSchema } from './walletsDirectUpload.js';
 import { z } from 'zod';
 import { ApiError } from '../../utils/errors.js';
 import { POINTS_SETUP_URI, POINTS_SETUP_LEGACY_URIS, POINTS_SETUP_SCOPE, POINTS_SEND_SCOPE, openPointsSetup, pointsSetupAction, pointsSetupActionSchema, pointsSetupFile, pointsSetupFileSchema, pointsSetupOpenSchema } from './pointsSetup.js';
@@ -570,6 +571,24 @@ export const shelfMerchMcpHandler = createMcpHandler(
           ? error.message : 'Could not read the spreadsheet. Try again.' }] };
       }
     });
+    if (directPdfOrigin()) {
+      for (const [name, inputSchema, handler] of [
+        ['wallets_begin_direct_pdf_upload', beginDirectPdfSchema, beginDirectPdf],
+        ['wallets_finish_direct_pdf_upload', finishDirectPdfSchema, finishDirectPdf],
+      ]) {
+        server.registerTool(name, {
+          description: 'Authorize or verify a PDF against its existing wallet document ticket.',
+          inputSchema, scopeChallenge: requireScopes('wallets:setup'),
+          annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+          _meta: { ...collectionPickerAppToolMeta(), securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }] },
+        }, async (args, ctx) => {
+          try { return { _meta: { directPdf: await handler(ctx, args) }, content: [] }; }
+          catch {
+            return { isError: true, content: [{ type: 'text', text: 'ShelfMerch could not complete the direct PDF upload.' }] };
+          }
+        });
+      }
+    }
     for (const config of Object.values(CHAT_UPLOADS)) {
       const securitySchemes = [{ type: 'oauth2', scopes: [config.scope] }];
       for (const [index, uri] of [config.uri, ...config.legacyUris].entries()) {

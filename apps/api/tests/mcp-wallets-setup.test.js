@@ -617,7 +617,7 @@ describe('MCP organization wallet setup', () => {
     const descriptors = rpcBody(tools).result.tools;
     for (const [name, uri, aliases, hint] of [
       ['products_prepare_artwork_upload', 'ui://shelfmerch/upload-artwork-v5.html', CHAT_UPLOADS.artwork.legacyUris, CHAT_UPLOADS.artwork.hint],
-      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v8.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
+      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v9.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
       ['collections_prepare_product_picker', 'ui://shelfmerch/collection-product-picker-v6.html', [], CHAT_UPLOADS.artwork.hint],
     ]) {
       const descriptor = descriptors.find(tool => tool.name === name);

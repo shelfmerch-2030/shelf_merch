@@ -43,18 +43,70 @@ async function getR2() {
 }
 
 let s3Client = null;
-async function getS3() {
-  if (!s3Client) {
-    const { S3Client } = await import('@aws-sdk/client-s3');
-    s3Client = new S3Client({
-      region: env.AWS_REGION,
-      credentials: {
-        accessKeyId: env.AWS_ACCESS_KEY_ID,
-        secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
-      },
-    });
+let s3UploadSigner = null;
+async function getS3(forPresigning = false) {
+  const cached = forPresigning ? s3UploadSigner : s3Client;
+  if (cached) return cached;
+  const { S3Client } = await import('@aws-sdk/client-s3');
+  const client = new S3Client({
+    region: env.AWS_REGION,
+    credentials: {
+      accessKeyId: env.AWS_ACCESS_KEY_ID,
+      secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+    },
+    // The browser supplies the body after signing, so the SDK must not sign
+    // an automatic checksum of the empty server-side request.
+    ...(forPresigning ? { requestChecksumCalculation: 'WHEN_REQUIRED' } : {}),
+  });
+  if (forPresigning) s3UploadSigner = client;
+  else s3Client = client;
+  return client;
+}
+
+export function temporaryS3UploadOrigin() {
+  const bucket = env.S3_BUCKET_NAME;
+  const region = env.AWS_REGION;
+  if (!s3Configured() || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) ||
+      !/^[a-z]{2}-[a-z]+-\d+$/.test(region)) return null;
+  const host = `s3.${region}.amazonaws.com`;
+  return `https://${bucket.includes('.') ? host : bucket + '.' + host}`;
+}
+
+export async function signTemporaryS3Upload({ key, size, mime, expiresIn }) {
+  const { PutObjectCommand } = await import('@aws-sdk/client-s3');
+  const { getSignedUrl } = await import('@aws-sdk/s3-request-presigner');
+  const headers = { 'content-type': mime, 'if-none-match': '*' };
+  const client = await getS3(true);
+  const command = new PutObjectCommand({ Bucket: env.S3_BUCKET_NAME, Key: key,
+    ContentLength: size, ContentType: mime, IfNoneMatch: '*' });
+  const url = await getSignedUrl(client, command, { expiresIn,
+    signableHeaders: new Set(['content-type', 'content-length', 'if-none-match']) });
+  const parsed = new URL(url);
+  const signed = parsed.searchParams.get('X-Amz-SignedHeaders')?.split(';') ?? [];
+  if (parsed.origin !== temporaryS3UploadOrigin() ||
+      !['content-type', 'content-length', 'if-none-match'].every(header => signed.includes(header))) {
+    throw new Error('Unexpected staging upload signature');
   }
-  return s3Client;
+  return { url, headers };
+}
+
+export async function readTemporaryS3Upload({ key, size, mime }) {
+  const { GetObjectCommand } = await import('@aws-sdk/client-s3');
+  const response = await (await getS3()).send(new GetObjectCommand({ Bucket: env.S3_BUCKET_NAME, Key: key }),
+    { abortSignal: AbortSignal.timeout(20000) });
+  if (!response.Body || response.ContentLength !== size || response.ContentType !== mime) {
+    response.Body?.destroy();
+    throw new ApiError(422, 'Uploaded file does not match the upload grant.', 'INVALID_FILE');
+  }
+  const chunks = [];
+  let received = 0;
+  for await (const chunk of response.Body) {
+    received += chunk.length;
+    if (received > size) throw new ApiError(422, 'Uploaded file exceeds the upload grant.', 'INVALID_FILE');
+    chunks.push(chunk);
+  }
+  if (received !== size) throw new ApiError(422, 'Uploaded file is incomplete.', 'INVALID_FILE');
+  return Buffer.concat(chunks, received);
 }
 
 /** Public URL for an S3 object key (path-style when bucket name contains dots). */

@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { resolvePublicHostname } from '../src/modules/copilot/copilotExternalListingMedia.js';
 import { CHAT_UPLOADS, downloadChatFile } from '../src/modules/mcp/chatFileUpload.js';
 
-vi.hoisted(() => vi.stubEnv('MCP_OPENAI_AZURE_FILE_ACCOUNTS', ' verifiedtestregion '));
+vi.hoisted(async () => {
+  const { readFileSync } = await import('node:fs');
+  const { parse } = await import('dotenv');
+  const template = parse(readFileSync(new URL('../../../deploy/env.staging.template', import.meta.url)));
+  vi.stubEnv('MCP_OPENAI_AZURE_FILE_ACCOUNTS', ' verifiedtestregion , ' + template.MCP_OPENAI_AZURE_FILE_ACCOUNTS);
+});
 
 const signedPath = '/file-test?signature=private';
 const cdn = 'files-us.oaiusercontent.com';
@@ -23,7 +28,9 @@ function response(statusCode = 200, headers = {}, body = pngBytes) {
 }
 
 describe('ChatGPT file download host policy', () => {
-  it.each(['files.oaiusercontent.com', cdn, centralUs, eastUs3, australiaEast, indiaSouthCentral, 'verifiedtestregion.blob.core.windows.net'])(
+  it.each(['files.oaiusercontent.com', cdn, centralUs, eastUs3, australiaEast, indiaSouthCentral,
+    'oaisdmntprnortheu.blob.core.windows.net', 'oaisdmntprdenmarkeast.blob.core.windows.net',
+    'verifiedtestregion.blob.core.windows.net'])(
     'downloads from %s using a pinned public address',
     async host => {
       const resolveHost = vi.fn(async () => [publicAddress]);
@@ -54,6 +61,8 @@ describe('ChatGPT file download host policy', () => {
     'https://files.oaiusercontent.com/file#fragment',
     'https://anotheraccount.blob.core.windows.net/file',
     'https://oaisdmntprotherregion.blob.core.windows.net/file',
+    'https://oaisdmntprdenmarkeast2.blob.core.windows.net/file',
+    'https://oaisdmntprdenmarkeast.blob.core.windows.net.example.org/file',
     'https://oaisdmntpreastus30.blob.core.windows.net/file',
     'https://oaisdmntprindiasocentral2.blob.core.windows.net/file',
     'https://oaisdmntprindiasocentral.blob.core.windows.net.example.org/file',
