@@ -68,7 +68,7 @@ function s256(verifier) {
   return createHash('sha256').update(verifier).digest('base64url');
 }
 
-async function issueOauth(session, scope) {
+async function issueOauth(session, scope, workspace = tenant) {
   const agent = request.agent(app);
   const verifier = randomBytes(32).toString('base64url');
   const started = await agent.get('/auth').redirects(0).query({
@@ -85,7 +85,7 @@ async function issueOauth(session, scope) {
   const decision = await agent
     .post('/oauth/consent/decision')
     .set(authHeader(session.token))
-    .send({ decision: 'allow', tenantId: String(tenant._id) });
+    .send({ decision: 'allow', tenantId: String(workspace._id) });
   expect(decision.status, JSON.stringify(decision.body)).toBe(200);
   const resumed = await agent.get(new URL(decision.body.resumeUrl).pathname).redirects(0);
   const redirected = new URL(resumed.headers.location, 'http://127.0.0.1');
@@ -413,20 +413,55 @@ describe('MCP organization wallet top-up', () => {
   });
 
   it('reopens the same verified ticket with its top-up context without creating a funding request', async () => {
-    const { ticketId } = await uploadPo(admin.user._id, 'Agreement');
+    const { ticketId } = await uploadPo(admin.user._id);
     const token = await issueOauth(admin, 'openid offline_access wallets:setup wallets:read');
     const open = args => mcpRequest(token, 'tools/call', {
       name: 'wallets_prepare_document_upload', arguments: { ticketId, ...args },
     });
     const topup = { walletId: String(wallet._id), amount: 1_500, description: 'Budget reference' };
-    for (const args of [{ topup }, {}]) {
+    for (const args of [{ topup, docType: 'Agreement' }, {}]) {
       const result = rpcBody(await open(args)).result;
       expect(result.structuredContent).toMatchObject({ ticketId, status: 'ready', docType: 'Agreement' });
-      expect(result._meta.upload).toMatchObject({ resumeReady: true, topup: { ...topup, walletName: wallet.name } });
+      expect(result._meta.upload).toMatchObject({ resumeReady: true, docType: 'Agreement', topup: { ...topup, walletName: wallet.name } });
     }
+    expect(rpcBody(await open({ docType: 'Work Order' })).result.isError).toBe(true);
     const unchanged = await Wallet.findOne({ tenantId: tenant._id, _id: wallet._id });
     expect(unchanged.fundingDocument.approvalStatus).toBe('approved');
     expect(unchanged.balance).toBe(50_000);
+  });
+
+  it('requires the initial exact type and returns it from a new top-up ticket', async () => {
+    const token = await issueOauth(admin, 'openid offline_access wallets:setup');
+    const open = args => mcpRequest(token, 'tools/call', {
+      name: 'wallets_prepare_document_upload', arguments: { topup: { walletId: String(wallet._id), amount: 1_500 }, ...args },
+    });
+    expect(rpcBody(await open({})).result.isError).toBe(true);
+    expect(await McpWalletDocumentTicket.countDocuments({ tenantId: tenant._id })).toBe(0);
+    for (const docType of ['Purchase Order', 'Agreement', 'Work Order']) {
+      const result = rpcBody(await open({ docType })).result;
+      expect(result.structuredContent).toMatchObject({ status: 'pending', docType });
+      const { ticketId } = result.structuredContent;
+      expect(result._meta.upload).toMatchObject({ ticketId, docType });
+      const saved = await getWalletDocumentUpload({ tenantId: tenant._id, actorUserId: admin.user._id, ticketId });
+      expect(saved.docType).toBe(docType);
+    }
+  });
+
+  it('recovers a verified legacy type once for the ticket owner', async () => {
+    const { ticketId, documentUrl } = await uploadPo(admin.user._id);
+    const token = await issueOauth(admin, 'openid offline_access wallets:setup');
+    const otherToken = await issueOauth(otherAdmin, 'openid offline_access wallets:setup', otherTenant);
+    const recover = (auth, docType) => mcpRequest(auth, 'tools/call', {
+      name: 'wallets_recover_document_type', arguments: { ticketId, docType },
+    });
+    expect(rpcBody(await recover(otherToken, 'Work Order')).result.isError).toBe(true);
+    const recovered = { ticketId, docType: 'Work Order' };
+    for (let i = 0; i < 2; i++) {
+      expect(rpcBody(await recover(token, 'Work Order')).result.structuredContent).toEqual(recovered);
+    }
+    expect(rpcBody(await recover(token, 'Purchase Order')).result.isError).toBe(true);
+    const status = await getWalletDocumentUpload({ tenantId: tenant._id, actorUserId: admin.user._id, ticketId });
+    expect(status).toMatchObject({ ...recovered, documentUrl, status: 'ready' });
   });
 
   it('prepares a PO top-up without mutating the wallet, then executes pending finance request', async () => {

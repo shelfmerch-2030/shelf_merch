@@ -115,12 +115,15 @@ import {
 import {
   getChatWalletDocumentUploadForCaller,
   prepareChatWalletDocumentUploadForCaller,
+  recoverWalletDocumentTypeForCaller,
   walletsDocumentUploadError,
   walletsDocumentUploadText,
   walletsGetDocumentUploadInputSchema,
   walletsChatGetDocumentUploadOutputSchema,
   walletsChatPrepareDocumentUploadInputSchema,
   walletsChatPrepareDocumentUploadOutputSchema,
+  walletsRecoverDocumentTypeInputSchema,
+  walletsRecoverDocumentTypeOutputSchema,
 } from './walletsDocumentUpload.js';
 import {
   WALLETS_EXECUTE_TOPUP_DESCRIPTION,
@@ -1550,9 +1553,15 @@ export const shelfMerchMcpHandler = createMcpHandler(
       );
     }
     const walletSetupDocTools = [
-      ['wallets_prepare_document_upload', 'Prepare wallet document upload', 'Prepare a PO/agreement PDF upload for wallet setup or top-up. On a new ticket, save docType only when the user explicitly chose Purchase Order, Agreement, or Work Order. Reopen a known ticket by passing ticketId. If the card is unavailable, share browserUploadUrl so the user can sign in and upload. Ticket creation does not establish that the card is visible. Verify with wallets_get_document_upload before preparing the wallet operation.' + (appEnv() === 'production' ? '' : ' For an existing wallet PO top-up always pass topup with the selected walletId, the amount, and any reference note. When the card is available, wait for the user to verify and continue inside it. The card handles document details, final review, and explicit confirmation in place.'), walletsChatPrepareDocumentUploadInputSchema, walletsChatPrepareDocumentUploadOutputSchema, false, prepareChatWalletDocumentUploadForCaller, 'Document upload ticket failed.', walletsDocumentUploadText, walletsDocumentUploadError],
+      ['wallets_prepare_document_upload', 'Prepare wallet document upload', 'Prepare a PDF upload for wallet setup or top-up. Pass the exact docType already selected by the user. Reopen a known ticket using ticketId and include the already-selected docType if it was never saved. If the card is unavailable, share browserUploadUrl so the user can sign in and upload. Verify with wallets_get_document_upload before preparing the wallet operation.' + (appEnv() === 'production' ? '' : ' For an existing wallet PO top-up, always pass topup with the walletId, amount, and optional reference note, and pass docType separately. If the user only chose the broad funding method, get their exact type once before opening the upload card. Wait for the user to verify and continue inside the card. The card handles the reference number, review, and explicit confirmation.'), walletsChatPrepareDocumentUploadInputSchema, walletsChatPrepareDocumentUploadOutputSchema, false, prepareChatWalletDocumentUploadForCaller, 'Document upload ticket failed.', walletsDocumentUploadText, walletsDocumentUploadError],
       ['wallets_get_document_upload', 'Get wallet document upload', 'Check an existing PO/agreement upload ticket. Reuse a pending ticket and offer browserUploadUrl if the card is unavailable. Use a ready ticket as documentTicketId for wallet setup or top-up. If expired or unavailable, open a fresh upload only when needed.', walletsGetDocumentUploadInputSchema, walletsChatGetDocumentUploadOutputSchema, true, getChatWalletDocumentUploadForCaller, 'Document upload status failed.', walletsDocumentUploadText, walletsDocumentUploadError],
     ];
+    if (appEnv() !== 'production') {
+      walletSetupDocTools.push(['wallets_recover_document_type', 'Recover wallet document type',
+        'Save an exact document type explicitly chosen by the user on an older verified ticket that has no saved type. Keep the same PDF. An existing type cannot be changed.',
+        walletsRecoverDocumentTypeInputSchema, walletsRecoverDocumentTypeOutputSchema, true, recoverWalletDocumentTypeForCaller,
+        'Document type could not be saved.', () => 'Document type saved.', walletsDocumentUploadError]);
+    }
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback, textFor, errorFor] of walletSetupDocTools) {
       const uploadApp = name === 'wallets_prepare_document_upload' ? CHAT_UPLOADS.document : null;
       server.registerTool(
@@ -1573,6 +1582,8 @@ export const shelfMerchMcpHandler = createMcpHandler(
             securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }],
             ...(uploadApp ? uploadAppToolMeta(uploadApp) : {}),
             ...(name === CHAT_UPLOADS.document.statusTool ? { 'openai/widgetAccessible': true } : {}),
+            ...(name === 'wallets_recover_document_type'
+              ? { ui: { visibility: ['model', 'app'] }, 'openai/widgetAccessible': true } : {}),
           },
         },
         async (args, ctx) => {

@@ -423,7 +423,7 @@ describe('MCP file upload UI', () => {
         expect(prompt).toContain('Omit the document-type selector');
       } else {
         expect(context).not.toHaveProperty('docType');
-        expect(prompt).toContain('show one document-type selector with no default');
+        expect(prompt).toContain('ask once to recover the type');
         expect(prompt).not.toContain('purchase-order.pdf');
       }
     } finally {
@@ -459,10 +459,11 @@ describe('MCP file upload UI', () => {
     }
   });
 
-  it.each(['Agreement', undefined])('gates each top-up step with a user action (saved type %s)', async docType => {
+  it.each(['Purchase Order', 'Agreement', 'Work Order'])('preserves %s through upload, review and confirmation', async docType => {
     const config = CHAT_UPLOADS.document;
     const walletId = 'b'.repeat(24);
-    const ready = { structuredContent: { ticketId, status: 'ready', originalName: 'order.pdf', docType } };
+    // The type arrives with the ticket. Older upload or status replies can omit it.
+    const ready = { structuredContent: { ticketId, status: 'ready', originalName: 'misleading-agreement.pdf' } };
     const stagedReplies = {};
     const callTool = vi.fn(async name => {
       if (name === config.tool) return ready;
@@ -473,7 +474,7 @@ describe('MCP file upload UI', () => {
       selectFiles: async () => [{ fileId: 'file-pdf', fileName: 'order.pdf' }],
       getFileDownloadUrl: async () => ({ downloadUrl }),
       callTool, sendFollowUpMessage,
-    }, undefined, undefined, { topup: { walletId, walletName: 'Company budget', amount: 5000 } });
+    }, undefined, undefined, { docType, topup: { walletId, walletName: 'Company budget', amount: 5000 } });
     const submit = () => element('document-details').dispatchEvent(new view.Event('submit', { cancelable: true }));
     const calledTools = () => callTool.mock.calls.map(([name]) => name);
     try {
@@ -482,7 +483,7 @@ describe('MCP file upload UI', () => {
       await vi.waitFor(() => expect(element('submit').disabled).toBe(false));
       element('submit').click();
       await vi.waitFor(() => expect(element('next').disabled || element('next').hidden).toBe(false));
-      expect(element('selected').textContent).toBe('order.pdf');
+      expect(element('selected').textContent).toBe('misleading-agreement.pdf');
       expect(element('summary-title').textContent).toBe('Document uploaded');
       expect(element('document-details').hidden).toBe(true);
       expect(element('topup-review').hidden).toBe(true);
@@ -496,19 +497,20 @@ describe('MCP file upload UI', () => {
       expect(calledTools()).toEqual([config.tool, config.statusTool]);
       stagedReplies[config.statusTool](ready);
       await vi.waitFor(() => expect(element('document-details').hidden).toBe(false));
-      expect(element('document-type-label').hidden).toBe(Boolean(docType));
-      expect(element('document-type').value).toBe('');
+      expect(element('document-type-recovery').hidden).toBe(true);
+      expect(element('document-type').textContent).toBe(docType);
+      expect(element('document-details').querySelector('select, input[type="radio"]')).toBeNull();
+      expect(element('document-number-label').textContent).toBe(docType + ' number');
       expect(element('summary-title').textContent).toBe('Document verified');
       expect(element('topup-review').hidden).toBe(true);
       submit();
       expect(calledTools()).toEqual([config.tool, config.statusTool]);
 
-      if (!docType) element('document-type').value = 'Work Order';
       element('document-number').value = ' REF-10 ';
       submit();
       submit();
       const details = { walletId, amount: 5000, documentTicketId: ticketId,
-        docType: docType || 'Work Order', docNumber: 'REF-10', fundingMethod: 'po_upload', description: '' };
+        docType, docNumber: 'REF-10', fundingMethod: 'po_upload', description: '' };
       expect(callTool).toHaveBeenLastCalledWith('wallets_prepare_topup', details);
       expect(element('details-continue').disabled).toBe(true);
       expect(element('topup-review').hidden).toBe(true);
@@ -519,7 +521,7 @@ describe('MCP file upload UI', () => {
       await vi.waitFor(() => expect(element('topup-review').hidden).toBe(false));
       expect(element('document-details').hidden).toBe(true);
       expect(element('summary').hidden).toBe(true);
-      for (const item of ['Company budget', '5,000', 'order.pdf', details.docType, 'REF-10', 'Finance approval required']) {
+      for (const item of ['Company budget', '5,000', 'misleading-agreement.pdf', docType, docType + ' number', 'REF-10', 'Finance approval required']) {
         expect(element('review-details').textContent).toContain(item);
       }
       expect(calledTools()).toEqual([config.tool, config.statusTool, 'wallets_prepare_topup']);
@@ -539,6 +541,35 @@ describe('MCP file upload UI', () => {
       expect(calledTools().filter(name => name === 'wallets_execute_topup')).toHaveLength(1);
       expect(sendFollowUpMessage).not.toHaveBeenCalled();
       expect(calls.some(call => ['ui/message', 'ui/update-model-context'].includes(call.method))).toBe(false);
+    } finally {
+      await view.happyDOM.abort();
+    }
+  });
+
+  it('recovers a genuinely missing type on the same verified ticket before asking for a number', async () => {
+    const config = CHAT_UPLOADS.document;
+    const callTool = vi.fn(async (name, args) => ({
+      structuredContent: name === 'wallets_recover_document_type'
+        ? { ticketId, docType: args.docType }
+        : { ticketId, status: 'ready', originalName: 'purchase-order.pdf' },
+    }));
+    const { view, element } = mount(config, { callTool }, undefined, undefined, {
+      status: 'ready',
+      topup: { walletId: 'b'.repeat(24), walletName: 'Company budget', amount: 5000 },
+    });
+    try {
+      await vi.waitFor(() => expect(element('next').hidden).toBe(false));
+      element('next').click();
+      await vi.waitFor(() => expect(element('document-type-recovery').hidden).toBe(false));
+      expect(element('document-details').hidden).toBe(true);
+      expect(callTool.mock.calls.map(([name]) => name)).toEqual([config.statusTool, config.statusTool]);
+      element('document-type-recovery').querySelector('[value="Work Order"]').click();
+      await vi.waitFor(() => expect(element('document-details').hidden).toBe(false));
+      expect(element('document-type-recovery').hidden).toBe(true);
+      expect(callTool).toHaveBeenLastCalledWith('wallets_recover_document_type', { ticketId, docType: 'Work Order' });
+      expect(element('document-type').textContent).toBe('Work Order');
+      expect(element('document-number-label').textContent).toBe('Work Order number');
+      expect(element('selected').textContent).toBe('purchase-order.pdf');
     } finally {
       await view.happyDOM.abort();
     }

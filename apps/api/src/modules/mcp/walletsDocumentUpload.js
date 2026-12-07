@@ -113,13 +113,19 @@ export const walletsChatPrepareDocumentUploadInputSchema = walletsPrepareDocumen
   ticketId: z.string().regex(/^[a-f0-9]{32}$/).optional()
     .describe('Existing upload ticket to reopen. Omit only when starting a new upload.'),
   docType: z.enum(WALLET_DOCUMENT_TYPES).optional()
-    .describe('For a new ticket, pass the exact type only if explicitly chosen by the user. The broad funding method is not a document type.'),
+    .describe('Pass the exact type the user already selected. Required for a new top-up ticket. When reopening a ticket missing its type, pass the previously selected type.'),
   topup: z.object({
     walletId: z.string().regex(/^[a-fA-F0-9]{24}$/),
     amount: z.number().min(1),
     description: z.string().trim().max(500).optional(),
   }).strict().optional().describe('For an existing wallet PO top-up, pass the wallet, amount, and optional reference note already shown to the user.'),
 });
+
+export const walletsRecoverDocumentTypeInputSchema = z.object({
+  ticketId: z.string().regex(/^[a-f0-9]{32}$/),
+  docType: z.enum(WALLET_DOCUMENT_TYPES),
+}).strict();
+export const walletsRecoverDocumentTypeOutputSchema = walletsRecoverDocumentTypeInputSchema;
 
 export const walletsChatPrepareDocumentUploadOutputSchema = z.object({
   ticketId: z.string(),
@@ -370,7 +376,7 @@ export async function prepareWalletDocumentUploadForCaller(ctx, args) {
 
 export async function prepareChatWalletDocumentUploadForCaller(ctx, args) {
   if (args.ticketId) {
-    const existing = await getChatWalletDocumentUploadForCaller(ctx, { ticketId: args.ticketId });
+    let existing = await getChatWalletDocumentUploadForCaller(ctx, { ticketId: args.ticketId });
     if (existing.status === 'expired') {
       throw new ApiError(410, 'This upload expired. Open a new upload card.', 'CONFIRMATION_EXPIRED');
     }
@@ -382,6 +388,7 @@ export async function prepareChatWalletDocumentUploadForCaller(ctx, args) {
     const filter = {
       tenantId: caller.tenantId, userId: caller.user.userId, ticketId: args.ticketId,
     };
+    if (args.docType) existing = await saveTicketDocumentType(filter, existing, args.docType);
     let saved = await McpWalletDocumentTicket.findOne(filter, { topup: 1 }).lean();
     if (!saved?.topup && args.topup) {
       const topup = await walletTopupContext(caller.tenantId, args.topup);
@@ -392,8 +399,41 @@ export async function prepareChatWalletDocumentUploadForCaller(ctx, args) {
     }
     return saved?.topup ? { ...existing, topup: saved.topup } : existing;
   }
+  if (appEnv() !== 'production' && args.topup && !args.docType) {
+    throw new ApiError(422, 'An exact document type is required for this top-up.', 'DOC_TYPE_REQUIRED');
+  }
   const upload = await prepareWalletDocumentUploadForCaller(ctx, args);
   return { ...upload, status: 'pending', browserUploadUrl: browserUploadUrl(upload.ticketId) };
+}
+
+async function saveTicketDocumentType(filter, existing, docType) {
+  if (existing.docType === docType) return existing;
+  if (existing.docType) throw new ApiError(409, 'This ticket already has a different document type.', 'DOC_TYPE_MISMATCH');
+  const row = await McpWalletDocumentTicket.findOneAndUpdate({
+    ...filter, status: { $in: ['pending', 'ready'] }, expiresAt: { $gt: new Date() },
+    docType: { $in: [null, ''] },
+  }, { $set: { docType } }, { returnDocument: 'after', runValidators: true });
+  if (row) return { ...existing, ...walletDocumentUploadOutput(row) };
+  const current = await McpWalletDocumentTicket.findOne(filter).select('docType status expiresAt').lean();
+  if (!current || current.expiresAt <= new Date() || current.status === 'expired') {
+    throw new ApiError(410, 'This upload ticket has expired.', 'CONFIRMATION_EXPIRED');
+  }
+  if (current.status === 'consumed') {
+    throw new ApiError(409, 'This document was already used.', 'CONFIRMATION_REUSED');
+  }
+  if (current.docType === docType) return { ...existing, docType };
+  throw new ApiError(409, 'This ticket already has a different document type.', 'DOC_TYPE_MISMATCH');
+}
+
+export async function recoverWalletDocumentTypeForCaller(ctx, args) {
+  const caller = requireCaller(ctx);
+  const filter = { tenantId: caller.tenantId, userId: caller.user.userId, ticketId: args.ticketId };
+  const existing = await getWalletDocumentUpload({ ...filter, actorUserId: caller.user.userId });
+  if (existing.status !== 'ready') {
+    throw new ApiError(422, 'The PDF must be verified before recovering its document type.', 'DOCUMENT_REQUIRED');
+  }
+  const saved = await saveTicketDocumentType(filter, existing, args.docType);
+  return { ticketId: saved.ticketId, docType: saved.docType };
 }
 
 export async function getWalletDocumentUploadForCaller(ctx, args) {
@@ -439,6 +479,8 @@ export function walletsDocumentUploadError(error, fallback) {
     CONFIRMATION_EXPIRED: 'This upload ticket has expired.',
     CONFIRMATION_REUSED: 'This upload ticket was already used.',
     DOCUMENT_REQUIRED: 'Upload the purchase order before continuing.',
+    DOC_TYPE_REQUIRED: 'Use the exact document type the user selected before upload. If they only chose the broad funding method, ask once for Purchase Order, Agreement, or Work Order.',
+    DOC_TYPE_MISMATCH: 'The saved document type differs. Use the document type already saved on this ticket.',
     INVALID_DOCUMENT_URL: 'That document reference is not valid.',
     ACTOR_INACTIVE: 'This account cannot upload documents.',
     TENANT_INACTIVE: 'This workspace cannot upload documents.',

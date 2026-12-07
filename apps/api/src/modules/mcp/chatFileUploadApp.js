@@ -24,7 +24,8 @@ export function uploadAppResult(output, config) {
   const { ticketId, expiresAt, uploadPageUrl, swagCollectionId, browserUploadUrl, docType, status = 'pending' } = output;
   const manual = config.tool === 'wallets_store_chat_document';
   const guidance = manual && appEnv() !== 'production'
-    ? 'Use this card for the PDF. Wait for the user to click Verify upload and continue before advancing. For a top-up managed in this card, leave document details, review, and submission in the card.'
+    ? (status === 'ready' ? 'The PDF is already saved on this ticket. ' : 'Use this card for the PDF. ') +
+      'Wait for the user to click Verify upload and continue. Leave top-up details, review, and submission in the card.'
     : status === 'ready'
     ? 'The PDF is already uploaded. Continue the funding workflow without requesting another upload.'
     : browserUploadUrl
@@ -36,6 +37,7 @@ export function uploadAppResult(output, config) {
       ...(browserUploadUrl ? { browserUploadUrl } : {}) },
     _meta: { upload: {
       ticketId, expiresAt, fallbackUrl: uploadPageUrl || browserUploadUrl, kind: config.tool, swagCollectionId,
+      ...(docType ? { docType } : {}),
       ...(output.topup ? { topup: output.topup } : {}),
       ...(status === 'ready' ? { resumeReady: true } : {}),
     } },
@@ -59,6 +61,7 @@ export function startUpload(config, embedded) {
   const topupSummary = byId('topup-summary');
   const documentDetails = byId('document-details');
   const documentType = byId('document-type');
+  const documentTypeRecovery = byId('document-type-recovery');
   const documentNumber = byId('document-number');
   const detailsContinue = byId('details-continue');
   const topupReview = byId('topup-review');
@@ -155,6 +158,7 @@ export function startUpload(config, embedded) {
     if (ticket || !upload || upload.kind !== config.tool || !/^[a-f0-9]{32}$/.test(upload.ticketId)) return;
     ticket = upload.ticketId;
     ticketExpiry = Date.parse(upload.expiresAt);
+    if (config.documentTypes?.includes(upload.docType)) verifiedDocType = upload.docType;
     if (config.manualVerification && /^[a-f0-9]{24}$/i.test(upload.topup?.walletId) &&
         Number.isFinite(upload.topup.amount) && upload.topup.amount >= 1) {
       topup = upload.topup;
@@ -268,8 +272,8 @@ export function startUpload(config, embedded) {
       return instructions + ' Saved document type: ' + verifiedDocType +
         '. Carry this exact docType into review and confirmation. Omit the document-type selector.';
     }
-    return instructions + ' If the user has already explicitly selected an exact document type, reuse it. Otherwise show one document-type selector with no default: ' +
-      config.documentTypes.join(', ') + '. The broad funding method and the PDF filename do not establish a document type.';
+    return instructions + ' This ticket has no saved document type. Reuse the user’s earlier exact selection when available. Otherwise ask once to recover the type: ' +
+      config.documentTypes.join(', ') + '. Use the same verified PDF. The broad funding method and filename do not establish a document type.';
   }
   function verify(result) {
     ready = true;
@@ -286,7 +290,7 @@ export function startUpload(config, embedded) {
     selection = undefined;
     showStatus('Upload complete', 'upload-complete');
     const docType = result.structuredContent.docType;
-    verifiedDocType = config.documentTypes?.includes(docType) ? docType : undefined;
+    if (config.documentTypes?.includes(docType)) verifiedDocType = docType;
     const expiresAt = Date.parse(result.structuredContent.expiresAt);
     if (Number.isFinite(expiresAt)) ticketExpiry = expiresAt;
     if (config.manualVerification) return;
@@ -573,13 +577,14 @@ export function startUpload(config, embedded) {
     try {
       if (!await checkTicket()) throw new Error('Couldn’t verify the document. Try again.');
       if (topup) {
-        topupStep = 'details';
         byId('summary-title').textContent = 'Document verified';
-        byId('document-type-label').hidden = Boolean(verifiedDocType);
-        documentType.required = !verifiedDocType;
-        documentDetails.hidden = false;
-        (verifiedDocType ? documentNumber : documentType).focus();
-        showStatus('');
+        if (verifiedDocType) showDocumentDetails();
+        else {
+          topupStep = 'recover-type';
+          documentTypeRecovery.hidden = false;
+          documentTypeRecovery.querySelector('button').focus();
+          showStatus('');
+        }
       }
     } catch (error) {
       if (ticketClosed) summary.hidden = true;
@@ -595,19 +600,49 @@ export function startUpload(config, embedded) {
       await continueInChat();
     }
   }
+  function showDocumentDetails() {
+    topupStep = 'details';
+    documentTypeRecovery.hidden = true;
+    documentType.textContent = verifiedDocType;
+    byId('document-number-label').textContent = verifiedDocType + ' number';
+    documentDetails.hidden = false;
+    documentNumber.focus();
+    showStatus('');
+  }
+  async function recoverDocumentType(docType) {
+    if (topupStep !== 'recover-type' || active || ticketClosed) return;
+    active = true;
+    const buttons = documentTypeRecovery.querySelectorAll('button');
+    for (const button of buttons) button.disabled = true;
+    showStatus('Saving document type…');
+    try {
+      const reply = await callTool('wallets_recover_document_type', { ticketId: ticket, docType });
+      const saved = reply?.structuredContent;
+      if (reply?.isError || saved?.ticketId !== ticket || saved.docType !== docType) {
+        throw new Error(reply?.content?.[0]?.text || 'Couldn’t save the document type. Try again.');
+      }
+      verifiedDocType = saved.docType;
+      showDocumentDetails();
+    } catch (error) {
+      showStatus(error.message, 'error');
+    } finally {
+      active = false;
+      for (const button of buttons) button.disabled = false;
+    }
+  }
   function formatAmount(amount, currency) {
     return new Intl.NumberFormat('en-IN', { style: 'currency', currency: currency || 'INR' }).format(amount);
   }
   async function prepareTopupReview(event) {
     event.preventDefault();
     if (topupStep !== 'details' || active || ticketClosed) return;
-    const docType = verifiedDocType || documentType.value;
+    const docType = verifiedDocType;
     const docNumber = documentNumber.value.trim();
     if (!config.documentTypes.includes(docType) || !docNumber || docNumber.length > 120) {
-      showStatus('Choose a document type and enter a document reference number.', 'error');
+      showStatus('Enter the ' + (docType || 'document') + ' number.', 'error');
       return;
     }
-    active = documentType.disabled = documentNumber.disabled = detailsContinue.disabled = true;
+    active = documentNumber.disabled = detailsContinue.disabled = true;
     detailsContinue.textContent = 'Preparing review…';
     showStatus('');
     const input = { walletId: topup.walletId, amount: topup.amount, fundingMethod: 'po_upload',
@@ -616,7 +651,8 @@ export function startUpload(config, embedded) {
       const reply = await callTool('wallets_prepare_topup', input);
       const review = reply?.structuredContent;
       const preview = review?.preview;
-      if (reply?.isError || !review?.confirmationId || !preview?.documentReady) {
+      if (reply?.isError || !review?.confirmationId || !preview?.documentReady ||
+          preview.docType !== docType || preview.docNumber !== docNumber) {
         showStatus(reply?.content?.[0]?.text || 'Couldn’t prepare the review. Try again.', 'error');
         return;
       }
@@ -627,7 +663,7 @@ export function startUpload(config, embedded) {
       for (const [label, value] of [
         ['Wallet', preview.walletName], ['Funding amount', formatAmount(preview.amount, preview.currency)],
         ['Verified document', selected.textContent], ['Document type', preview.docType],
-        ['Reference number', preview.docNumber], ['Approval', 'Finance approval required'],
+        [docType + ' number', preview.docNumber], ['Approval', 'Finance approval required'],
       ]) {
         const term = document.createElement('dt');
         const detail = document.createElement('dd');
@@ -640,7 +676,7 @@ export function startUpload(config, embedded) {
     } catch {
       showStatus('Couldn’t prepare the review. Try again.', 'error');
     } finally {
-      active = documentType.disabled = documentNumber.disabled = detailsContinue.disabled = false;
+      active = documentNumber.disabled = detailsContinue.disabled = false;
       detailsContinue.textContent = 'Continue';
     }
   }
@@ -775,6 +811,9 @@ export function startUpload(config, embedded) {
   });
   next.addEventListener('click', () => void (config.manualVerification ? verifyAndContinue() : continueInChat()));
   documentDetails?.addEventListener('submit', event => void prepareTopupReview(event));
+  for (const button of documentTypeRecovery?.querySelectorAll('button') || []) {
+    button.addEventListener('click', () => void recoverDocumentType(button.value));
+  }
   confirmTopup?.addEventListener('click', () => void submitTopupRequest());
   if (embedded) {
     boot(embedded.result);
@@ -854,15 +893,15 @@ export function uploadWidgetControls({ mime, extension, button, successTitle }, 
 </div>
  ${mime === 'application/pdf' ? `
 <p ${attribute}="topup-summary" class="upload-status" hidden></p>
+<section ${attribute}="document-type-recovery" class="wallet-details" hidden>
+  <h2>Recover document type</h2>
+  <p class="upload-status">This ticket has no saved document type. Choose the type to continue with the same PDF.</p>
+  ${WALLET_DOCUMENT_TYPES.map(type => `<button type="button" class="upload-primary" value="${type}">${type}</button>`).join('')}
+</section>
 <form ${attribute}="document-details" class="wallet-details" hidden>
   <h2>Document details</h2>
-  <label ${attribute}="document-type-label">Document type
-    <select ${attribute}="document-type">
-      <option value="">Choose a document type</option>
-      ${WALLET_DOCUMENT_TYPES.map(type => `<option>${type}</option>`).join('')}
-    </select>
-  </label>
-  <label>Document reference number
+  <dl><dt>Document type</dt><dd ${attribute}="document-type"></dd></dl>
+  <label><span ${attribute}="document-number-label">Document reference number</span>
     <input ${attribute}="document-number" required maxlength="120">
   </label>
   <button ${attribute}="details-continue" class="upload-primary">Continue</button>
@@ -888,7 +927,7 @@ export const uploadCardStyles = `
 .upload-heading-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--upload-surface);color:var(--upload-muted)}
 .upload-heading-icon span{display:block;width:14px;height:18px;border:1.5px solid currentColor;border-radius:3px;position:relative}
 .upload-heading-icon span::after{content:"";position:absolute;left:3px;right:3px;top:6px;height:3px;border-block:1px solid currentColor}
-.upload-card.has-upload header{display:none}
+.upload-card.has-upload :is(header,.pdf-upload-diagnostic){display:none}
 .upload-card header p{color:var(--upload-muted);margin:3px 0 0;font-size:14px;line-height:1.5}
 .upload-card button{font:inherit;cursor:pointer}
 .upload-card button:disabled{cursor:default;opacity:.65}
@@ -916,7 +955,7 @@ export const uploadCardStyles = `
 .has-upload .upload-status[data-state="upload-complete"]{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .upload-status[data-state="error"]{color:light-dark(#a12626,#ffada7)}
 .wallet-details,.wallet-details label{display:grid;gap:8px}
-.wallet-details :is(input,select){box-sizing:border-box;width:100%;padding:8px;border:1px solid var(--upload-border);border-radius:8px;background:var(--upload-surface);color:inherit;font:inherit}
+.wallet-details input{box-sizing:border-box;width:100%;padding:8px;border:1px solid var(--upload-border);border-radius:8px;background:var(--upload-surface);color:inherit;font:inherit}
 .wallet-details dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:0}
 .wallet-details dt{color:var(--upload-muted)}
 .wallet-details dd{margin:0;overflow-wrap:anywhere}
@@ -963,7 +1002,7 @@ ${uploadCardStyles}
 </style>
 <main class="upload-card" aria-labelledby="upload-title">
 ${uploadWidgetHeader(config)}
-${showOrigin ? '<p>Staging PDF widget origin: <code id="pdf-runtime-origin">Unavailable</code><br>Direct S3: ' +
+${showOrigin ? '<p class="pdf-upload-diagnostic">Staging PDF widget origin: <code id="pdf-runtime-origin">Unavailable</code><br>Direct S3: ' +
       (widget.directOrigin || 'Unavailable for this API process') + '</p>' : ''}
 ${uploadWidgetControls(config)}
 </main>
