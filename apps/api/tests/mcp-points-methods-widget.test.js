@@ -1,5 +1,6 @@
 import { Window } from 'happy-dom';
 import { expect, it, vi } from 'vitest';
+import { env } from '../src/config/env.js';
 import { readPointsSetupApp } from '../src/modules/mcp/pointsSetupApp.js';
 
 const employee = { id: 'employee', name: 'Test employee' };
@@ -16,7 +17,8 @@ function mount(data, fileBridge = {}) {
   const callTool = vi.fn(async () => ({ _meta: { setupResult: { providers: [] } } }));
   const uploadFile = vi.fn();
   window.openai = { toolResponseMetadata: { setup: data }, widgetState: { method: 'import' }, callTool, uploadFile, ...fileBridge };
-  window.document.write(readPointsSetupApp().contents[0].text);
+  const resource = readPointsSetupApp().contents[0];
+  window.document.write(resource.text);
   window.eval(window.document.querySelector('script').textContent);
   const by = id => window.document.getElementById(id);
   const choose = index => by('options').querySelectorAll('button')[index].click();
@@ -28,8 +30,99 @@ function mount(data, fileBridge = {}) {
     methods.forEach((name, index) => expect(options[index].textContent).toContain(name));
     for (const panel of ['recipients', 'manual', 'import', 'hrms']) expect(by(panel).hidden).toBe(true);
   }
-  return { window, by, choose, switchMethod, expectChooser, callTool, uploadFile };
+  return { window, by, choose, switchMethod, expectChooser, callTool, uploadFile, resource };
 }
+
+const directOrigin = 'https://test-private.s3.ap-south-1.amazonaws.com';
+const signedUrl = directOrigin + '/temporary?X-Amz-Signature=mock-signature';
+const directGrant = { uploadId: 'test-grant', url: signedUrl, headers: { 'content-type': 'text/csv', 'if-none-match': '*' } };
+const review = { newContacts: 2, invalid: 1, duplicates: 1, confirmationId: 'review-confirmation',
+  errors: [{ row: 3, message: 'Check the work email.' }] };
+
+function mountDirect(callTool, fetch) {
+  const config = { APP_ENV: 'staging', MCP_S3_POINTS_IMPORT_ENABLED: 'true',
+    MCP_PRIVATE_S3_BUCKET: 'test-private', MCP_PRIVATE_S3_REGION: 'ap-south-1' };
+  const original = Object.fromEntries(Object.keys(config).map(key => [key, env[key]]));
+  const getFileDownloadUrl = vi.fn(async () => ({ downloadUrl: 'https://files.oaiusercontent.com/test' }));
+  const uploadFile = vi.fn(async () => ({ fileId: 'test-file' }));
+  Object.assign(env, config);
+  let view;
+  try { view = mount(setup('direct-setup'), { callTool, uploadFile, getFileDownloadUrl }); }
+  finally { Object.assign(env, original); }
+  view.window.fetch = fetch;
+  view.choose(1);
+  const file = new view.window.File(['Name,Email\nSample,sample@example.com'], 'employees.csv');
+  Object.defineProperty(view.by('spreadsheet'), 'files', { value: [file] });
+  view.by('spreadsheet').dispatchEvent(new view.window.Event('change'));
+  const submit = () => view.by('spreadsheet-form').dispatchEvent(new view.window.Event('submit', { cancelable: true }));
+  return { ...view, file, submit, uploadFile, getFileDownloadUrl };
+}
+
+const result = setupResult => ({ content: [], _meta: { setupResult } });
+
+it('uploads the native file to private S3 then displays the verified preview without saving employees', async () => {
+  const callTool = vi.fn().mockResolvedValueOnce(result(directGrant)).mockResolvedValueOnce(result(review));
+  const fetch = vi.fn(async () => ({ ok: true }));
+  const view = mountDirect(callTool, fetch);
+  try {
+    expect(view.resource.uri).toMatch(/points-setup-v8\.html$/);
+    expect(view.resource._meta.ui.csp.connectDomains).toEqual([directOrigin]);
+    expect(callTool).not.toHaveBeenCalled();
+    await Promise.resolve();
+    view.submit();
+    view.submit();
+    await vi.waitFor(() => expect(view.by('spreadsheet-review').textContent).toContain('employees.csv · Uploaded and checked'));
+    expect(view.by('spreadsheet-review').textContent).toContain('2 new · 1 invalid · 1 duplicate');
+    expect(view.by('spreadsheet-review').textContent).toContain('Row 3 — Check the work email.');
+    expect(view.by('spreadsheet-review').querySelector('button').textContent).toBe('Confirm and add employees');
+    expect(view.by('spreadsheet-submit').disabled).toBe(true);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ href: signedUrl }), expect.objectContaining({
+      method: 'PUT', body: view.file, headers: directGrant.headers, credentials: 'omit', redirect: 'error',
+    }));
+    expect(callTool.mock.calls).toEqual([
+      ['campaigns_points_setup_begin_upload', { setupId: 'direct-setup', name: 'employees.csv', size: view.file.size }],
+      ['campaigns_points_setup_finish_upload', { setupId: 'direct-setup', uploadId: 'test-grant' }],
+    ]);
+    expect(callTool.mock.invocationCallOrder[0]).toBeLessThan(fetch.mock.invocationCallOrder[0]);
+    expect(fetch.mock.invocationCallOrder[0]).toBeLessThan(callTool.mock.invocationCallOrder[1]);
+    expect(view.uploadFile).not.toHaveBeenCalled();
+    expect(view.window.document.body.textContent).not.toContain(signedUrl);
+  } finally { await view.window.happyDOM.abort(); }
+});
+
+it('uses the existing ChatGPT fallback when the S3 PUT fails', async () => {
+  const callTool = vi.fn().mockResolvedValueOnce(result(directGrant)).mockResolvedValueOnce(result(review));
+  const fetch = vi.fn(async () => ({ ok: false, status: 403 }));
+  const view = mountDirect(callTool, fetch);
+  try {
+    await Promise.resolve();
+    view.submit();
+    await vi.waitFor(() => expect(view.by('spreadsheet-review').textContent).toContain('2 new'));
+    expect(view.uploadFile).toHaveBeenCalledExactlyOnceWith(view.file);
+    expect(view.getFileDownloadUrl).toHaveBeenCalledExactlyOnceWith({ fileId: 'test-file' });
+    expect(callTool.mock.calls.map(([name]) => name)).toEqual(['campaigns_points_setup_begin_upload', 'campaigns_points_setup_import']);
+  } finally { await view.window.happyDOM.abort(); }
+});
+
+it('retries spreadsheet verification without uploading again and hides raw tool errors', async () => {
+  const callTool = vi.fn().mockResolvedValueOnce(result(directGrant)).mockResolvedValueOnce({ isError: true,
+    structuredContent: { code: 'STORAGE_READ_FAILED' }, content: [{ text: JSON.stringify({ signedUrl }) }],
+  }).mockResolvedValueOnce(result(review));
+  const fetch = vi.fn(async () => ({ ok: true }));
+  const view = mountDirect(callTool, fetch);
+  try {
+    await Promise.resolve();
+    view.submit();
+    await vi.waitFor(() => expect(view.by('spreadsheet-submit').textContent).toBe('Verify upload'));
+    expect(view.by('status').textContent).toContain('could not check the uploaded spreadsheet');
+    expect(view.window.document.body.textContent).not.toContain(signedUrl);
+    view.submit();
+    await vi.waitFor(() => expect(view.by('spreadsheet-review').textContent).toContain('Uploaded and checked'));
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(view.uploadFile).not.toHaveBeenCalled();
+    expect(callTool.mock.calls[2]).toEqual(callTool.mock.calls[1]);
+  } finally { await view.window.happyDOM.abort(); }
+});
 
 it('requests the spreadsheet URL immediately before import and requires reselection on a known download failure', async () => {
   const bridge = {

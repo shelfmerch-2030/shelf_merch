@@ -1,6 +1,16 @@
 import mongoose from 'mongoose';
 import { tenantScopePlugin } from '../../plugins/tenantScope.plugin.js';
 
+const spreadsheetUpload = new mongoose.Schema({
+  id: { type: String, required: true },
+  key: { type: String, required: true },
+  name: { type: String, required: true },
+  mime: { type: String, required: true },
+  size: { type: Number, required: true },
+  expiresAt: { type: Date, required: true },
+  review: mongoose.Schema.Types.Mixed,
+}, { _id: false });
+
 const schema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, required: true },
   name: { type: String, default: '' },
@@ -8,6 +18,7 @@ const schema = new mongoose.Schema({
   currency: { type: String, default: '' },
   recipientIds: { type: [String], default: [] },
   employeeReview: { type: mongoose.Schema.Types.Mixed, default: null },
+  spreadsheetUpload: { type: spreadsheetUpload, default: null },
   hrisHandoff: { type: mongoose.Schema.Types.Mixed, default: null },
   sendReview: { type: mongoose.Schema.Types.Mixed, default: null },
   sendStarted: { type: Boolean, default: false },

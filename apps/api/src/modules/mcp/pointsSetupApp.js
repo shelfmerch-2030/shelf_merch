@@ -1,6 +1,7 @@
 import { POINTS_SETUP_URI } from './pointsSetup.js';
+import { directPointsUploadOrigin } from './pointsDirectUpload.js';
 
-function startPointsSetup() {
+function startPointsSetup(directOrigin) {
   const by = id => document.getElementById(id);
   const bridge = window.openai;
   let setup, page, selected = new Set(), busy = false, pendingSetup;
@@ -230,9 +231,11 @@ function startPointsSetup() {
     }
     by('send-preview').classList.remove('send-success');
     libraryFile = undefined;
-    by('spreadsheet-library').textContent = 'Choose spreadsheet';
+    pendingSpreadsheet = undefined;
+    by('spreadsheet-library').textContent = directOrigin ? 'Choose from ChatGPT' : 'Choose spreadsheet';
     by('spreadsheet-name').textContent = 'Choose spreadsheet';
     by('spreadsheet-submit').disabled = true;
+    by('spreadsheet-submit').textContent = 'Upload and review';
     by('contacts-link').hidden = true;
     by('allocation-form').hidden = false;
     by('recipient-back').hidden = false;
@@ -486,11 +489,11 @@ function startPointsSetup() {
 
   const template = 'First Name,Last Name,Email,Phone,Role,Department,Employee Code,Address,City,State,PIN Code,Country\n';
   by('template').href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(template);
-  let libraryFile;
+  let libraryFile, pendingSpreadsheet;
   if (typeof bridge?.uploadFile !== 'function' && typeof bridge?.selectFiles === 'function' &&
       typeof bridge?.getFileDownloadUrl === 'function') {
-    by('spreadsheet').hidden = true;
-    by('spreadsheet-picker').hidden = true;
+    by('spreadsheet').hidden = !directOrigin;
+    by('spreadsheet-picker').hidden = !directOrigin;
     by('spreadsheet').required = false;
     by('spreadsheet-library').hidden = false;
     by('spreadsheet-library').onclick = safe(async () => {
@@ -498,73 +501,150 @@ function startPointsSetup() {
       if (!files?.length) return;
       if (files.length !== 1) throw new Error('Choose one spreadsheet.');
       libraryFile = files[0];
+      pendingSpreadsheet = undefined;
+      by('spreadsheet').value = '';
+      by('spreadsheet-name').textContent = 'Choose spreadsheet';
       by('spreadsheet-library').textContent = libraryFile.fileName || 'Spreadsheet selected';
       by('spreadsheet-review').replaceChildren();
       by('spreadsheet-submit').disabled = !libraryFile.fileId;
+      by('spreadsheet-submit').textContent = 'Upload and review';
     });
   }
   by('spreadsheet').onchange = () => {
+    libraryFile = undefined;
+    pendingSpreadsheet = undefined;
+    by('spreadsheet-library').textContent = directOrigin ? 'Choose from ChatGPT' : 'Choose spreadsheet';
     by('spreadsheet-name').textContent = by('spreadsheet').files[0]?.name || 'Choose spreadsheet';
     by('spreadsheet-review').replaceChildren();
     by('contacts-link').hidden = true;
     by('spreadsheet-submit').disabled = !by('spreadsheet').files.length;
+    by('spreadsheet-submit').textContent = 'Upload and review';
   };
+  async function uploadSpreadsheet(file) {
+    const grant = await tool('campaigns_points_setup_begin_upload', {
+      setupId: setup.setupId, name: file.name, size: file.size,
+    });
+    const url = new URL(grant.url);
+    if (url.origin !== directOrigin || url.username || url.password) throw new Error('Invalid upload destination.');
+    const response = await fetch(url, { method: 'PUT', headers: grant.headers, body: file,
+      credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(60000) });
+    if (!response.ok) throw new Error('Direct upload failed.');
+    pendingSpreadsheet = { file, uploadId: grant.uploadId };
+  }
+  function showSpreadsheetReview(name, review) {
+    by('status').textContent = '';
+    by('contacts-link').hidden = true;
+    const output = by('spreadsheet-review');
+    displayEmployeeReview(review, output);
+    output.prepend(line(name + ' · Uploaded and checked'));
+  }
   by('spreadsheet-form').onsubmit = event => {
     event.preventDefault();
     void safe(async () => {
-      const file = by('spreadsheet').files[0];
+      const file = libraryFile ? undefined : by('spreadsheet').files[0];
       const name = libraryFile?.fileName ?? file?.name;
       const type = libraryFile?.mimeType ?? file?.type;
       if (!/\.(csv|xlsx|xls)$/i.test(name || '') || (file && (file.size > 5 * 1024 * 1024 || !file.size))) {
         throw new Error('Choose a CSV, XLSX, or XLS file up to 5 MB.');
       }
-      if ((!libraryFile?.fileId && !bridge?.uploadFile) || !bridge?.getFileDownloadUrl) {
+      const canFallback = (libraryFile?.fileId || (file && typeof bridge?.uploadFile === 'function')) &&
+        typeof bridge?.getFileDownloadUrl === 'function';
+      if (!(directOrigin && file) && !canFallback) {
         by('contacts-link').hidden = false;
         throw new Error('File upload is unavailable in this ChatGPT session.');
       }
-      by('status').textContent = 'Reading spreadsheet…';
+      by('status').textContent = 'Uploading spreadsheet…';
       by('status').classList.add('send-processing');
-      function transferFailed(stage, classification, error) {
-        transferDiagnostic(stage, classification, error, file, type);
-        by('contacts-link').hidden = false;
-        throw new Error('ChatGPT could not transfer this spreadsheet. Try again or import from Contacts in ShelfMerch.');
-      }
-      let fileId = libraryFile?.fileId;
-      if (!fileId) {
-        try {
-          fileId = (await withTimeout(bridge.uploadFile(file), 60000))?.fileId;
-        } catch (error) {
-          transferFailed('uploadFile', 'rejected', error);
+      const controls = ['spreadsheet-submit', 'spreadsheet', 'spreadsheet-library'].map(by);
+      for (const control of controls) control.disabled = true;
+      let reviewed = false, requireReselection = false;
+      try {
+        if (directOrigin && file) {
+          if (pendingSpreadsheet?.file !== file) {
+            try { await uploadSpreadsheet(file); }
+            catch {
+              by('contacts-link').hidden = false;
+              if (!canFallback) throw new Error('ShelfMerch could not upload the spreadsheet. Try again or use ShelfMerch Contacts.');
+              by('status').textContent = 'Uploading through ChatGPT…';
+            }
+          }
+          if (pendingSpreadsheet?.file === file) {
+            by('status').textContent = 'Checking uploaded spreadsheet…';
+            let review;
+            try {
+              review = await tool('campaigns_points_setup_finish_upload', { setupId: setup.setupId,
+                uploadId: pendingSpreadsheet.uploadId });
+            } catch (error) {
+              if (['UPLOAD_EXPIRED', 'NOT_FOUND', 'REVIEW_SUPERSEDED', 'INVALID_FILE'].includes(error.code)) pendingSpreadsheet = undefined;
+              const message = {
+                UPLOAD_EXPIRED: 'The spreadsheet upload expired. Upload the file again.',
+                NOT_FOUND: 'This spreadsheet upload is unavailable. Reopen the setup and try again.',
+                REVIEW_SUPERSEDED: 'A newer employee review is already open. Upload again to start a new review.',
+                INVALID_FILE: 'Check the spreadsheet format and include name and work email headers. Use up to 1,000 rows per file.',
+                FORBIDDEN: 'Reconnect ShelfMerch and approve employee access before trying again.',
+              };
+              throw new Error(Object.hasOwn(message, error.code) ? message[error.code] : 'ShelfMerch could not check the uploaded spreadsheet. Select Verify upload to try again.');
+            }
+            pendingSpreadsheet = undefined;
+            showSpreadsheetReview(name, review);
+            reviewed = true;
+            return;
+          }
         }
-      }
-      if (!fileId) transferFailed('uploadFile', 'missing_file_id');
-      let downloadUrl;
-      try {
-        downloadUrl = (await withTimeout(bridge.getFileDownloadUrl({ fileId }), 12000))?.downloadUrl;
+        const review = await reviewChatSpreadsheet(file, name, type);
+        showSpreadsheetReview(name, review);
+        reviewed = true;
       } catch (error) {
-        transferFailed('getFileDownloadUrl', 'rejected', error);
+        requireReselection = ['FILE_HOST_NOT_ALLOWED', 'FILE_LINK_EXPIRED', 'FILE_DOWNLOAD_FAILED'].includes(error.cause?.code);
+        throw error;
+      } finally {
+        const [submit, input, library] = controls;
+        input.disabled = library.disabled = false;
+        submit.disabled = reviewed || requireReselection || !(input.files.length || libraryFile?.fileId);
+        submit.textContent = pendingSpreadsheet ? 'Verify upload' : 'Upload and review';
       }
-      if (!downloadUrl) transferFailed('getFileDownloadUrl', 'missing_download_url');
-      let review;
-      try {
-        review = await tool('campaigns_points_setup_import', { setupId: setup.setupId,
-          file: { download_url: downloadUrl, file_id: fileId, file_name: name, mime_type: type || undefined } });
-      } catch (error) {
-        if (!['FILE_HOST_NOT_ALLOWED', 'FILE_LINK_EXPIRED', 'FILE_DOWNLOAD_FAILED'].includes(error?.code)) throw error;
-        libraryFile = undefined;
-        by('spreadsheet').value = '';
-        by('spreadsheet-library').textContent = 'Choose spreadsheet';
-        by('spreadsheet-name').textContent = 'Choose spreadsheet';
-        by('spreadsheet-submit').disabled = true;
-        by('contacts-link').hidden = false;
-        throw new Error(error.code === 'FILE_HOST_NOT_ALLOWED'
-          ? 'ShelfMerch could not use this download host. Import the spreadsheet in ShelfMerch Contacts.'
-          : 'ShelfMerch could not retrieve the spreadsheet. Choose it again for a fresh link.');
-      }
-      by('status').textContent = '';
-      displayEmployeeReview(review, by('spreadsheet-review'));
     })();
   };
+  async function reviewChatSpreadsheet(file, name, type) {
+    function transferFailed(stage, classification, error) {
+      transferDiagnostic(stage, classification, error, file, type);
+      by('contacts-link').hidden = false;
+      throw new Error('ChatGPT could not transfer this spreadsheet. Try again or import from Contacts in ShelfMerch.');
+    }
+    let fileId = libraryFile?.fileId;
+    if (!fileId) {
+      try {
+        fileId = (await withTimeout(bridge.uploadFile(file), 60000))?.fileId;
+      } catch (error) {
+        transferFailed('uploadFile', 'rejected', error);
+      }
+    }
+    if (!fileId) transferFailed('uploadFile', 'missing_file_id');
+    let downloadUrl;
+    try {
+      downloadUrl = (await withTimeout(bridge.getFileDownloadUrl({ fileId }), 12000))?.downloadUrl;
+    } catch (error) {
+      transferFailed('getFileDownloadUrl', 'rejected', error);
+    }
+    if (!downloadUrl) transferFailed('getFileDownloadUrl', 'missing_download_url');
+    try {
+      return await tool('campaigns_points_setup_import', { setupId: setup.setupId,
+        file: { download_url: downloadUrl, file_id: fileId, file_name: name, mime_type: type || undefined } });
+    } catch (error) {
+      if (error.code === 'INVALID_FILE') throw new Error('Check the spreadsheet format and include name and work email headers. Use up to 1,000 rows per file.');
+      if (!['FILE_HOST_NOT_ALLOWED', 'FILE_LINK_EXPIRED', 'FILE_DOWNLOAD_FAILED'].includes(error.code)) {
+        throw new Error('ShelfMerch could not review this spreadsheet. Try again.');
+      }
+      libraryFile = undefined;
+      by('spreadsheet').value = '';
+      by('spreadsheet-library').textContent = directOrigin ? 'Choose from ChatGPT' : 'Choose spreadsheet';
+      by('spreadsheet-name').textContent = 'Choose spreadsheet';
+      by('contacts-link').hidden = false;
+      throw new Error(error.code === 'FILE_HOST_NOT_ALLOWED'
+        ? 'ShelfMerch could not use this download host. Import the spreadsheet in ShelfMerch Contacts.'
+        : 'ShelfMerch could not retrieve the spreadsheet. Choose it again for a fresh link.', { cause: error });
+    }
+  }
   by('refresh-import').onclick = safe(() => search(1));
 
   async function showHris(result) {
@@ -651,8 +731,9 @@ function startPointsSetup() {
 }
 
 export function readPointsSetupApp(uri = POINTS_SETUP_URI) {
+  const directOrigin = directPointsUploadOrigin();
   return { contents: [{ uri, mimeType: 'text/html;profile=mcp-app',
-    _meta: { ui: { prefersBorder: true } },
+    _meta: { ui: { prefersBorder: true, ...(directOrigin && { csp: { connectDomains: [directOrigin] } }) } },
     text: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:dark}body{box-sizing:border-box;margin:0;padding:clamp(16px,4vw,24px);font:14px/1.5 system-ui,sans-serif;background:var(--color-background-primary,#171717);color:var(--color-text-primary,#f4f4f4)}
@@ -714,10 +795,10 @@ button:hover:not(:disabled),.store-row:hover,.file-picker:hover{border-color:#77
 <section id="configuration" hidden><h2>Set up Send Points</h2><form id="setup-form"><fieldset><legend>Select a store</legend><div id="store"></div><p id="no-stores" hidden>No live stores are available.</p></fieldset><label for="name">Campaign name<input id="name" placeholder="Enter a campaign name" maxlength="160" required></label><label id="currency-note" hidden><input id="acknowledge" type="checkbox"> This store sends INR Credits. Continue with INR Credits.</label><button class="primary" id="configure-continue">Continue</button></form><button type="button" id="restart-setup" hidden>Start a new setup</button></section>
 <section id="onboarding" hidden><h2>Add campaign recipients</h2><p id="onboarding-description">No employees found in your directory. Choose how you'd like to add them.</p><p id="method-selection-count" aria-live="polite"></p><div id="options"></div></section>
 <section id="manual" hidden><h2>Add employees</h2><form id="manual-form"><div id="entries"></div><button type="button" id="add-row">Add another</button><button class="primary">Review employees</button></form><div id="manual-review"></div><button data-onboarding-back>Back</button></section>
-<section id="import" hidden><h2>Import employees</h2><p class="muted">CSV, XLSX or XLS · Up to 5 MB and 1,000 rows</p><form id="spreadsheet-form"><div class="file-control"><input id="spreadsheet" type="file" aria-label="Employee spreadsheet" accept=".csv,.xlsx,.xls" required><label class="file-picker" id="spreadsheet-picker" for="spreadsheet"><span class="file-icon" aria-hidden="true">↑</span><strong id="spreadsheet-name">Choose spreadsheet</strong></label><button type="button" id="spreadsheet-library" hidden>Choose spreadsheet</button></div><a id="template" download="contacts-import-template.csv">Download import template</a><button class="primary" id="spreadsheet-submit" disabled>Review file</button></form><div id="spreadsheet-review"></div><p class="fallback-slot"><a id="contacts-link" target="_blank" rel="noopener noreferrer" hidden>Open ShelfMerch Contacts</a></p><div class="secondary-actions"><button class="text-action" id="refresh-import">Refresh recipients</button><button class="text-action" data-onboarding-back>Back</button></div></section>
+<section id="import" hidden><h2>Import employees</h2><p class="muted">CSV, XLSX or XLS · Up to 5 MB and 1,000 rows</p><form id="spreadsheet-form"><div class="file-control"><input id="spreadsheet" type="file" aria-label="Employee spreadsheet" accept=".csv,.xlsx,.xls" required><label class="file-picker" id="spreadsheet-picker" for="spreadsheet"><span class="file-icon" aria-hidden="true">↑</span><strong id="spreadsheet-name">Choose spreadsheet</strong></label><button type="button" id="spreadsheet-library" hidden>Choose spreadsheet</button></div><a id="template" download="contacts-import-template.csv">Download import template</a><button class="primary" id="spreadsheet-submit" disabled>Upload and review</button></form><div id="spreadsheet-review"></div><p class="fallback-slot"><a id="contacts-link" target="_blank" rel="noopener noreferrer" hidden>Open ShelfMerch Contacts</a></p><div class="secondary-actions"><button class="text-action" id="refresh-import">Refresh recipients</button><button class="text-action" data-onboarding-back>Back</button></div></section>
 <section id="hrms" hidden><h2>Connect HRMS</h2><div id="hris-content"></div><button data-onboarding-back>Back</button></section>
 <section id="recipients" hidden><h2>Select recipients</h2><form id="search-form"><input id="search" aria-label="Search by name or email" placeholder="Name or email" maxlength="80"><input id="department" aria-label="Department" placeholder="Department" maxlength="120"><button>Search</button></form><div class="list" id="employees"></div><div class="group"><button id="previous">Previous</button><button id="next">Next</button><span id="count"></span><button id="all">Select all eligible</button><button id="clear">Clear</button></div><p></p><div class="group"><button id="add-employees">Change selection method</button><button id="edit-setup">Edit campaign details</button><button class="primary" id="allocation-next">Continue</button></div></section>
 <section id="allocation" hidden><h2>Set rewards</h2><form id="allocation-form"><label>Wallet<select id="wallet" required></select></label><label><span id="allocation-label"></span><input id="amount" type="number" min="1" step="1" required></label><button class="primary">Review campaign</button></form><div id="send-preview"></div><button class="text-action" id="recipient-back">Back to recipients</button></section>
-<p role="status" id="status"></p><script>(${startPointsSetup.toString()})();</script>`,
+<p role="status" id="status"></p><script>(${startPointsSetup.toString()})(${JSON.stringify(directOrigin)});</script>`,
   }] };
 }

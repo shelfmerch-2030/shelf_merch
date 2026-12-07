@@ -133,6 +133,7 @@ const envSchema = z.object({
   MCP_PRIVATE_S3_BUCKET: z.string().trim().default(''),
   MCP_PRIVATE_S3_REGION: z.string().trim().default('ap-south-1'),
   MCP_S3_PDF_UPLOAD_ENABLED: z.enum(['true', 'false']).default('false'),
+  MCP_S3_POINTS_IMPORT_ENABLED: z.enum(['true', 'false']).default('false'),
   STORAGE_DRIVER: z.enum(['auto', 'local', 's3', 'r2']).default('auto'),
 
   RAZORPAY_KEY_ID: z.string().optional().default(''),
