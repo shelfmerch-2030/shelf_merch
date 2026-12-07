@@ -566,7 +566,8 @@ describe('MCP file upload UI', () => {
       await vi.waitFor(() => expect(element('topup-review').hidden).toBe(false));
       expect(element('document-details').hidden).toBe(true);
       expect(element('summary').hidden).toBe(true);
-      for (const item of ['Company budget', '5,000', 'misleading-agreement.pdf', docType, docType + ' number', 'REF-10', 'Finance approval required']) {
+      expect(element('review-amount').textContent).toContain('5,000');
+      for (const item of ['Company budget', 'misleading-agreement.pdf', docType, docType + ' number', 'REF-10', 'Finance approval required']) {
         expect(element('review-details').textContent).toContain(item);
       }
       expect(calledTools()).toEqual([config.tool, config.statusTool, 'wallets_prepare_topup']);

@@ -3,6 +3,7 @@ import { storageImageOrigins } from '../../services/storage.service.js';
 import { directPdfOrigin } from './walletsDirectUpload.js';
 import { appEnv } from '../../config/deployment.js';
 import { env } from '../../config/env.js';
+import { mcpCardStyles } from './mcpCardStyles.js';
 import { WALLET_DOCUMENT_TYPES } from './mcpWalletDocumentTicket.model.js';
 
 export function uploadResourceDomains() {
@@ -10,7 +11,7 @@ export function uploadResourceDomains() {
 }
 
 export const uploadAppResourceMeta = {
-  ui: { prefersBorder: true, csp: { resourceDomains: uploadResourceDomains() } },
+  ui: { prefersBorder: false, csp: { resourceDomains: uploadResourceDomains() } },
   'openai/ui': { availableDisplayModes: ['inline'] },
 };
 
@@ -128,14 +129,14 @@ export function startUpload(config, embedded) {
   const canChoose = () => config.directOrigin || (canDownload() &&
     (canUpload() || typeof bridge?.selectFiles === 'function'));
   function sync() {
-    browse.hidden = !ticket || ready || !canChoose();
+    browse.hidden = !ticket || ready || ticketClosed || !canChoose();
     browse.disabled = input.disabled = active || ready || ticketClosed;
     browse.classList.toggle('has-file', Boolean(selection));
     browse.title = selection ? 'Choose a different file' : '';
     const chooseLabel = config.mime === 'application/pdf' ? 'Choose PDF' : 'Choose PNG';
     browse.setAttribute('aria-label', selection ? selection.fileName + '. Choose a different file' : chooseLabel);
     byId('filename').textContent = selection?.fileName || chooseLabel;
-    submit.hidden = !ticket || ready || !canChoose();
+    submit.hidden = !ticket || ready || ticketClosed || !canChoose();
     submit.disabled = !selection || active || ready || ticketClosed ||
       (selection.directFailed && (!canUpload() || !canDownload()));
     submit.textContent = verifying ? 'Verifying…' : uploading ? 'Uploading…' : retry && !ticketClosed ? 'Try again' : config.button;
@@ -165,7 +166,8 @@ export function startUpload(config, embedded) {
     if (config.manualVerification && /^[a-f0-9]{24}$/i.test(upload.topup?.walletId) &&
         Number.isFinite(upload.topup.amount) && upload.topup.amount >= 1) {
       topup = upload.topup;
-      topupSummary.textContent = topup.walletName + ' · ' + formatAmount(topup.amount, 'INR');
+      byId('topup-wallet').textContent = topup.walletName;
+      byId('topup-amount').textContent = formatAmount(topup.amount, 'INR');
       topupSummary.hidden = false;
     }
     if (upload.chooseMethod && topup && !choosingMethod) {
@@ -178,11 +180,13 @@ export function startUpload(config, embedded) {
       }
       choosingMethod = true;
       card.classList.add('choosing-payment');
+      card.setAttribute('aria-labelledby', 'topup-heading');
       const url = new URL('/dashboard/wallets', config.topupOrigin);
       url.search = new URLSearchParams({
         wallet: topup.walletId, addFunds: '1', payment: 'online', amount: String(topup.amount),
       }).toString();
       onlinePayment.href = url.href;
+      byId('topup-heading').after(topupSummary);
       paymentMethods.hidden = false;
       return;
     }
@@ -193,7 +197,9 @@ export function startUpload(config, embedded) {
     if (choosingMethod) {
       choosingMethod = false;
       paymentMethods.hidden = true;
+      paymentMethods.before(topupSummary);
       card.classList.remove('choosing-payment');
+      card.setAttribute('aria-labelledby', 'upload-title');
       byId('upload-title').textContent = 'Upload Purchase Order';
       methodTicket = { ticketId: ticket, expiresAt: upload.expiresAt, walletId: topup.walletId,
         amount: topup.amount };
@@ -664,6 +670,7 @@ export function startUpload(config, embedded) {
     documentType.textContent = verifiedDocType;
     byId('document-number-label').textContent = verifiedDocType + ' number';
     documentDetails.hidden = false;
+    card.setAttribute('aria-labelledby', 'document-details-heading');
     documentNumber.focus();
     showStatus('');
   }
@@ -689,7 +696,7 @@ export function startUpload(config, embedded) {
     }
   }
   function formatAmount(amount, currency) {
-    return new Intl.NumberFormat('en-IN', { style: 'currency', currency: currency || 'INR' }).format(amount);
+    return new Intl.NumberFormat('en-IN', { style: 'currency', currency: currency || 'INR', minimumFractionDigits: 0 }).format(amount);
   }
   async function prepareTopupReview(event) {
     event.preventDefault();
@@ -717,9 +724,10 @@ export function startUpload(config, embedded) {
       reviewedTopup = { ...input, confirmationId: review.confirmationId, idempotencyKey: 'wallet-pdf-topup:' + ticket };
       topupStep = 'review';
       documentDetails.hidden = topupSummary.hidden = summary.hidden = true;
+      byId('review-amount').textContent = formatAmount(preview.amount, preview.currency);
       byId('review-details').replaceChildren();
       for (const [label, value] of [
-        ['Wallet', preview.walletName], ['Funding amount', formatAmount(preview.amount, preview.currency)],
+        ['Wallet', preview.walletName],
         ['Verified document', selected.textContent], ['Document type', preview.docType],
         [docType + ' number', preview.docNumber], ['Approval', 'Finance approval required'],
       ]) {
@@ -730,6 +738,7 @@ export function startUpload(config, embedded) {
         byId('review-details').append(term, detail);
       }
       topupReview.hidden = false;
+      card.setAttribute('aria-labelledby', 'review-heading');
       confirmTopup.focus();
     } catch {
       showStatus('Couldn’t prepare the review. Try again.', 'error');
@@ -751,6 +760,7 @@ export function startUpload(config, embedded) {
           reviewedTopup = undefined;
           topupStep = 'details';
           topupReview.hidden = true;
+          card.setAttribute('aria-labelledby', 'document-details-heading');
           documentDetails.hidden = topupSummary.hidden = summary.hidden = false;
           documentNumber.focus();
         }
@@ -759,6 +769,24 @@ export function startUpload(config, embedded) {
       }
       topupStep = 'complete';
       confirmTopup.hidden = true;
+      byId('review-heading').textContent = 'Top-up request submitted';
+      const approval = byId('review-approval');
+      approval.textContent = result.fundingApprovalStatus;
+      approval.dataset.tone = result.fundingApprovalStatus;
+      approval.hidden = false;
+      for (const [label, amount] of [
+        ['Current wallet balance', result.balance],
+        ['Allocated budget', result.allocatedAmount],
+        ['Available budget', result.unallocatedAmount],
+      ]) {
+        if (!Number.isFinite(amount)) continue;
+        const term = document.createElement('dt');
+        const value = document.createElement('dd');
+        term.textContent = label;
+        value.textContent = formatAmount(amount, result.currency);
+        byId('receipt-balances').append(term, value);
+        byId('receipt-balances').hidden = false;
+      }
       showStatus('Top-up request submitted · Finance approval: ' + result.fundingApprovalStatus, 'success');
     } catch {
       showStatus('Couldn’t confirm the outcome. Retry to check this request.', 'error');
@@ -951,7 +979,7 @@ export function uploadWidgetControls({ mime, extension, button, successTitle }, 
   <span class="upload-chooser-icon" aria-hidden="true">↑</span>
   <span ${attribute}="filename">${mime === 'application/pdf' ? 'Choose PDF' : 'Choose PNG'}</span>
 </button>
-<button type="button" ${attribute}="submit" class="upload-primary" disabled hidden>${button}</button>
+<button type="button" ${attribute}="submit" class="upload-primary sm-primary" disabled hidden>${button}</button>
 <div ${attribute}="summary" class="upload-summary" hidden>
   <span class="upload-summary-icon" aria-hidden="true">✓</span>
   <div class="upload-summary-copy">
@@ -961,12 +989,19 @@ export function uploadWidgetControls({ mime, extension, button, successTitle }, 
   </div>
 </div>
  ${mime === 'application/pdf' ? `
-<p ${attribute}="topup-summary" class="upload-status" hidden></p>
+<div ${attribute}="topup-summary" class="wallet-summary" hidden>
+  <span class="sm-muted">Organisation wallet</span>
+  <strong ${attribute}="topup-wallet"></strong>
+  <span class="sm-muted">Top-up amount</span>
+  <strong ${attribute}="topup-amount" class="sm-value"></strong>
+</div>
 <section ${attribute}="payment-methods" class="wallet-details" hidden>
-  <h2>Top up organisation wallet</h2>
-  <p ${attribute}="choose-payment-label" class="upload-status">Choose payment method</p>
-  <button type="button" ${attribute}="choose-purchase-order" class="upload-primary">Purchase Order</button>
-  <a ${attribute}="choose-online-payment" class="upload-primary" target="_blank" rel="noopener noreferrer">Online Payment</a>
+  <h2 ${attribute}="topup-heading" class="sm-title">Top up organisation wallet</h2>
+  <p ${attribute}="choose-payment-label" class="upload-status sm-section">Choose payment method</p>
+  <div class="wallet-methods">
+    <button type="button" ${attribute}="choose-purchase-order" class="upload-primary sm-primary">Purchase Order</button>
+    <a ${attribute}="choose-online-payment" class="upload-primary sm-primary" target="_blank" rel="noopener noreferrer">Online Payment</a>
+  </div>
 </section>
 <section ${attribute}="document-type-recovery" class="wallet-details" hidden>
   <h2>Recover document type</h2>
@@ -974,20 +1009,24 @@ export function uploadWidgetControls({ mime, extension, button, successTitle }, 
   ${WALLET_DOCUMENT_TYPES.map(type => `<button type="button" class="upload-primary" value="${type}">${type}</button>`).join('')}
 </section>
 <form ${attribute}="document-details" class="wallet-details" hidden>
-  <h2>Document details</h2>
-  <dl><dt>Document type</dt><dd ${attribute}="document-type"></dd></dl>
+  <h2 ${attribute}="document-details-heading">Document details</h2>
+  <dl class="sm-rows"><dt>Document type</dt><dd ${attribute}="document-type"></dd></dl>
   <label><span ${attribute}="document-number-label">Document reference number</span>
     <input ${attribute}="document-number" required maxlength="120">
   </label>
-  <button ${attribute}="details-continue" class="upload-primary">Continue</button>
+  <button ${attribute}="details-continue" class="upload-primary sm-primary">Continue</button>
 </form>
 <section ${attribute}="topup-review" class="wallet-details" hidden>
-  <h2>Review top-up request</h2>
-  <dl ${attribute}="review-details"></dl>
-  <button type="button" ${attribute}="confirm-topup" class="upload-primary">Confirm top-up request</button>
+  <h2 ${attribute}="review-heading" class="sm-title">Review top-up request</h2>
+  <span class="sm-muted">Top-up amount</span>
+  <strong ${attribute}="review-amount" class="sm-value"></strong>
+  <dl ${attribute}="review-details" class="sm-rows sm-section"></dl>
+  <span ${attribute}="review-approval" class="sm-status" hidden></span>
+  <dl ${attribute}="receipt-balances" class="sm-rows sm-section" hidden></dl>
+  <button type="button" ${attribute}="confirm-topup" class="upload-primary sm-primary">Confirm top-up request</button>
 </section>` : ''}
 <p ${attribute}="status" class="upload-status" role="status" hidden></p>
-<button type="button" ${attribute}="next" class="upload-primary" hidden>Continue</button>
+<button type="button" ${attribute}="next" class="upload-primary sm-primary" hidden>Continue</button>
 <div ${attribute}="mockups" class="upload-mockups"></div>
 <div ${attribute}="stores" class="upload-stores"></div>
 <button type="button" ${attribute}="publish" class="upload-primary" hidden>Publish collection</button>
@@ -995,7 +1034,7 @@ export function uploadWidgetControls({ mime, extension, button, successTitle }, 
 }
 
 export const uploadCardStyles = `
-.upload-card{--upload-surface:var(--color-background-secondary,light-dark(#f6f6f6,#232323));--upload-border:var(--color-border-primary,light-dark(#dedede,#414141));--upload-muted:var(--color-text-secondary,light-dark(#595959,#bcbcbc));box-sizing:border-box;display:grid;gap:16px;align-items:start;min-width:0;padding:clamp(16px,4vw,24px)}
+.upload-card{--upload-surface:var(--sm-field);--upload-border:var(--sm-border);--upload-muted:var(--sm-muted);display:grid;gap:16px;align-items:start}
 .upload-card [hidden]{display:none!important}
 .upload-card :is(h1,h2){font-size:19px;line-height:1.35;letter-spacing:-.015em;margin:0;overflow-wrap:anywhere}
 .upload-card .upload-heading{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:center}
@@ -1032,9 +1071,11 @@ export const uploadCardStyles = `
 .wallet-details,.wallet-details label{display:grid;gap:8px}
 .wallet-details a.upload-primary{box-sizing:border-box;text-decoration:none}
 .wallet-details input{box-sizing:border-box;width:100%;padding:8px;border:1px solid var(--upload-border);border-radius:8px;background:var(--upload-surface);color:inherit;font:inherit}
-.wallet-details dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:0}
-.wallet-details dt{color:var(--upload-muted)}
-.wallet-details dd{margin:0;overflow-wrap:anywhere}
+.wallet-summary{display:grid;gap:4px}
+.wallet-summary .sm-value{margin-block-end:4px}
+.wallet-methods{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px}
+.pdf-upload-diagnostic{color:var(--sm-muted);font-size:12px;overflow-wrap:anywhere}
+.pdf-upload-diagnostic summary{cursor:pointer}
 .upload-fallback{justify-self:start;color:var(--upload-muted);font-size:12px;text-underline-offset:3px}
 .upload-card :is(.upload-mockups,.upload-stores):empty{display:none}
 .upload-mockups{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}
@@ -1070,18 +1111,15 @@ export function readChatUploadApp(config) {
     text: `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
 <style>
-:root{color-scheme:light dark}
-:root[data-theme="dark"]{color-scheme:dark}
-:root[data-theme="light"]{color-scheme:light}
-body{font:14px/1.5 system-ui,sans-serif;margin:0;color:var(--color-text-primary,CanvasText);background:var(--color-background-primary,Canvas)}
+${mcpCardStyles}
 ${uploadCardStyles}
 </style>
-<main class="upload-card" aria-labelledby="upload-title">
+<body class="sm-widget"><main class="upload-card sm-card" aria-labelledby="upload-title">
 ${uploadWidgetHeader(config)}
-${showOrigin ? '<p class="pdf-upload-diagnostic">Staging PDF widget origin: <code id="pdf-runtime-origin">Unavailable</code><br>Direct S3: ' +
-      (widget.directOrigin || 'Unavailable for this API process') + '</p>' : ''}
+${showOrigin ? '<details class="pdf-upload-diagnostic"><summary>Upload diagnostics</summary>Widget origin: <code id="pdf-runtime-origin">Unavailable</code><br>Direct S3: ' +
+      (widget.directOrigin || 'Unavailable for this API process') + '</details>' : ''}
 ${uploadWidgetControls(config)}
 </main>
-<script>${originDiagnostic}${script}</script></html>`,
+<script>${originDiagnostic}${script}</script></body></html>`,
   }] };
 }

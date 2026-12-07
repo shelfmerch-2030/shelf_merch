@@ -3,6 +3,7 @@ import { toNodeHandler } from '@modelcontextprotocol/node';
 import { logger } from '../../config/logger.js';
 import { getRequestContext } from '../../config/requestContext.js';
 import { appEnv } from '../../config/deployment.js';
+import { MCP_RESULT_CARD_MIME, MCP_RESULT_CARD_URI, readWorkspaceResultCard, registerWorkspaceResultTool } from './mcpResultCard.js';
 import {
   CATALOG_SEARCH_DESCRIPTION,
   catalogCardVisibleFromContext,
@@ -34,6 +35,7 @@ import {
 import {
   CATALOG_PRODUCT_CARD_MIME,
   CATALOG_PRODUCT_CARD_URI,
+  CATALOG_PRODUCT_CARD_LEGACY_URI,
   catalogProductCardResourceMeta,
   catalogProductCardToolMeta,
   readCatalogProductCard,
@@ -41,6 +43,7 @@ import {
 import {
   KIT_CATALOG_CARD_MIME,
   KIT_CATALOG_CARD_URI,
+  KIT_CATALOG_CARD_LEGACY_URI,
   kitCatalogCardResourceMeta,
   kitCatalogCardToolMeta,
   readKitCatalogCard,
@@ -499,6 +502,15 @@ const pointsSendScopeChallenge = requireScopes(...POINTS_SETUP_SCOPE, ...POINTS_
 export const shelfMerchMcpHandler = createMcpHandler(
   () => {
     const server = new McpServer({ name: 'shelfmerch', version: '0.1.0' });
+    const registerResultTool = (name, spec, handler) => registerWorkspaceResultTool(server, name, spec, handler);
+    server.registerResource('workspace_result_card', MCP_RESULT_CARD_URI, {
+      title: 'ShelfMerch workspace result',
+      mimeType: MCP_RESULT_CARD_MIME,
+      scopeChallenge: requireAnyScope('wallets:read', 'wallets:setup', 'wallets:allocate', 'orders:read',
+        'employees:read', 'employees:write', 'entities:read', 'entities:write', 'shops:write',
+        'shops:publish', 'shops:catalog', 'campaigns:read', 'campaigns:draft', 'campaigns:send', 'campaigns:merchandise', 'gifts:read'),
+      _meta: { ui: { prefersBorder: false } },
+    }, async () => readWorkspaceResultCard());
     server.server.registerCapabilities({
       extensions: {
         'io.modelcontextprotocol/ui': {
@@ -645,9 +657,10 @@ export const shelfMerchMcpHandler = createMcpHandler(
         }
       });
     }
-    server.registerResource(
-      'catalog_product_card',
-      CATALOG_PRODUCT_CARD_URI,
+    for (const [name, uri] of [['catalog_product_card', CATALOG_PRODUCT_CARD_URI],
+      ['catalog_product_card_legacy', CATALOG_PRODUCT_CARD_LEGACY_URI]]) server.registerResource(
+      name,
+      uri,
       {
         title: 'Catalog product card',
         description:
@@ -656,11 +669,12 @@ export const shelfMerchMcpHandler = createMcpHandler(
         scopeChallenge: requireScopes('catalog:read'),
         _meta: catalogProductCardResourceMeta(),
       },
-      async () => readCatalogProductCard(),
+      async () => readCatalogProductCard(uri),
     );
-    server.registerResource(
-      'catalog_kit_card',
-      KIT_CATALOG_CARD_URI,
+    for (const [name, uri] of [['catalog_kit_card', KIT_CATALOG_CARD_URI],
+      ['catalog_kit_card_legacy', KIT_CATALOG_CARD_LEGACY_URI]]) server.registerResource(
+      name,
+      uri,
       {
         title: 'Kit catalog card',
         description:
@@ -669,7 +683,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         scopeChallenge: requireAnyScope('catalog:read', 'campaigns:read'),
         _meta: kitCatalogCardResourceMeta(),
       },
-      async () => readKitCatalogCard(),
+      async () => readKitCatalogCard(uri),
     );
     for (const [name, uri] of [
       ['collection_product_picker', COLLECTION_PICKER_APP_URI],
@@ -831,7 +845,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         }
       },
     );
-    server.registerTool(
+    registerResultTool(
       'orders_search',
       {
         title: 'Search orders',
@@ -865,7 +879,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         }
       },
     );
-    server.registerTool(
+    registerResultTool(
       'orders_get',
       {
         title: 'Get order',
@@ -899,7 +913,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         }
       },
     );
-    server.registerTool(
+    registerResultTool(
       'campaigns_search',
       {
         title: 'Search campaigns',
@@ -933,7 +947,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         }
       },
     );
-    server.registerTool(
+    registerResultTool(
       'campaigns_get',
       {
         title: 'Get campaign',
@@ -967,7 +981,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         }
       },
     );
-    server.registerTool(
+    registerResultTool(
       'wallet_list_balances',
       {
         title: 'List wallet balances',
@@ -1001,7 +1015,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         }
       },
     );
-    server.registerTool(
+    registerResultTool(
       'wallet_list_transactions',
       {
         title: 'List wallet transactions',
@@ -1035,7 +1049,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         }
       },
     );
-    server.registerTool(
+    registerResultTool(
       'employees_search',
       {
         title: 'Search employees',
@@ -1069,7 +1083,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         }
       },
     );
-    server.registerTool(
+    registerResultTool(
       'employees_get',
       {
         title: 'Get employee',
@@ -1103,7 +1117,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         }
       },
     );
-    server.registerTool(
+    registerResultTool(
       'points_summary',
       {
         title: 'Summarize points credits',
@@ -1137,7 +1151,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         }
       },
     );
-    server.registerTool(
+    registerResultTool(
       'gifts_search',
       {
         title: 'Search gifts',
@@ -1178,7 +1192,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['employees_execute_update', 'Update employee', EMPLOYEES_EXECUTE_UPDATE_DESCRIPTION, employeesExecuteUpdateInputSchema, employeesExecuteUpdateOutputSchema, true, executeEmployeeUpdateForCaller, 'Employee update failed.'],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback] of employeeWriteTools) {
-      server.registerTool(
+      registerResultTool(
         name,
         {
           title,
@@ -1218,7 +1232,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['campaigns_execute_points_draft', 'Save points draft', CAMPAIGNS_EXECUTE_POINTS_DRAFT_DESCRIPTION, campaignsExecutePointsDraftInputSchema, campaignsExecutePointsDraftOutputSchema, true, executePointsDraftForCaller, 'Campaign draft save failed.'],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback] of pointsDraftTools) {
-      server.registerTool(
+      registerResultTool(
         name,
         {
           title,
@@ -1258,7 +1272,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['shops_get', 'Get store', SHOPS_GET_DESCRIPTION, shopsGetInputSchema, shopsGetOutputSchema, getShopForCaller, 'Store lookup failed.'],
     ];
     for (const [name, title, description, inputSchema, outputSchema, call, fallback] of shopReadTools) {
-      server.registerTool(
+      registerResultTool(
         name,
         {
           title,
@@ -1358,7 +1372,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['shops_execute_update', 'Update store', SHOPS_EXECUTE_UPDATE_DESCRIPTION, shopsExecuteUpdateInputSchema, shopsExecuteUpdateOutputSchema, true, executeShopUpdateForCaller, 'Store update failed.'],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback] of shopWriteTools) {
-      server.registerTool(
+      registerResultTool(
         name,
         {
           title,
@@ -1398,7 +1412,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['shops_execute_publish', 'Publish store', SHOPS_EXECUTE_PUBLISH_DESCRIPTION, shopsExecutePublishInputSchema, shopsExecutePublishOutputSchema, true, executeShopPublishForCaller, 'Store publish failed.'],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback] of shopPublishTools) {
-      server.registerTool(
+      registerResultTool(
         name,
         {
           title,
@@ -1439,7 +1453,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['shops_execute_categories_update', 'Update store categories', SHOPS_EXECUTE_CATEGORIES_DESCRIPTION, shopsExecuteCategoriesInputSchema, shopsExecuteCategoriesOutputSchema, true, executeShopCategoriesUpdateForCaller, 'Store category update failed.', false],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback, isRead] of shopCategoryTools) {
-      server.registerTool(
+      registerResultTool(
         name,
         {
           title,
@@ -1479,7 +1493,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['shops_execute_catalog_update', 'Update store products', SHOPS_EXECUTE_CATALOG_DESCRIPTION, shopsExecuteCatalogInputSchema, shopsExecuteCatalogOutputSchema, true, executeShopCatalogUpdateForCaller, 'Store product update failed.'],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback] of shopCatalogTools) {
-      server.registerTool(
+      registerResultTool(
         name,
         {
           title,
@@ -1519,7 +1533,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['budget_execute_allocation', 'Allocate department budget', BUDGET_EXECUTE_DESCRIPTION, budgetExecuteInputSchema, budgetExecuteOutputSchema, true, executeBudgetAllocationForCaller, 'Budget allocation failed.'],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback] of budgetTools) {
-      server.registerTool(
+      registerResultTool(
         name,
         {
           title,
@@ -1695,7 +1709,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['wallets_execute_payment_verify', 'Verify wallet Razorpay payment', WALLETS_EXECUTE_PAYMENT_VERIFY_DESCRIPTION, walletsExecutePaymentVerifyInputSchema, walletsExecutePaymentVerifyOutputSchema, true, executeWalletPaymentVerifyForCaller, 'Payment verification failed.'],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback] of walletSetupTools) {
-      server.registerTool(
+      registerResultTool(
         name,
         {
           title,
@@ -1730,7 +1744,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         },
       );
     }
-    server.registerTool(
+    registerResultTool(
       'entities_list',
       {
         title: 'List departments',
@@ -1771,7 +1785,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['entities_execute_assign_manager', 'Assign department manager', ENTITIES_EXECUTE_ASSIGN_DESCRIPTION, entitiesExecuteAssignInputSchema, entitiesExecuteAssignOutputSchema, true, executeAssignManagerForCaller, 'Manager assignment failed.', entitiesAssignText],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback, textFor] of entityTools) {
-      server.registerTool(
+      registerResultTool(
         name,
         {
           title,
@@ -1813,7 +1827,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['campaigns_execute_launch', 'Launch campaign', LAUNCH_EXECUTE_DESCRIPTION, launchExecuteInputSchema, launchExecuteOutputSchema, true, executeLaunchForCaller, 'Campaign launch failed.'],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback] of campaignSendTools) {
-      server.registerTool(
+      registerResultTool(
         name,
         {
           title,
@@ -2048,7 +2062,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['products_execute_design', 'Save product artwork design', PRODUCT_ARTWORK_EXECUTE_DESIGN_DESCRIPTION, productArtworkExecuteDesignInputSchema, productArtworkExecuteDesignOutputSchema, true, executeProductArtworkDesignForCaller, 'Product artwork save failed.', 'shops:publish', productArtworkText, productArtworkError],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback, scope, textFor, errorFor] of merchandiseTools) {
-      server.registerTool(
+      registerResultTool(
         name,
         {
           title,

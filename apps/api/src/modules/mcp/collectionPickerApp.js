@@ -1,14 +1,16 @@
 import { CATALOG_PRODUCT_CARD_MIME, officialCatalogImageUrl, rupeeLabel } from './catalogProductCard.js';
 import { CHAT_UPLOADS } from './chatFileUpload.js';
 import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadWidgetHeader, uploadCardStyles, uploadResourceDomains } from './chatFileUploadApp.js';
+import { mcpCardStyles } from './mcpCardStyles.js';
 
-export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v6.html';
+export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v7.html';
 export const COLLECTION_PICKER_LEGACY_URIS = [
   'ui://shelfmerch/collection-product-picker-v1.html',
   'ui://shelfmerch/collection-product-picker-v2.html',
   'ui://shelfmerch/collection-product-picker-v3.html',
   'ui://shelfmerch/collection-product-picker-v4.html',
   'ui://shelfmerch/collection-product-picker-v5.html',
+  'ui://shelfmerch/collection-product-picker-v6.html',
 ];
 
 export const COLLECTION_PICKER_APP_MIME = CATALOG_PRODUCT_CARD_MIME;
@@ -38,7 +40,7 @@ export function collectionPickerAppResourceMeta() {
   return {
     'openai/ui': { availableDisplayModes: ['inline'], preferredDisplayMode: 'inline' },
     ui: {
-      prefersBorder: true,
+      prefersBorder: false,
       csp: {
         resourceDomains: uploadResourceDomains(),
       },
@@ -137,7 +139,7 @@ async function callServerTool(name, args) {
 
 function applyTheme(result) {
   const theme = result?.hostContext?.theme || window.openai?.theme;
-  if (theme === 'dark' || theme === 'light') document.getElementById('artwork').style.colorScheme = theme;
+  if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
   const variables = result && result.hostContext && result.hostContext.styles
     ? result.hostContext.styles.variables
     : null;
@@ -705,11 +707,18 @@ export function collectionPickerAppHtml() {
   .showing-upload > :is(header, .fields, #done) { display: none; }
   #artwork { overflow: auto; }
   ${uploadCardStyles}
+  ${mcpCardStyles}
+  .app.sm-card { padding: var(--sm-padding); gap: 12px; }
+  .app > header { padding-bottom: 12px; border-bottom: 1px solid var(--sm-border); }
+  .app .card { padding-block: 12px; border-color: var(--sm-border); }
+  .app :is(input,select,.select,.more,#back) { background: var(--sm-field); border-color: var(--sm-border); }
+  .app :is(#count,#progress,#status,.category,.shop) { color: var(--sm-muted); }
+  #artwork.upload-card { padding: 0; }
 </style>
 </head>
-<body>
+<body class="sm-widget">
 <p id="message">Loading ShelfMerch products…</p>
-<div id="picker" class="app" hidden>
+<div id="picker" class="app sm-card" hidden>
   <header>
     <h1>ShelfMerch products</h1>
     <p id="count">0 selected</p>
@@ -728,9 +737,9 @@ export function collectionPickerAppHtml() {
   </section>
   <p id="status" aria-live="polite"></p>
   <div class="actions">
-    <button id="review-button" type="button">Review selection</button>
+    <button id="review-button" class="sm-primary" type="button">Review selection</button>
     <button id="back" type="button" hidden>Back</button>
-    <button id="confirm" type="button" hidden>Confirm and save draft</button>
+    <button id="confirm" class="sm-primary" type="button" hidden>Confirm and save draft</button>
     <button id="continue-artwork" type="button" hidden>Continue to artwork</button>
     <button id="fallback" type="button" hidden>Open in browser</button>
   </div>

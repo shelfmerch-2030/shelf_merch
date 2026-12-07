@@ -1,6 +1,8 @@
+import { mcpCardStyles, mcpCatalogLayout } from './mcpCardStyles.js';
 import { env } from '../../config/env.js';
 
-export const CATALOG_PRODUCT_CARD_URI = 'ui://shelfmerch/catalog-product-card-v7.html';
+export const CATALOG_PRODUCT_CARD_URI = 'ui://shelfmerch/catalog-product-card-v8.html';
+export const CATALOG_PRODUCT_CARD_LEGACY_URI = 'ui://shelfmerch/catalog-product-card-v7.html';
 
 export const CATALOG_PRODUCT_CARD_MIME = 'text/html;profile=mcp-app';
 
@@ -36,7 +38,7 @@ export function catalogProductCardToolMeta() {
 export function catalogProductCardResourceMeta() {
   return {
     ui: {
-      prefersBorder: true,
+      prefersBorder: false,
       csp: {
         resourceDomains: catalogProductCardResourceDomains(),
       },
@@ -661,9 +663,11 @@ export function catalogProductCardHtml() {
     .details, .external, .linkish { color: #8fa4ff; }
     .details:hover, .external:hover, .linkish:hover { color: #b6c4ff; background: rgba(143, 164, 255, 0.12); }
   }
+${mcpCardStyles}
+${mcpCatalogLayout}
 </style>
 </head>
-<body>
+<body class="sm-widget sm-catalog">
 <p id="message" aria-live="polite">Waiting for catalog product</p>
 <div id="cards" hidden></div>
 <script>${script}</script>
@@ -671,11 +675,11 @@ export function catalogProductCardHtml() {
 </html>`;
 }
 
-export function readCatalogProductCard() {
+export function readCatalogProductCard(uri = CATALOG_PRODUCT_CARD_URI) {
   return {
     contents: [
       {
-        uri: CATALOG_PRODUCT_CARD_URI,
+        uri,
         mimeType: CATALOG_PRODUCT_CARD_MIME,
         text: catalogProductCardHtml(),
         _meta: catalogProductCardResourceMeta(),

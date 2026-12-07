@@ -1,7 +1,9 @@
+import { mcpCardStyles, mcpCatalogLayout } from './mcpCardStyles.js';
 import { catalogProductCardResourceDomains } from './catalogProductCard.js';
 import { kitImageResourceOrigins } from './kitsRead.js';
 
-export const KIT_CATALOG_CARD_URI = 'ui://shelfmerch/catalog-kit-card-v5.html';
+export const KIT_CATALOG_CARD_URI = 'ui://shelfmerch/catalog-kit-card-v6.html';
+export const KIT_CATALOG_CARD_LEGACY_URI = 'ui://shelfmerch/catalog-kit-card-v5.html';
 export const KIT_CATALOG_CARD_MIME = 'text/html;profile=mcp-app';
 const KIT_PAGE = 6;
 
@@ -23,7 +25,7 @@ export function kitCatalogCardResourceDomains() {
 export function kitCatalogCardResourceMeta() {
   return {
     ui: {
-      prefersBorder: true,
+      prefersBorder: false,
       csp: { resourceDomains: kitCatalogCardResourceDomains() },
     },
   };
@@ -100,9 +102,11 @@ function kitCatalogCardHtml() {
     .details, .external, .linkish { color: #8fa4ff; }
     .details:hover, .external:hover, .linkish:hover { color: #b6c4ff; background: rgba(143, 164, 255, 0.12); }
   }
+${mcpCardStyles}
+${mcpCatalogLayout}
 </style>
 </head>
-<body>
+<body class="sm-widget sm-catalog">
 <p id="message" aria-live="polite">Waiting for kits.</p>
 <div id="cards" hidden></div>
 <script>
@@ -543,11 +547,11 @@ request('ui/initialize', {
 </html>`;
 }
 
-export function readKitCatalogCard() {
+export function readKitCatalogCard(uri = KIT_CATALOG_CARD_URI) {
   return {
     contents: [
       {
-        uri: KIT_CATALOG_CARD_URI,
+        uri,
         mimeType: KIT_CATALOG_CARD_MIME,
         text: kitCatalogCardHtml(),
         _meta: kitCatalogCardResourceMeta(),

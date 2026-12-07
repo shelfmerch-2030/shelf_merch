@@ -1,8 +1,10 @@
+import { mcpCardStyles } from './mcpCardStyles.js';
 import { POINTS_SETUP_URI } from './pointsSetup.js';
 
 function startPointsSetup() {
   const by = id => document.getElementById(id);
   const bridge = window.openai;
+  if (bridge?.theme === 'dark' || bridge?.theme === 'light') document.documentElement.dataset.theme = bridge.theme;
   let setup, page, selected = new Set(), busy = false, pendingSetup;
   const waiting = new Map();
   const replacedSetupIds = new Set();
@@ -652,7 +654,7 @@ function startPointsSetup() {
 
 export function readPointsSetupApp(uri = POINTS_SETUP_URI) {
   return { contents: [{ uri, mimeType: 'text/html;profile=mcp-app',
-    _meta: { ui: { prefersBorder: true } },
+    _meta: { ui: { prefersBorder: false } },
     text: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:dark}body{box-sizing:border-box;margin:0;padding:clamp(16px,4vw,24px);font:14px/1.5 system-ui,sans-serif;background:var(--color-background-primary,#171717);color:var(--color-text-primary,#f4f4f4)}
@@ -710,7 +712,22 @@ button:hover:not(:disabled),.store-row:hover,.file-picker:hover{border-color:#77
 .receipt-reference{border-top:1px solid #303030;padding-top:10px}
 .receipt-reference p{font-weight:600;overflow-wrap:anywhere;margin-bottom:0}
 @media(max-width:360px){#search-form{grid-template-columns:1fr}#allocation-next{width:100%}}
+${mcpCardStyles}
+body.sm-widget{padding:0}
+.points-card{--card:var(--sm-card);--field:var(--sm-field);--stroke:var(--sm-border);--muted:var(--sm-muted);--success:var(--sm-success)}
+.points-card :is(h2,h3){color:var(--sm-text)}
+.points-card h2{font-size:18px}
+.points-card :is(.muted,small,.option-icon){color:var(--sm-muted)}
+.points-card :is(button,input:not([type=checkbox]):not([type=radio]),select){border-color:var(--sm-border);border-radius:999px}
+.points-card .primary{width:100%;background:var(--sm-action);color:var(--sm-action-text);font-weight:650}
+.points-card .primary:disabled{opacity:.56}
+.points-card .store-row:has(input:checked),.points-card .file-picker,.points-card #spreadsheet-library{background:var(--sm-field);border-color:var(--sm-border)}
+.points-card :is(.list label,.receipt-reference,.send-success h3){border-color:var(--sm-border)}
+.points-card .send-success{background:transparent;border:0;padding:0}
+.points-card .send-success h3{color:var(--sm-success)}
+.points-card :is(a,.text-action){color:var(--sm-text)}
 </style>
+<body class="sm-widget"><main class="sm-card points-card">
 <section id="configuration" hidden><h2>Set up Send Points</h2><form id="setup-form"><fieldset><legend>Select a store</legend><div id="store"></div><p id="no-stores" hidden>No live stores are available.</p></fieldset><label for="name">Campaign name<input id="name" placeholder="Enter a campaign name" maxlength="160" required></label><label id="currency-note" hidden><input id="acknowledge" type="checkbox"> This store sends INR Credits. Continue with INR Credits.</label><button class="primary" id="configure-continue">Continue</button></form><button type="button" id="restart-setup" hidden>Start a new setup</button></section>
 <section id="onboarding" hidden><h2>Add campaign recipients</h2><p id="onboarding-description">No employees found in your directory. Choose how you'd like to add them.</p><p id="method-selection-count" aria-live="polite"></p><div id="options"></div></section>
 <section id="manual" hidden><h2>Add employees</h2><form id="manual-form"><div id="entries"></div><button type="button" id="add-row">Add another</button><button class="primary">Review employees</button></form><div id="manual-review"></div><button data-onboarding-back>Back</button></section>
@@ -718,6 +735,6 @@ button:hover:not(:disabled),.store-row:hover,.file-picker:hover{border-color:#77
 <section id="hrms" hidden><h2>Connect HRMS</h2><div id="hris-content"></div><button data-onboarding-back>Back</button></section>
 <section id="recipients" hidden><h2>Select recipients</h2><form id="search-form"><input id="search" aria-label="Search by name or email" placeholder="Name or email" maxlength="80"><input id="department" aria-label="Department" placeholder="Department" maxlength="120"><button>Search</button></form><div class="list" id="employees"></div><div class="group"><button id="previous">Previous</button><button id="next">Next</button><span id="count"></span><button id="all">Select all eligible</button><button id="clear">Clear</button></div><p></p><div class="group"><button id="add-employees">Change selection method</button><button id="edit-setup">Edit campaign details</button><button class="primary" id="allocation-next">Continue</button></div></section>
 <section id="allocation" hidden><h2>Set rewards</h2><form id="allocation-form"><label>Wallet<select id="wallet" required></select></label><label><span id="allocation-label"></span><input id="amount" type="number" min="1" step="1" required></label><button class="primary">Review campaign</button></form><div id="send-preview"></div><button class="text-action" id="recipient-back">Back to recipients</button></section>
-<p role="status" id="status"></p><script>(${startPointsSetup.toString()})();</script>`,
+<p role="status" id="status"></p></main><script>(${startPointsSetup.toString()})();</script></body></html>`,
   }] };
 }

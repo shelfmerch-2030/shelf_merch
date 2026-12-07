@@ -653,7 +653,7 @@ it('keeps shops:write off the initial challenge and creates a live store through
     for (const tool of PRIOR_WRITE_TOOLS) expect(names).toContain(tool);
     for (const tool of SHOP_TOOLS) expect(names).toContain(tool);
 
-    const logoUri = 'ui://shelfmerch/upload-store-logo-v1.html';
+    const logoUri = 'ui://shelfmerch/upload-store-logo-v2.html';
     const logoPrepare = listed.tools.find(tool => tool.name === 'shops_prepare_logo_upload');
     expect(logoPrepare?._meta).toMatchObject({
       ui: { resourceUri: logoUri, visibility: ['model', 'app'] },
