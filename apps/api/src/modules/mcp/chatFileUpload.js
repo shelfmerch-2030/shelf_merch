@@ -5,7 +5,8 @@ import { ApiError, ForbiddenError } from '../../utils/errors.js';
 import { resolvePublicHostname } from '../copilot/copilotExternalListingMedia.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { storeChatArtwork, storeChatStoreLogo } from './shopsAssetUpload.js';
-import { normalizeWalletPdf, storeChatWalletDocument } from './walletsDocumentUpload.js';
+import { normalizeWalletPdf, storeWalletDocumentForActor } from './walletsDocumentUpload.js';
+import { WALLET_DOCUMENT_TRANSFER_METHODS, WALLET_DOCUMENT_TYPES } from './mcpWalletDocumentTicket.model.js';
 
 const MB = 1024 * 1024;
 // OpenAI documents *.oaiusercontent.com for ChatGPT file transfers.
@@ -58,16 +59,16 @@ export const CHAT_UPLOADS = {
     tool: 'wallets_store_chat_document',
     statusTool: 'wallets_get_document_upload',
     button: 'Upload document',
-    uri: 'ui://shelfmerch/upload-wallet-document-v12.html',
-    legacyUris: ['ui://shelfmerch/upload-wallet-document.html', 'ui://shelfmerch/upload-wallet-document-v2.html', 'ui://shelfmerch/upload-wallet-document-v3.html', 'ui://shelfmerch/upload-wallet-document-v4.html', 'ui://shelfmerch/upload-wallet-document-v5.html', 'ui://shelfmerch/upload-wallet-document-v6.html', 'ui://shelfmerch/upload-wallet-document-v7.html', 'ui://shelfmerch/upload-wallet-document-v8.html', 'ui://shelfmerch/upload-wallet-document-v9.html', 'ui://shelfmerch/upload-wallet-document-v10.html', 'ui://shelfmerch/upload-wallet-document-v11.html'],
+    uri: 'ui://shelfmerch/upload-wallet-document-v13.html',
+    legacyUris: ['ui://shelfmerch/upload-wallet-document.html', 'ui://shelfmerch/upload-wallet-document-v2.html', 'ui://shelfmerch/upload-wallet-document-v3.html', 'ui://shelfmerch/upload-wallet-document-v4.html', 'ui://shelfmerch/upload-wallet-document-v5.html', 'ui://shelfmerch/upload-wallet-document-v6.html', 'ui://shelfmerch/upload-wallet-document-v7.html', 'ui://shelfmerch/upload-wallet-document-v8.html', 'ui://shelfmerch/upload-wallet-document-v9.html', 'ui://shelfmerch/upload-wallet-document-v10.html', 'ui://shelfmerch/upload-wallet-document-v11.html', 'ui://shelfmerch/upload-wallet-document-v12.html'],
     scope: 'wallets:setup',
     title: 'Upload PO / Agreement',
     mime: 'application/pdf',
     extension: '.pdf',
     maxMb: 25,
     hint: 'PDF only · Up to 25 MB',
-    next: 'Resume the existing wallet workflow. Confirm the ticket with wallets_get_document_upload, then use it as documentTicketId. Keep the wallet, amount, funding method, and reference note already provided. Ask for the document type or number only if missing. Prepare the preview and wait for explicit confirmation before submitting.',
-    store: storeChatWalletDocument,
+    next: 'Resume the existing wallet setup or top-up. Confirm the ticket with wallets_get_document_upload and use it as documentTicketId. Keep the verified PDF, wallet, amount, funding method, reference note, summary, and Review button. Ask for the required Document reference number if missing. Prepare the preview and wait for explicit confirmation before submitting.',
+    store: args => storeWalletDocumentForActor({ ...args, transferMethod: 'chatgpt_fallback' }),
   },
 };
 
@@ -82,6 +83,8 @@ export const chatUploadInput = z.object({
 });
 export const chatUploadOutput = z.object({
   ticketId: z.string(), status: z.literal('ready'), originalName: z.string().optional(),
+  transferMethod: z.enum(WALLET_DOCUMENT_TRANSFER_METHODS).optional(),
+  docType: z.enum(WALLET_DOCUMENT_TYPES).optional(),
 });
 export const chatUploadPrepareOutput = z.object({
   ticketId: z.string(), expiresAt: z.string(), status: z.literal('pending'),
@@ -189,7 +192,9 @@ export async function storeChatUpload(config, ctx, args, load = downloadChatFile
     loadFile: () => load(config, args.file),
   });
   if (result.status !== 'ready') throw new ApiError(409, 'The upload is not ready.', 'UPLOAD_NOT_READY');
-  return { ticketId: result.ticketId, status: 'ready', originalName: result.originalName || undefined };
+  return { ticketId: result.ticketId, status: 'ready', originalName: result.originalName || undefined,
+    ...(result.docType ? { docType: result.docType } : {}),
+    ...(result.transferMethod ? { transferMethod: result.transferMethod } : {}) };
 }
 
 export function chatUploadError(error) {

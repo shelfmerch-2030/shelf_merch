@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import { tenantScopePlugin } from '../../plugins/tenantScope.plugin.js';
 
 const STATUSES = ['pending', 'ready', 'expired', 'consumed'];
+export const WALLET_DOCUMENT_TRANSFER_METHODS = ['direct_s3', 'chatgpt_fallback'];
+export const WALLET_DOCUMENT_TYPES = ['Purchase Order', 'Agreement', 'Work Order'];
 
 const mcpWalletDocumentTicketSchema = new mongoose.Schema(
   {
@@ -10,6 +12,8 @@ const mcpWalletDocumentTicketSchema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     status: { type: String, enum: STATUSES, default: 'pending' },
     documentUrl: { type: String, default: '' },
+    docType: { type: String, enum: WALLET_DOCUMENT_TYPES },
+    transferMethod: { type: String, enum: WALLET_DOCUMENT_TRANSFER_METHODS },
     mimeType: { type: String, default: '' },
     originalName: { type: String, default: '' },
     directUpload: { type: new mongoose.Schema({

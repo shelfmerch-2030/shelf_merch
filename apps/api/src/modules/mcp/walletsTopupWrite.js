@@ -10,14 +10,12 @@ import {
 } from '../wallets/wallets.service.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { executeMcpWrite, prepareMcpWrite } from './mcpWriteSafety.js';
-import { resolveSetupDocumentUrl } from './walletsDocumentUpload.js';
-import { McpWalletDocumentTicket } from './mcpWalletDocumentTicket.model.js';
+import { resolveSetupDocumentUrl, resolveWalletFundingDocument } from './walletsDocumentUpload.js';
+import { McpWalletDocumentTicket, WALLET_DOCUMENT_TYPES } from './mcpWalletDocumentTicket.model.js';
 
 const WRITE_ROLES = new Set(rolesForTenantArea('wallets', 'write'));
 
 const objectId = z.string().trim().regex(/^[a-fA-F0-9]{24}$/);
-
-const DOC_TYPES = ['Agreement', 'Purchase Order', 'Work Order'];
 
 const topupRequestSchema = z.object({
   walletId: objectId.describe('Existing organization wallet to top up (from wallet_list_balances).'),
@@ -39,8 +37,8 @@ const topupRequestSchema = z.object({
     .trim()
     .max(120)
     .optional()
-    .default('Purchase Order')
-    .describe(`Document type when po_upload: ${DOC_TYPES.join(', ')}.`),
+    .default('')
+    .describe(`Exact document type: ${WALLET_DOCUMENT_TYPES.join(', ')}. May be omitted when saved on the verified ticket.`),
   docNumber: z
     .string()
     .trim()
@@ -69,6 +67,7 @@ export const WALLETS_PREPARE_TOPUP_DESCRIPTION = [
   'Use this for an EXISTING funded wallet. Do NOT use wallets_prepare_setup (that creates a new wallet).',
   'Collect amount, funding method, and optional reference note.',
   'For po_upload: call wallets_prepare_document_upload, wait for the PDF upload, verify it with wallets_get_document_upload, then call this tool with documentTicketId, docType, and docNumber.',
+  'Reuse the exact document type saved on the ticket. If no exact type was explicitly chosen, show one selector with no default. Then collect the required document reference number and show the review before asking for explicit confirmation.',
   'For online: do not call this tool — use wallets_prepare_payment_order / wallets_execute_payment_order then hosted checkout and wallets_*_payment_verify.',
   'Dashboard may mention up to 5% PO bonus after finance approval; MCP never applies bonus funds.',
   'Company admins only. Nothing is saved. Applying requires wallets_execute_topup after explicit user confirmation.',
@@ -158,6 +157,21 @@ function parseTopup(input) {
   return data;
 }
 
+async function resolveTopupDocument({ tenantId, actorUserId, requested }) {
+  const document = await resolveWalletFundingDocument({
+    tenantId,
+    actorUserId,
+    documentUrl: requested.documentUrl,
+    documentTicketId: requested.documentTicketId,
+    docType: requested.docType,
+  });
+  assertTenantDocumentUrl(tenantId, document.documentUrl);
+  if (!WALLET_DOCUMENT_TYPES.includes(document.docType)) {
+    throw new ApiError(422, 'Choose Purchase Order, Agreement, or Work Order.', 'DOC_TYPE_REQUIRED');
+  }
+  return document;
+}
+
 function assertWriter(actor) {
   if (!WRITE_ROLES.has(actor?.user?.role)) {
     throw new ForbiddenError('Organization wallet top-up requires a company admin');
@@ -232,7 +246,7 @@ function topupConfirmationPayload(requested, documentUrl) {
     amount: Number(requested.amount),
     fundingMethod: requested.fundingMethod || 'po_upload',
     description: String(requested.description || '').trim(),
-    docType: String(requested.docType || 'Purchase Order').trim(),
+    docType: requested.docType,
     docNumber: String(requested.docNumber || '').trim(),
     documentUrl: String(documentUrl || ''),
   };
@@ -316,14 +330,9 @@ export async function prepareWalletTopup({ tenantId, actorUserId, input, now }) 
       if (planned.wallet.fundingDocument?.approvalStatus === 'pending') {
         throw new ApiError(422, 'A funding request is already pending finance approval', 'FUNDING_PENDING');
       }
-      planned.documentUrl = await resolveSetupDocumentUrl({
-        tenantId,
-        actorUserId,
-        documentUrl: requested.documentUrl,
-        documentTicketId: requested.documentTicketId,
-        consume: false,
-      });
-      assertTenantDocumentUrl(tenantId, planned.documentUrl);
+      const document = await resolveTopupDocument({ tenantId, actorUserId, requested });
+      planned.documentUrl = document.documentUrl;
+      requested.docType = document.docType;
     },
     validate: async () => topupConfirmationPayload(requested, planned.documentUrl || requested.documentUrl || ''),
     resourceState: async () => topupResourceState(planned.wallet, planned.documentUrl),
@@ -367,15 +376,8 @@ export async function executeWalletTopup({
   now,
 }) {
   const requested = parseTopup(input);
-  let resolvedDocumentUrl = requested.documentUrl || '';
-  resolvedDocumentUrl = await resolveSetupDocumentUrl({
-    tenantId,
-    actorUserId,
-    documentUrl: requested.documentUrl,
-    documentTicketId: requested.documentTicketId,
-    consume: false,
-  });
-  assertTenantDocumentUrl(tenantId, resolvedDocumentUrl);
+  const { documentUrl: resolvedDocumentUrl, docType } = await resolveTopupDocument({ tenantId, actorUserId, requested });
+  requested.docType = docType;
 
   const payload = topupConfirmationPayload(requested, resolvedDocumentUrl);
 
@@ -489,6 +491,8 @@ const WRITE_ERRORS = {
   VALIDATION: 'Top-up details are not valid.',
   DOCUMENT_REQUIRED: 'Upload the purchase order first with wallets_prepare_document_upload, then pass the verified documentTicketId here.',
   DOC_NUMBER_REQUIRED: 'Document number is required for PO top-up.',
+  DOC_TYPE_REQUIRED: 'Choose Purchase Order, Agreement, or Work Order.',
+  DOC_TYPE_MISMATCH: 'Use the document type saved on the verified ticket.',
   INVALID_DOCUMENT_URL: 'That document reference is not valid for this workspace.',
   FUNDING_PENDING: 'A funding request is already pending finance approval.',
   USE_RAZORPAY: 'Online top-up must use Razorpay checkout via wallets_prepare_payment_order.',

@@ -2,6 +2,7 @@ import { catalogProductCardResourceDomains, catalogSiteOrigin } from './catalogP
 import { storageImageOrigins } from '../../services/storage.service.js';
 import { directPdfOrigin } from './walletsDirectUpload.js';
 import { appEnv } from '../../config/deployment.js';
+import { WALLET_DOCUMENT_TYPES } from './mcpWalletDocumentTicket.model.js';
 
 export function uploadResourceDomains() {
   return [...new Set([...catalogProductCardResourceDomains(), ...storageImageOrigins(), catalogSiteOrigin()])];
@@ -20,7 +21,7 @@ export function uploadAppToolMeta(config) {
 }
 
 export function uploadAppResult(output, config) {
-  const { ticketId, expiresAt, uploadPageUrl, swagCollectionId, browserUploadUrl, status = 'pending' } = output;
+  const { ticketId, expiresAt, uploadPageUrl, swagCollectionId, browserUploadUrl, docType, status = 'pending' } = output;
   const guidance = status === 'ready'
     ? 'The PDF is already uploaded. Continue the funding workflow without requesting another upload.'
     : browserUploadUrl
@@ -28,7 +29,8 @@ export function uploadAppResult(output, config) {
       : 'Use the upload card. It shows the file requirements and continues after ShelfMerch verifies the upload.';
   return {
     content: [{ type: 'text', text: guidance }],
-    structuredContent: { ticketId, expiresAt, status, ...(browserUploadUrl ? { browserUploadUrl } : {}) },
+    structuredContent: { ticketId, expiresAt, status, ...(docType ? { docType } : {}),
+      ...(browserUploadUrl ? { browserUploadUrl } : {}) },
     _meta: { upload: {
       ticketId, expiresAt, fallbackUrl: uploadPageUrl || browserUploadUrl, kind: config.tool, swagCollectionId,
       ...(status === 'ready' ? { resumeReady: true } : {}),
@@ -46,6 +48,7 @@ export function startUpload(config, embedded) {
   const summary = byId('summary');
   const card = summary.closest('.upload-card');
   const selected = byId('selected');
+  const transferMethod = byId('transfer-method');
   const status = byId('status');
   const fallback = byId('fallback');
   const next = byId('next');
@@ -63,6 +66,7 @@ export function startUpload(config, embedded) {
   let verifying = false;
   let ticketClosed = false;
   let ready = false;
+  let verifiedDocType;
   let retry = false;
   let selection;
   let fallbackAvailable = false;
@@ -225,15 +229,33 @@ export function startUpload(config, embedded) {
     const upload = result?.structuredContent;
     return !result?.isError && upload?.ticketId === ticket && upload.status === 'ready';
   }
+  function continuationInstructions() {
+    if (!config.documentTypes) return config.next;
+    if (verifiedDocType) {
+      return config.next + ' Saved document type: ' + verifiedDocType +
+        '. Carry this exact docType into review and confirmation. Omit the document-type selector.';
+    }
+    return config.next + ' If the user has already explicitly selected an exact document type, reuse it. Otherwise show one document-type selector with no default: ' +
+      config.documentTypes.join(', ') + '. The broad funding method and the PDF filename do not establish a document type.';
+  }
   function verify(result) {
     ready = true;
     card.classList.add('has-upload');
     summary.hidden = false;
     selected.textContent = result.structuredContent.originalName || selection?.fileName || '';
     selected.hidden = !selected.textContent;
+    if (config.pdfDiagnostic && transferMethod) {
+      const method = result.structuredContent.transferMethod;
+      transferMethod.textContent = method === 'direct_s3' ? 'Uploaded via Direct S3'
+        : method === 'chatgpt_fallback' ? 'Uploaded via ChatGPT' : '';
+      transferMethod.hidden = !transferMethod.textContent;
+    }
     selection = undefined;
     showStatus('Upload complete', 'upload-complete');
-    const context = { ticketId: ticket, status: 'ready', next: config.next };
+    const docType = result.structuredContent.docType;
+    verifiedDocType = config.documentTypes?.includes(docType) ? docType : undefined;
+    const context = { ticketId: ticket, status: 'ready', next: continuationInstructions(),
+      ...(verifiedDocType ? { docType: verifiedDocType } : {}) };
     request('ui/update-model-context', { structuredContent: context }).catch(() => {});
     void continueInChat();
   }
@@ -504,7 +526,7 @@ export function startUpload(config, embedded) {
     if (continued || continuing) return;
     continuing = true;
     sync();
-    const prompt = config.next + ' Ticket: ' + ticket;
+    const prompt = continuationInstructions() + ' Ticket: ' + ticket;
     try {
       if (collectionId) {
         showStatus('Creating mockups…');
@@ -647,6 +669,7 @@ export function startUpload(config, embedded) {
 
 export function uploadWidgetConfig({ tool, statusTool, button, mime, extension, maxMb, next }) {
   return { tool, statusTool, button, mime, extension, maxMb, next,
+    ...(tool === 'wallets_store_chat_document' ? { documentTypes: WALLET_DOCUMENT_TYPES } : {}),
     ...(tool === 'wallets_store_chat_document' && appEnv() === 'staging'
       ? { directOrigin: directPdfOrigin(), pdfDiagnostic: true } : {}) };
 }
@@ -670,6 +693,7 @@ export function uploadWidgetControls({ mime, extension, button, successTitle }, 
   <div class="upload-summary-copy">
     <div class="upload-summary-title">${successTitle || (mime === 'image/png' ? 'Artwork uploaded' : 'Document uploaded')}</div>
     <div ${attribute}="selected" class="upload-filename" hidden></div>
+    ${mime === 'application/pdf' ? `<div ${attribute}="transfer-method" class="upload-filename" hidden></div>` : ''}
   </div>
 </div>
 <p ${attribute}="status" class="upload-status" role="status" hidden></p>

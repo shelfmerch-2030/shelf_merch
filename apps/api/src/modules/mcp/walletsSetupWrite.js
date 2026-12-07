@@ -17,7 +17,7 @@ import { Payment } from '../payments/payment.model.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { executeMcpWrite, prepareMcpWrite } from './mcpWriteSafety.js';
 import { McpWalletClaim } from './mcpWalletClaim.model.js';
-import { resolveSetupDocumentUrl } from './walletsDocumentUpload.js';
+import { resolveSetupDocumentUrl, resolveWalletFundingDocument } from './walletsDocumentUpload.js';
 
 const WRITE_ROLES = new Set(rolesForTenantArea('wallets', 'write'));
 
@@ -487,13 +487,15 @@ export async function prepareWalletSetup({ tenantId, actorUserId, input, now }) 
     authorize: async (actor) => {
       assertWriter(actor);
       if (requested.fundingMethod === 'po_upload' && requested.amount > 0) {
-        planned.documentUrl = await resolveSetupDocumentUrl({
+        const document = await resolveWalletFundingDocument({
           tenantId,
           actorUserId,
           documentUrl: requested.documentUrl,
           documentTicketId: requested.documentTicketId,
-          consume: false,
+          docType: requested.docType,
         });
+        planned.documentUrl = document.documentUrl;
+        requested.docType = document.docType;
         assertTenantDocumentUrl(tenantId, planned.documentUrl);
       }
       planned.pending = await findPendingByName(tenantId, requested.name);
@@ -548,13 +550,15 @@ export async function executeWalletSetup({
   // match the prepare payload hash (which includes the stored document URL).
   let resolvedDocumentUrl = requested.documentUrl || '';
   if (requested.fundingMethod === 'po_upload' && requested.amount > 0) {
-    resolvedDocumentUrl = await resolveSetupDocumentUrl({
+    const document = await resolveWalletFundingDocument({
       tenantId,
       actorUserId,
       documentUrl: requested.documentUrl,
       documentTicketId: requested.documentTicketId,
-      consume: false,
+      docType: requested.docType,
     });
+    resolvedDocumentUrl = document.documentUrl;
+    requested.docType = document.docType;
     assertTenantDocumentUrl(tenantId, resolvedDocumentUrl);
   }
   const setupPayload = {
@@ -1012,6 +1016,7 @@ const WRITE_ERRORS = {
   NOT_FOUND: 'That wallet or payment was not found.',
   VALIDATION: 'Wallet setup details are not valid.',
   DOCUMENT_REQUIRED: 'Upload the purchase order first with wallets_prepare_document_upload, then pass the verified documentTicketId here.',
+  DOC_TYPE_MISMATCH: 'Use the document type saved on the verified ticket.',
   INVALID_DOCUMENT_URL: 'That document reference is not valid for this workspace.',
   WALLET_EXISTS: 'A wallet with this name is already being created.',
   FUNDING_PENDING: 'A funding request is already pending finance approval.',

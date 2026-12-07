@@ -6,7 +6,7 @@ import { rolesForTenantArea } from '../../middleware/tenantAccess.middleware.js'
 import { persistPrivateWalletPdf, uploadFile } from '../../services/storage.service.js';
 import { appEnv } from '../../config/deployment.js';
 import { employeeReaderFromContext } from './employeesRead.js';
-import { McpWalletDocumentTicket } from './mcpWalletDocumentTicket.model.js';
+import { McpWalletDocumentTicket, WALLET_DOCUMENT_TRANSFER_METHODS, WALLET_DOCUMENT_TYPES } from './mcpWalletDocumentTicket.model.js';
 import { loadMcpActor } from './mcpWriteSafety.js';
 
 const WRITE_ROLES = new Set(rolesForTenantArea('wallets', 'write'));
@@ -111,12 +111,15 @@ export const walletsPrepareDocumentUploadInputSchema = z.object({
 export const walletsChatPrepareDocumentUploadInputSchema = walletsPrepareDocumentUploadInputSchema.extend({
   ticketId: z.string().regex(/^[a-f0-9]{32}$/).optional()
     .describe('Existing upload ticket to reopen. Omit only when starting a new upload.'),
+  docType: z.enum(WALLET_DOCUMENT_TYPES).optional()
+    .describe('For a new ticket, pass the exact type only if explicitly chosen by the user. The broad funding method is not a document type.'),
 });
 
 export const walletsChatPrepareDocumentUploadOutputSchema = z.object({
   ticketId: z.string(),
   expiresAt: z.string(),
   status: z.enum(['pending', 'ready']),
+  docType: z.enum(WALLET_DOCUMENT_TYPES).optional(),
   browserUploadUrl: z.string().optional(),
 });
 
@@ -137,6 +140,8 @@ export const walletsGetDocumentUploadOutputSchema = z.object({
   ticketId: z.string(),
   status: z.enum(['pending', 'ready', 'expired', 'consumed']),
   documentUrl: z.string().optional(),
+  docType: z.enum(WALLET_DOCUMENT_TYPES).optional(),
+  transferMethod: z.enum(WALLET_DOCUMENT_TRANSFER_METHODS).optional(),
   mimeType: z.string().optional(),
   originalName: z.string().optional(),
   expiresAt: z.string(),
@@ -164,6 +169,7 @@ export async function prepareWalletDocumentUpload({ tenantId, actorUserId, input
     userId: actorUserId,
     status: 'pending',
     originalName: input.originalName || '',
+    ...(input.docType ? { docType: input.docType } : {}),
     expiresAt,
   });
   const uploadUrl = `${apiBase()}/api/v1/mcp/wallet-documents/${ticketId}`;
@@ -174,6 +180,7 @@ export async function prepareWalletDocumentUpload({ tenantId, actorUserId, input
     uploadPageUrl,
     uploadToken,
     expiresAt: expiresAt.toISOString(),
+    ...(input.docType ? { docType: input.docType } : {}),
     instructions: [
       'Open uploadPageUrl in a browser (clickable link). The secure token is in the URL fragment (after #), not the query string.',
       'Do not paste the file into chat — ChatGPT cannot forward binaries to ShelfMerch.',
@@ -195,10 +202,16 @@ export async function getWalletDocumentUpload({ tenantId, actorUserId, ticketId 
     ticket.status = 'expired';
     await ticket.save();
   }
+  return walletDocumentUploadOutput(ticket);
+}
+
+function walletDocumentUploadOutput(ticket) {
   return {
     ticketId: ticket.ticketId,
     status: ticket.status,
     documentUrl: ticket.documentUrl || undefined,
+    ...(ticket.docType ? { docType: ticket.docType } : {}),
+    ...(ticket.transferMethod ? { transferMethod: ticket.transferMethod } : {}),
     mimeType: ticket.mimeType || undefined,
     originalName: ticket.originalName || undefined,
     expiresAt: new Date(ticket.expiresAt).toISOString(),
@@ -217,26 +230,19 @@ export async function completeWalletDocumentUpload({ ticketId, uploadToken, file
   return storeWalletDocument(ticket, () => file);
 }
 
-export async function storeChatWalletDocument({ tenantId, actorUserId, ticketId, loadFile }) {
+export async function storeWalletDocumentForActor({ tenantId, actorUserId, ticketId, loadFile, transferMethod }) {
   await ensureIndexes();
   assertWriter(await loadMcpActor({ tenantId, actorUserId }));
   const ticket = await McpWalletDocumentTicket.findOne({ tenantId, userId: actorUserId, ticketId }).select('+directUpload');
   if (!ticket) throw new ApiError(404, 'Upload ticket not found', 'NOT_FOUND');
-  return storeWalletDocument(ticket, loadFile);
+  return storeWalletDocument(ticket, loadFile, transferMethod);
 }
 
-async function storeWalletDocument(ticket, loadFile) {
+async function storeWalletDocument(ticket, loadFile, transferMethod) {
   const { ticketId } = ticket;
   // Already uploaded: never demote ready/consumed to expired on late retries.
   if (ticket.status === 'ready' && ticket.documentUrl) {
-    return {
-      ticketId: ticket.ticketId,
-      status: ticket.status,
-      documentUrl: ticket.documentUrl,
-      mimeType: ticket.mimeType,
-      originalName: ticket.originalName,
-      expiresAt: new Date(ticket.expiresAt).toISOString(),
-    };
+    return walletDocumentUploadOutput(ticket);
   }
   if (ticket.status === 'consumed') {
     throw new ApiError(409, 'Upload ticket was already used', 'CONFIRMATION_REUSED');
@@ -267,6 +273,7 @@ async function storeWalletDocument(ticket, loadFile) {
       $set: {
         status: 'ready',
         documentUrl: url,
+        ...(transferMethod ? { transferMethod } : {}),
         mimeType: file.mimetype || '',
         originalName: file.originalname || ticket.originalName || '',
         tokenHash: deadHash,
@@ -278,33 +285,24 @@ async function storeWalletDocument(ticket, loadFile) {
   if (!updated) {
     const again = await McpWalletDocumentTicket.findOne({ ticketId }).setOptions({ skipTenantGuard: true });
     if (again?.status === 'ready' && again.documentUrl) {
-      return {
-        ticketId: again.ticketId,
-        status: again.status,
-        documentUrl: again.documentUrl,
-        mimeType: again.mimeType,
-        originalName: again.originalName,
-        expiresAt: new Date(again.expiresAt).toISOString(),
-      };
+      return walletDocumentUploadOutput(again);
     }
     throw new ApiError(409, 'Upload ticket was already used', 'CONFIRMATION_REUSED');
   }
-  return {
-    ticketId: updated.ticketId,
-    status: updated.status,
-    documentUrl: updated.documentUrl,
-    mimeType: updated.mimeType,
-    originalName: updated.originalName,
-    expiresAt: new Date(updated.expiresAt).toISOString(),
-  };
+  return walletDocumentUploadOutput(updated);
 }
 
 /** Resolve and optionally consume a ready document URL for wallet setup. */
-export async function resolveSetupDocumentUrl({
+export async function resolveSetupDocumentUrl(args) {
+  return (await resolveWalletFundingDocument(args)).documentUrl;
+}
+
+export async function resolveWalletFundingDocument({
   tenantId,
   actorUserId,
   documentUrl,
   documentTicketId,
+  docType,
   consume = false,
 }) {
   if (documentTicketId) {
@@ -328,11 +326,14 @@ export async function resolveSetupDocumentUrl({
     if (documentUrl && documentUrl !== ticket.documentUrl) {
       throw new ApiError(400, 'Document reference does not match the upload ticket', 'INVALID_DOCUMENT_URL');
     }
+    if (ticket.docType && docType && docType !== ticket.docType) {
+      throw new ApiError(422, 'Document type does not match the upload ticket.', 'DOC_TYPE_MISMATCH');
+    }
     if (consume && ticket.status === 'ready') {
       ticket.status = 'consumed';
       await ticket.save();
     }
-    return ticket.documentUrl;
+    return { documentUrl: ticket.documentUrl, docType: ticket.docType || docType };
   }
   if (!documentUrl) {
     throw new ApiError(422, 'Purchase order document reference is required', 'DOCUMENT_REQUIRED');
@@ -340,7 +341,7 @@ export async function resolveSetupDocumentUrl({
   if (String(documentUrl).trim().startsWith('mcp-private:')) {
     throw new ApiError(400, 'Use the verified upload ticket for private documents.', 'INVALID_DOCUMENT_URL');
   }
-  return documentUrl;
+  return { documentUrl, docType };
 }
 
 export async function prepareWalletDocumentUploadForCaller(ctx, args) {

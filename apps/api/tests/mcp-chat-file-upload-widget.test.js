@@ -372,22 +372,73 @@ describe('MCP file upload UI', () => {
     }
   });
 
-  it('reopens a ready PDF ticket and resumes funding without another upload', async () => {
+  it.each([
+    ['direct_s3', 'Uploaded via Direct S3', 'Work Order'],
+    ['chatgpt_fallback', 'Uploaded via ChatGPT', 'Agreement'],
+    [undefined, '', undefined],
+  ])('resumes a ready PDF ticket from %s using only its saved document type', async (transferMethod, label, docType) => {
     const config = CHAT_UPLOADS.document;
+    const previousAppEnv = env.APP_ENV;
+    env.APP_ENV = 'staging';
     const callTool = vi.fn(async () => ({
-      structuredContent: { ticketId, status: 'ready', originalName: 'order.pdf' },
+      structuredContent: { ticketId, status: 'ready', originalName: 'purchase-order.pdf',
+        ...(transferMethod ? { transferMethod } : {}), ...(docType ? { docType } : {}) },
     }));
     const sendFollowUpMessage = vi.fn(async () => ({}));
-    const { view, element } = mount(config, { callTool, sendFollowUpMessage }, undefined, undefined, {
+    const { view, element, calls } = mount(config, { callTool, sendFollowUpMessage }, undefined, undefined, {
       status: 'ready', uploadPageUrl: undefined,
     });
     try {
       await vi.waitFor(() => expect(sendFollowUpMessage).toHaveBeenCalledOnce());
       expect(callTool).toHaveBeenCalledExactlyOnceWith(config.statusTool, { ticketId });
       expect(element('summary').hidden).toBe(false);
-      expect(element('selected').textContent).toBe('order.pdf');
+      expect(element('selected').textContent).toBe('purchase-order.pdf');
+      expect(element('transfer-method').hidden).toBe(!label);
+      expect(element('transfer-method').textContent).toBe(label);
+      expect(element('status').textContent).toBe('Upload complete');
       expect(element('submit').hidden).toBe(true);
+      const prompt = sendFollowUpMessage.mock.calls[0][0].prompt;
+      const context = calls.find(call => call.method === 'ui/update-model-context').params.structuredContent;
+      expect(prompt).toContain('Document reference number');
+      expect(prompt).toContain('wait for explicit confirmation');
+      if (docType) {
+        expect(context.docType).toBe(docType);
+        expect(prompt).toContain('Saved document type: ' + docType);
+        expect(prompt).toContain('Omit the document-type selector');
+      } else {
+        expect(context).not.toHaveProperty('docType');
+        expect(prompt).toContain('show one document-type selector with no default');
+        expect(prompt).not.toContain('purchase-order.pdf');
+      }
     } finally {
+      env.APP_ENV = previousAppEnv;
+      await view.happyDOM.abort();
+    }
+  });
+
+  it('shows the verified PDF transfer method when polling recovers a lost reply', async () => {
+    const config = CHAT_UPLOADS.document;
+    const previousAppEnv = env.APP_ENV;
+    env.APP_ENV = 'staging';
+    const callTool = vi.fn()
+      .mockRejectedValueOnce(new Error('Upload reply lost'))
+      .mockResolvedValueOnce({ structuredContent: { ticketId, status: 'ready', transferMethod: 'chatgpt_fallback' } });
+    const { view, element } = mount(config, {
+      selectFiles: async () => [{ fileId: 'file-pdf', fileName: 'order.pdf' }],
+      getFileDownloadUrl: async () => ({ downloadUrl }),
+      callTool,
+      sendFollowUpMessage: vi.fn(async () => ({})),
+    });
+    try {
+      element('choose').click();
+      await vi.waitFor(() => expect(element('submit').disabled).toBe(false));
+      element('submit').click();
+      await vi.waitFor(() => expect(element('summary').hidden).toBe(false));
+      expect(callTool.mock.calls.map(([name]) => name)).toEqual([config.tool, config.statusTool]);
+      expect(element('transfer-method').hidden).toBe(false);
+      expect(element('transfer-method').textContent).toBe('Uploaded via ChatGPT');
+    } finally {
+      env.APP_ENV = previousAppEnv;
       await view.happyDOM.abort();
     }
   });

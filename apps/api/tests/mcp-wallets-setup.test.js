@@ -617,7 +617,7 @@ describe('MCP organization wallet setup', () => {
     const descriptors = rpcBody(tools).result.tools;
     for (const [name, uri, aliases, hint] of [
       ['products_prepare_artwork_upload', 'ui://shelfmerch/upload-artwork-v5.html', CHAT_UPLOADS.artwork.legacyUris, CHAT_UPLOADS.artwork.hint],
-      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v12.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
+      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v13.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
       ['collections_prepare_product_picker', 'ui://shelfmerch/collection-product-picker-v6.html', [], CHAT_UPLOADS.artwork.hint],
     ]) {
       const descriptor = descriptors.find(tool => tool.name === name);
@@ -646,7 +646,7 @@ describe('MCP organization wallet setup', () => {
     expect(scopeDenied.status).toBe(403);
     const ticketRes = await mcpRequest(writeToken, 'tools/call', {
       name: 'wallets_prepare_document_upload',
-      arguments: {},
+      arguments: { docType: 'Agreement' },
     });
     expect(ticketRes.status, ticketRes.text).toBe(200);
     const ticketBody = rpcBody(ticketRes);
@@ -655,6 +655,7 @@ describe('MCP organization wallet setup', () => {
     expect(ticketCall.isError).not.toBe(true);
     expect(ticketCall.structuredContent.ticketId).toBeTruthy();
     expect(ticketCall.structuredContent.status).toBe('pending');
+    expect(ticketCall.structuredContent.docType).toBe('Agreement');
     expect(ticketCall.structuredContent.uploadUrl).toBeUndefined();
     expect(ticketCall.structuredContent.uploadToken).toBeUndefined();
     expect(ticketCall.structuredContent.browserUploadUrl).toContain(`/${ticketCall.structuredContent.ticketId}?signIn=1`);
@@ -674,7 +675,7 @@ describe('MCP organization wallet setup', () => {
     const reopened = rpcBody(await reopen()).result;
     const browserUploadUrl = ticketCall.structuredContent.browserUploadUrl;
     expect(reopened.structuredContent).toMatchObject({
-      ticketId: status.ticketId, status: 'pending', browserUploadUrl,
+      ticketId: status.ticketId, status: 'pending', browserUploadUrl, docType: 'Agreement',
     });
     expect(reopened._meta.upload.fallbackUrl).toBe(browserUploadUrl);
     expect(await McpWalletDocumentTicket.countDocuments({ tenantId: tenant._id })).toBe(1);
@@ -725,7 +726,7 @@ describe('MCP organization wallet setup', () => {
       ticketId: args.ticketId, status: 'pending',
     });
     await expect(storeChatUpload(CHAT_UPLOADS.document, caller, args, load(200, '%PDF-1.7\n%%EOF'))).resolves.toEqual({
-      ticketId: args.ticketId, status: 'ready', originalName: 'purchase-order.pdf',
+      ticketId: args.ticketId, status: 'ready', originalName: 'purchase-order.pdf', transferMethod: 'chatgpt_fallback', docType: 'Agreement',
     });
     const genericTicket = await prepareWalletDocumentUpload({
       tenantId: tenant._id,
@@ -738,7 +739,7 @@ describe('MCP organization wallet setup', () => {
         ticketId: genericTicket.ticketId,
         file: { ...args.file, file_name: 'agreement.pdf', mime_type: 'application/octet-stream' },
       }, load(200, '\n%PDF-1.4\n%%EOF'))).resolves.toEqual({
-        ticketId: genericTicket.ticketId, status: 'ready', originalName: 'agreement.pdf',
+        ticketId: genericTicket.ticketId, status: 'ready', originalName: 'agreement.pdf', transferMethod: 'chatgpt_fallback',
       });
     } finally {
       URL.parse = parseUrl;
@@ -747,11 +748,18 @@ describe('MCP organization wallet setup', () => {
     expect(verified.status).toBe('ready');
     expect(verified.documentUrl).toContain(String(tenant._id));
     expect(rpcBody(await check()).result.structuredContent).toMatchObject({
-      ticketId: args.ticketId, status: 'ready',
+      ticketId: args.ticketId, status: 'ready', transferMethod: 'chatgpt_fallback',
     });
     const alreadyReady = rpcBody(await reopen()).result;
-    expect(alreadyReady.structuredContent).toMatchObject({ ticketId: args.ticketId, status: 'ready' });
+    expect(alreadyReady.structuredContent).toMatchObject({ ticketId: args.ticketId, status: 'ready', docType: 'Agreement' });
     expect(alreadyReady._meta.upload.resumeReady).toBe(true);
+    const setup = await prepareWalletSetup({
+      tenantId: tenant._id,
+      actorUserId: admin.user._id,
+      input: { ...CONTACT, name: 'Agreement-funded wallet', amount: 1_000,
+        fundingMethod: 'po_upload', documentTicketId: args.ticketId, docNumber: 'AGR-10' },
+    });
+    expect(setup.preview).toMatchObject({ docType: 'Agreement', docNumber: 'AGR-10', documentReady: true });
     await McpWalletDocumentTicket.updateOne({ tenantId: tenant._id, ticketId: genericTicket.ticketId },
       { $set: { status: 'expired' } });
     const expired = rpcBody(await mcpRequest(writeToken, 'tools/call', {
@@ -1197,6 +1205,7 @@ describe('MCP organization wallet setup', () => {
     });
     expect(status.status).toBe('ready');
     expect(status.documentUrl).toMatch(/document/);
+    expect(status).not.toHaveProperty('transferMethod');
 
     const preview = await prepareWalletSetup({
       tenantId: tenant._id,

@@ -132,10 +132,11 @@ function rpcBody(res) {
   return JSON.parse(line.slice('data: '.length));
 }
 
-async function uploadPo(actorUserId) {
+async function uploadPo(actorUserId, docType) {
   const ticket = await prepareWalletDocumentUpload({
     tenantId: tenant._id,
     actorUserId,
+    input: { docType },
   });
   const uploaded = await request(app)
     .post(`/api/v1/mcp/wallet-documents/${ticket.ticketId}`)
@@ -233,6 +234,7 @@ describe('MCP organization wallet top-up', () => {
       input: {
         walletId: String(wallet._id),
         amount: 4_000,
+        docType: 'Purchase Order',
         docNumber: 'PO-DESC-1',
         documentTicketId: ticketId,
       },
@@ -245,6 +247,7 @@ describe('MCP organization wallet top-up', () => {
       input: {
         walletId: String(wallet._id),
         amount: 4_000,
+        docType: 'Purchase Order',
         docNumber: 'PO-DESC-1',
         description: '',
         documentUrl,
@@ -253,6 +256,41 @@ describe('MCP organization wallet top-up', () => {
     });
     expect(result.fundingPending).toBe(true);
     expect(result.balance).toBe(50_000);
+  });
+
+  it('uses the exact saved type in a resumed top-up and still requires the reference number', async () => {
+    const { ticketId } = await uploadPo(admin.user._id, 'Work Order');
+    const prepare = overrides => prepareWalletTopup({
+      tenantId: tenant._id,
+      actorUserId: admin.user._id,
+      input: topupInput({ documentTicketId: ticketId, docType: undefined, docNumber: 'WO-101', ...overrides }),
+    });
+    await expect(prepare({ docNumber: ' ' })).rejects.toMatchObject({ code: 'DOC_NUMBER_REQUIRED' });
+    await expect(prepare({ docType: 'Agreement' })).rejects.toMatchObject({ code: 'DOC_TYPE_MISMATCH' });
+    const result = await prepare();
+    expect(result.preview).toMatchObject({ docType: 'Work Order', docNumber: 'WO-101', documentReady: true });
+    expect(result.confirmationId).toBeTruthy();
+    await expect(executeWalletTopup({
+      tenantId: tenant._id,
+      actorUserId: admin.user._id,
+      confirmationId: result.confirmationId,
+      idempotencyKey: 'topup-saved-doc-type-drift',
+      input: topupInput({ documentTicketId: ticketId, docType: 'Agreement', docNumber: 'WO-101' }),
+    })).rejects.toMatchObject({ code: 'DOC_TYPE_MISMATCH' });
+    const unchanged = await Wallet.findOne({ tenantId: tenant._id, _id: wallet._id });
+    expect(unchanged.fundingDocument.approvalStatus).toBe('approved');
+  });
+
+  it('requires a specific type when a verified PDF ticket has no saved choice', async () => {
+    const { ticketId } = await uploadPo(admin.user._id);
+    const prepare = docType => prepareWalletTopup({
+      tenantId: tenant._id,
+      actorUserId: admin.user._id,
+      input: topupInput({ documentTicketId: ticketId, docType }),
+    });
+    await expect(prepare(undefined)).rejects.toMatchObject({ code: 'DOC_TYPE_REQUIRED' });
+    await expect(prepare('Purchase Order / Agreement')).rejects.toMatchObject({ code: 'DOC_TYPE_REQUIRED' });
+    expect((await prepare('Agreement')).preview.docType).toBe('Agreement');
   });
 
   it('rejects true payload drift with CONFIRMATION_MISMATCH without funding or ticket consume', async () => {

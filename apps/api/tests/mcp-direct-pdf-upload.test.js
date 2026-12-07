@@ -6,13 +6,13 @@ import { Window } from 'happy-dom';
 import request from 'supertest';
 import { env } from '../src/config/env.js';
 import { beginDirectPdf, beginDirectPdfSchema, finishDirectPdf, directPdfOrigin } from '../src/modules/mcp/walletsDirectUpload.js';
-import { prepareWalletDocumentUpload, resolveSetupDocumentUrl, storeChatWalletDocument } from '../src/modules/mcp/walletsDocumentUpload.js';
+import { getWalletDocumentUpload, prepareWalletDocumentUpload, resolveSetupDocumentUrl } from '../src/modules/mcp/walletsDocumentUpload.js';
 import { McpWalletDocumentTicket } from '../src/modules/mcp/mcpWalletDocumentTicket.model.js';
 import { Wallet } from '../src/modules/wallets/wallet.model.js';
 import { createApp } from '../src/app.js';
 import { getPrivateWalletPdf, readTemporaryS3Upload, signTemporaryS3Upload } from '../src/services/storage.service.js';
 import { readChatUploadApp, uploadAppResult } from '../src/modules/mcp/chatFileUploadApp.js';
-import { CHAT_UPLOADS } from '../src/modules/mcp/chatFileUpload.js';
+import { CHAT_UPLOADS, storeChatUpload } from '../src/modules/mcp/chatFileUpload.js';
 import { clearTestDb, connectTestDb, disconnectTestDb } from './setup.js';
 import { authHeader, makeFundedWallet, makeTenant, makeUser } from './helpers.js';
 
@@ -78,8 +78,10 @@ it('binds the object to the actor and verifies the existing PDF ticket exactly o
   const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValue({});
   try {
     const documentUrl = `mcp-private:${actor.tenantId}/wallet-pdf/${ticketId}.pdf`;
-    expect(await finishDirectPdf(ctx, finish, read)).toMatchObject({ ticketId, status: 'ready', documentUrl });
-    expect(await finishDirectPdf(ctx, finish, read)).toMatchObject({ ticketId, status: 'ready', documentUrl });
+    const verified = { ticketId, status: 'ready', documentUrl, transferMethod: 'direct_s3' };
+    expect(await finishDirectPdf(ctx, finish, read)).toMatchObject(verified);
+    expect(await finishDirectPdf(ctx, finish, read)).toMatchObject(verified);
+    expect(await getWalletDocumentUpload({ ...actor, ticketId })).toMatchObject(verified);
     expect(send).toHaveBeenCalledOnce();
     expect(send.mock.calls[0][0].input).toMatchObject({
       Bucket: configuration.MCP_PRIVATE_S3_BUCKET, Key: documentUrl.replace('mcp-private:', 'mcp-private/'),
@@ -150,7 +152,7 @@ it.each(['', configuration.S3_BUCKET_NAME])('fails closed when the configured pr
     expect(directPdfOrigin()).toBeNull();
     await expect(signTemporaryS3Upload({ key: 'mcp-staging/file.pdf', size: bytes.length,
       mime: 'application/pdf', expiresIn: 30 })).rejects.toMatchObject({ code: 'PRIVATE_STORAGE_UNAVAILABLE' });
-    await expect(storeChatWalletDocument({ ...actor, ticketId, loadFile: async () => ({
+    await expect(CHAT_UPLOADS.document.store({ ...actor, ticketId, loadFile: async () => ({
       buffer: bytes, originalname: 'test.pdf', mimetype: 'application/pdf',
     }) })).rejects.toMatchObject({ code: 'PRIVATE_STORAGE_UNAVAILABLE' });
     expect(send).not.toHaveBeenCalled();
@@ -178,6 +180,32 @@ it('leaves a failed transfer pending and rejects invalid bytes, MIME, size and e
   expect(read).not.toHaveBeenCalled();
 });
 
+it.each([false, true])('records ChatGPT verification with an earlier failed direct attempt: %s', async failedDirect => {
+  const { actor, ctx, ticketId, request } = await fixture();
+  const read = vi.fn(async () => { throw new Error('Temporary object unavailable'); });
+  let directArgs;
+  if (failedDirect) {
+    const { uploadId } = await beginDirectPdf(ctx, request, async () => ({ url: 'https://test.invalid', headers: {} }));
+    directArgs = { ticketId, uploadId };
+    await expect(finishDirectPdf(ctx, directArgs, read)).rejects.toThrow('Temporary object unavailable');
+  }
+  const pending = await getWalletDocumentUpload({ ...actor, ticketId });
+  expect(pending.status).toBe('pending');
+  expect(pending).not.toHaveProperty('transferMethod');
+  const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValue({});
+  const load = vi.fn(async () => ({ buffer: bytes, originalname: 'agreement.pdf', mimetype: 'application/pdf' }));
+  try {
+    const stored = await storeChatUpload(CHAT_UPLOADS.document, ctx, { ticketId }, load);
+    expect(stored).toMatchObject({ ticketId, status: 'ready', transferMethod: 'chatgpt_fallback' });
+    expect(await getWalletDocumentUpload({ ...actor, ticketId })).toMatchObject(stored);
+    if (directArgs) expect(await finishDirectPdf(ctx, directArgs, read)).toMatchObject(stored);
+    expect(load).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledTimes(failedDirect ? 1 : 0);
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][0].input.Bucket).toBe(configuration.MCP_PRIVATE_S3_BUCKET);
+  } finally { send.mockRestore(); }
+});
+
 it.each(['success', 'blocked', 'http_403'])('traces the native PDF transfer when PUT is %s', async outcome => {
   const { ticketId } = await fixture();
   const window = new Window({ url: 'https://widget.example.test' });
@@ -192,11 +220,20 @@ it.each(['success', 'blocked', 'http_403'])('traces the native PDF transfer when
     if (name === 'wallets_begin_direct_pdf_upload') return { content: [],
       _meta: { directPdf: { uploadId, url: signed, headers: {} } } };
     if (name === 'wallets_finish_direct_pdf_upload') return new Promise(resolve => { finish = resolve; });
+    if (name === CHAT_UPLOADS.document.tool) return {
+      structuredContent: { ticketId, status: 'ready', transferMethod: 'chatgpt_fallback' },
+    };
     return {};
   });
-  window.openai = { callTool, toolResponseMetadata: uploadAppResult({
-    ticketId, status: 'pending', expiresAt: new Date(Date.now() + 60000).toISOString(),
-  }, CHAT_UPLOADS.document)._meta };
+  const uploadFile = vi.fn(async () => ({ fileId: 'chat-pdf' }));
+  window.openai = {
+    callTool,
+    uploadFile,
+    getFileDownloadUrl: async () => ({ downloadUrl: 'https://files.oaiusercontent.com/test' }),
+    toolResponseMetadata: uploadAppResult({
+      ticketId, status: 'pending', expiresAt: new Date(Date.now() + 60000).toISOString(),
+    }, CHAT_UPLOADS.document)._meta,
+  };
   window.XMLHttpRequest = class {
     upload = {};
     status = outcome === 'http_403' ? 403 : 200;
@@ -224,13 +261,21 @@ it.each(['success', 'blocked', 'http_403'])('traces the native PDF transfer when
         expect.objectContaining({ path: 'direct_s3', stage: 'put', ...expected }));
       expect(callTool.mock.calls.some(([name]) => name === 'wallets_finish_direct_pdf_upload')).toBe(false);
       expect(JSON.stringify(diagnostic.mock.calls)).not.toContain('secret');
+      expect(by('submit').textContent).toBe('Try again');
+      by('submit').click();
+      await vi.waitFor(() => expect(by('summary').hidden).toBe(false));
+      expect(uploadFile).toHaveBeenCalledExactlyOnceWith(file);
+      expect(by('transfer-method').hidden).toBe(false);
+      expect(by('transfer-method').textContent).toBe('Uploaded via ChatGPT');
       return;
     }
     await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
     expect(put).toHaveBeenCalledExactlyOnceWith('PUT', signed, file);
     expect(by('summary').hidden).toBe(true);
-    finish({ content: [], _meta: { directPdf: { ticketId, status: 'ready' } } });
+    finish({ content: [], _meta: { directPdf: { ticketId, status: 'ready', transferMethod: 'direct_s3' } } });
     await vi.waitFor(() => expect(by('summary').hidden).toBe(false));
+    expect(by('transfer-method').hidden).toBe(false);
+    expect(by('transfer-method').textContent).toBe('Uploaded via Direct S3');
   } finally {
     diagnostic.mockRestore();
     await window.happyDOM.abort();

@@ -6,7 +6,7 @@ import { ApiError, ForbiddenError } from '../../utils/errors.js';
 import { readTemporaryS3Upload, signTemporaryS3Upload, temporaryS3UploadOrigin } from '../../services/storage.service.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { McpWalletDocumentTicket } from './mcpWalletDocumentTicket.model.js';
-import { getWalletDocumentUpload, storeChatWalletDocument } from './walletsDocumentUpload.js';
+import { getWalletDocumentUpload, storeWalletDocumentForActor } from './walletsDocumentUpload.js';
 
 const mime = 'application/pdf';
 const maxBytes = 25 * 1024 * 1024;
@@ -57,7 +57,7 @@ export async function finishDirectPdf(ctx, args, read = readTemporaryS3Upload) {
   if (row.status !== 'ready' && grant.expiresAt <= new Date()) {
     throw new ApiError(410, 'Direct upload expired.', 'CONFIRMATION_EXPIRED');
   }
-  return storeChatWalletDocument({ ...actor, loadFile: async () => ({
+  return storeWalletDocumentForActor({ ...actor, transferMethod: 'direct_s3', loadFile: async () => ({
     buffer: await read({ key: grant.key, size: grant.size, mime }),
     originalname: grant.originalName, mimetype: mime,
   }) });

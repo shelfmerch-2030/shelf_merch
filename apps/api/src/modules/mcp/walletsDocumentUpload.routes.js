@@ -8,7 +8,7 @@ import {
   WALLET_PO_UPLOAD_TYPES,
   applyUploadSecurityHeaders,
   completeWalletDocumentUpload,
-  storeChatWalletDocument,
+  storeWalletDocumentForActor,
   tokenMatches,
 } from './walletsDocumentUpload.js';
 import { McpWalletDocumentTicket } from './mcpWalletDocumentTicket.model.js';
@@ -204,7 +204,7 @@ router.post(
   upload.single('document'),
   asyncHandler(async (req, res) => {
     applyUploadSecurityHeaders(res);
-    const result = await storeChatWalletDocument({
+    const result = await storeWalletDocumentForActor({
       tenantId: req.tenantId,
       actorUserId: req.user.userId,
       ticketId: req.params.ticketId,
