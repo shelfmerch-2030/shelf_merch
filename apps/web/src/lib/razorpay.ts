@@ -20,7 +20,7 @@ type RazorpayCheckoutOptions = {
   };
   theme?: { color?: string };
   handler: (response: RazorpayHandlerResponse) => void;
-  modal?: { ondismiss?: () => void };
+  modal?: { confirm_close?: boolean; ondismiss?: () => void };
 };
 
 declare global {
@@ -68,6 +68,7 @@ export async function openRazorpayCheckout(opts: {
   preferredMethod?: "card" | "upi";
   onSuccess: (response: RazorpayHandlerResponse) => void | Promise<void>;
   onDismiss?: () => void;
+  confirmClose?: boolean;
 }): Promise<void> {
   await loadRazorpayScript();
   const RazorpayCtor = window.Razorpay;
@@ -83,6 +84,7 @@ export async function openRazorpayCheckout(opts: {
         : undefined;
 
   return new Promise((resolve, reject) => {
+    let completed = false;
     const rzp = new RazorpayCtor({
       key: opts.order.keyId,
       amount: opts.order.amountPaise,
@@ -94,10 +96,15 @@ export async function openRazorpayCheckout(opts: {
       ...(opts.preferredMethod ? { prefill: { method: opts.preferredMethod } } : {}),
       theme: { color: "#3D5FD9" },
       handler: (response) => {
-        Promise.resolve(opts.onSuccess(response)).then(resolve).catch(reject);
+        if (completed) return;
+        completed = true;
+        Promise.resolve().then(() => opts.onSuccess(response)).then(resolve, reject);
       },
       modal: {
+        ...(opts.confirmClose ? { confirm_close: true } : {}),
         ondismiss: () => {
+          if (completed) return;
+          completed = true;
           opts.onDismiss?.();
           reject(new Error("Payment cancelled"));
         },

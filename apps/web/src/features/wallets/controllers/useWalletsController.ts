@@ -43,6 +43,8 @@ export function useWalletsController(): WalletsScreen {
   const location = useLocation();
   const walletId = searchParams.get("wallet") ?? undefined;
   const addFunds = searchParams.get("addFunds") ?? undefined;
+  const onlineHandoff = searchParams.get("payment") === "online";
+  const linkedAmount = Number(searchParams.get("amount"));
   const { data: workspace, isLoading, isError, error } = useWorkspace();
   const [inWizard, setInWizard] = useState(
     () => (location.state as { startCreateWallet?: boolean } | null)?.startCreateWallet === true,
@@ -143,7 +145,7 @@ export function useWalletsController(): WalletsScreen {
     onSetup: startBudgetSetup,
     onAllocate: startAllocateFunds,
     openTopupOnMount: addFunds === "1" && (
-      searchParams.get("payment") !== "online" || Boolean(walletId && org.wallet.id === walletId)
+      !onlineHandoff || Boolean(walletId && org.wallet.id === walletId && Number.isFinite(linkedAmount) && linkedAmount >= 1)
     ),
   };
 }

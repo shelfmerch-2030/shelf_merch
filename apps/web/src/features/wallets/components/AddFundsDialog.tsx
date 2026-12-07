@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { flushSync } from "react-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { ArrowLeft, Clock, CreditCard, FileText, Zap } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -36,6 +37,8 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
   const invalidateWorkspace = useInvalidateWorkspace();
 
   const [params] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
   const linkedAmount = Number(params.get("amount"));
   const onlineHandoff = params.get("addFunds") === "1" && params.get("payment") === "online" &&
     params.get("wallet") === walletId && Number.isFinite(linkedAmount) && linkedAmount >= 1;
@@ -49,9 +52,18 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
   const [docNumber, setDocNumber] = useState("");
   const [uploadFile, setUploadFile] = useState<WalletUploadFile | null>(null);
   const [paying, setPaying] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
   const confirming = useRef(false);
 
   const busy = fund.isPending || rzpOrder.isPending || verifyPayment.isPending || paying;
+
+  function closeTopup() {
+    onOpenChange(false);
+    if (!onlineHandoff) return;
+    const next = new URLSearchParams(params);
+    for (const key of ["addFunds", "payment", "amount", "redirectUrl"]) next.delete(key);
+    void navigate({ pathname: location.pathname, search: next.toString(), hash: location.hash }, { replace: true });
+  }
 
   useEffect(() => {
     if (!open) {
@@ -143,9 +155,12 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
     try {
       const order = await rzpOrder.mutateAsync({ walletId, amount });
       let verification: Promise<void> | undefined;
+      // Razorpay mounts outside Radix. Release the parent dialog's focus and pointer locks first.
+      flushSync(() => setCheckoutOpen(true));
       await openRazorpayCheckout({
         order,
         walletName,
+        confirmClose: true,
         onSuccess: (response) => {
           verification ??= (async () => {
             if (response.razorpay_order_id !== order.orderId) {
@@ -171,7 +186,7 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
               toast.success("Payment verified");
             }
             invalidateWorkspace();
-            onOpenChange(false);
+            closeTopup();
           })();
           return verification;
         },
@@ -182,10 +197,12 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
         toast.error("Payment setup incomplete");
       } else if (message === "Payment cancelled") {
         toast.info("Payment cancelled");
+        if (onlineHandoff) closeTopup();
       } else {
         toast.error(message);
       }
     } finally {
+      setCheckoutOpen(false);
       setPaying(false);
     }
   }
@@ -201,9 +218,11 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
     }
   }
 
+  if (checkoutOpen) return null;
+
   return (
     <Dialog open={open} onOpenChange={(value) => {
-      if (!confirming.current) onOpenChange(value);
+      if (!confirming.current && !value) closeTopup();
     }}>
       <DialogContent className="add-funds-modal">
         <div className="add-funds-inner">
@@ -503,7 +522,7 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
                 <ArrowLeft size={15} /> Back
               </button>
             ) : (
-              <button type="button" className="add-funds-back" onClick={() => onOpenChange(false)}>
+              <button type="button" className="add-funds-back" onClick={closeTopup} disabled={busy}>
                 Cancel
               </button>
             )}
