@@ -16,7 +16,8 @@ export const DEMO_LOGIN_PASSWORD_TTL_DAYS = 5;
 
 const BCRYPT_ROUNDS = 12;
 const DEMO_LOGIN_PASSWORD_TTL_MS = DEMO_LOGIN_PASSWORD_TTL_DAYS * 24 * 60 * 60 * 1000;
-const PRIVATE_SETTING_KEYS = new Set([DEMO_LOGIN_PASSWORD_SETTING_KEY]);
+// Keys with their own validated endpoints — hidden from the generic settings table/PUT.
+const PRIVATE_SETTING_KEYS = new Set([DEMO_LOGIN_PASSWORD_SETTING_KEY, 'decoration.rateCard']);
 
 function generatePassword() {
   const chunks = crypto.randomBytes(12).toString('base64url').match(/.{1,4}/g) ?? [];
@@ -116,7 +117,7 @@ export async function getAllSettings() {
 
 export async function setSetting(key, value, userId = null) {
   if (PRIVATE_SETTING_KEYS.has(key)) {
-    throw new ApiError(400, 'Use the demo login password endpoint to manage this setting', 'PRIVATE_SETTING');
+    throw new ApiError(400, 'This setting has its own endpoint and cannot be edited here', 'PRIVATE_SETTING');
   }
   const nextValue = key === 'auth.emailAllowlist' ? normalizeEmailAllowlist(value) : value;
   const doc = await PlatformSetting.findOneAndUpdate(

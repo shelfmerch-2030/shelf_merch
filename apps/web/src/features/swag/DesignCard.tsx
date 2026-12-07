@@ -1,4 +1,5 @@
 import { type KeyboardEvent, type MouseEvent } from "react";
+import { SavedDecorationNote } from "./decoration/DecorationEstimate";
 import { MoreHorizontal } from "lucide-react";
 import {
   DropdownMenu,
@@ -127,6 +128,7 @@ export function DesignCard({
       {product.brand && <div className="brand">{product.brand}</div>}
       <div className="nm">{product.nm}</div>
       {productView && product.price ? <PriceLine price={product.price} /> : null}
+      {productView ? <SavedDecorationNote productPriceInr={product.productPriceInr} decorationPriceInr={product.decorationPriceInr} category={product.category} /> : null}
     </>
   );
 

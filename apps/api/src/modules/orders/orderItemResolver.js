@@ -4,6 +4,7 @@ import { parseListingKey } from '../shops/listingKeys.js';
 import { resolveBrandedListingSnapshot } from '../storefront/brandedShopProducts.js';
 import { SkuMapping } from '../orderSources/skuMapping.model.js';
 import { gstProfileForCategory, priceFor } from '../../services/pricing.service.js';
+import { getRateCard } from '../decorationPricing/decorationPricing.service.js';
 
 /**
  * Turn client order lines into ShelfMerch Order items (full product snapshot).
@@ -154,6 +155,9 @@ export async function resolveLineItems({ tenantId, connectionId = null, lines, r
   const productById = new Map([...linked, ...directProducts, ...idProducts].map((p) => [String(p._id), p]));
 
   const items = [];
+  // Branded listings carry a decoration charge (artwork method × size per print area).
+  const rateCard = listingRefs.length ? await getRateCard() : null;
+
   lines.forEach((line, index) => {
     const sku = String(line.sku ?? '').trim();
     const qty = Number(line.qty);
@@ -191,7 +195,7 @@ export async function resolveLineItems({ tenantId, connectionId = null, lines, r
       const ref = col?.productRefs?.find((r) => String(r.catalogProductId) === listing.catalogProductId);
       product = ref ? productById.get(listing.catalogProductId) ?? null : null;
       if (!product) return fail(LINE_ERRORS.unknown_sku, `Listing ${sku} is not one of your branded products`);
-      listingSnap = resolveBrandedListingSnapshot(collections, listing);
+      listingSnap = resolveBrandedListingSnapshot(collections, listing, { product, rateCard });
     } else {
       product =
         directProducts.find((p) => p.sku === sku) ??
@@ -242,7 +246,8 @@ export async function resolveLineItems({ tenantId, connectionId = null, lines, r
         color: catalogVariant?.color || variantHint.color || undefined,
       },
       qty,
-      unitPriceInr: priceFor({ tenantId, product, variant: catalogVariant, mapping }),
+      unitPriceInr: priceFor({ tenantId, product, variant: catalogVariant, mapping, decorationInr: listingSnap?.decorationInr }),
+      ...(listingSnap?.decorationInr ? { decorationInr: listingSnap.decorationInr } : {}),
       taxProfile: gstProfileForCategory(product.category),
       productionDays: Number(product.productionDays) || undefined,
       reference: line.reference || undefined,

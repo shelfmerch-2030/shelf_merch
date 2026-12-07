@@ -67,6 +67,11 @@ const productRefSchema = new mongoose.Schema(
           rot: Number,
           /** Hosted artwork for this print area (colour-tint live composite). */
           artworkUrl: { type: String, default: '' },
+          /** Decoration method chosen for this area (dtf, embroidery, …) — drives pricing. */
+          method: { type: String, default: undefined },
+          /** Printed artwork size in inches (within the print area) — drives the size tier. */
+          artWidthIn: { type: Number, default: undefined },
+          artHeightIn: { type: Number, default: undefined },
         },
       ],
       default: [],

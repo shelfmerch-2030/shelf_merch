@@ -4,6 +4,7 @@ import { CatalogProduct } from '../catalog/catalogProduct.model.js';
 import { withEnabledVariants } from '../catalog/catalogFilters.js';
 import { bootstrapActiveListingKeys } from '../shops/shopCatalogSync.js';
 import { listingKey } from '../shops/listingKeys.js';
+import { designDecorationQuote, getRateCard } from '../decorationPricing/decorationPricing.service.js';
 
 export const CATALOG_SELECT =
   'name brand group category subcategory description keyFeatures sizeGuide basePriceInr primaryImageUrl imageUrls maskImageUrl baseImageUrl maskBackImageUrl baseBackImageUrl maskLeftImageUrl baseLeftImageUrl maskRightImageUrl baseRightImageUrl variants printAreas physicalDimensions dpi';
@@ -12,8 +13,28 @@ function productArtworkUrl(collection, ref) {
   return ref?.inheritArtwork === false ? ref.placements?.find(placement => placement.artworkUrl)?.artworkUrl || '' : collection?.artworkUrl || '';
 }
 
+/**
+ * Listing price = product (and variant) price + per-unit decoration charge for the
+ * design's decorated print locations. No-op when the rate card is off.
+ */
+export function withDecorationPrice(base, quote) {
+  const decorationPriceInr = quote?.totalInr || 0;
+  if (!decorationPriceInr) return {};
+  return {
+    productPriceInr: base.basePriceInr,
+    decorationPriceInr,
+    decoration: quote.lines.map(({ key, label, method, methodLabel, widthIn, heightIn, tierLabel, priceInr }) => ({
+      key, label, method, methodLabel, widthIn, heightIn, tierLabel, priceInr,
+    })),
+    basePriceInr: (Number(base.basePriceInr) || 0) + decorationPriceInr,
+    variants: (base.variants || []).map((v) =>
+      v.priceOverrideInr == null ? v : { ...v, priceOverrideInr: v.priceOverrideInr + decorationPriceInr },
+    ),
+  };
+}
+
 /** One storefront row per Branded Swag design (collection × productRef). */
-export function mapBrandedListing(col, ref, base) {
+export function mapBrandedListing(col, ref, base, rateCard = null) {
   const catalogProductId = String(ref.catalogProductId);
   const collectionId = String(col._id);
   const placements = Array.isArray(ref.placements)
@@ -29,10 +50,12 @@ export function mapBrandedListing(col, ref, base) {
           wPct: p.wPct,
           rot: p.rot,
           ...(p.artworkUrl ? { artworkUrl: p.artworkUrl } : {}),
+          ...(p.method ? { method: p.method } : {}),
         }))
     : [];
   return {
     ...base,
+    ...withDecorationPrice(base, rateCard ? designDecorationQuote(rateCard, base, col, ref) : null),
     _id: listingKey(collectionId, catalogProductId),
     catalogProductId,
     collectionId,
@@ -119,6 +142,7 @@ export async function buildBrandedProductListings(shop, { skipTenantGuard = true
     .lean();
 
   const catalogById = new Map(catalogRows.map((row) => [String(row._id), withEnabledVariants(row)]));
+  const rateCard = await getRateCard();
 
   const products = [];
   for (const col of collections) {
@@ -134,7 +158,7 @@ export async function buildBrandedProductListings(shop, { skipTenantGuard = true
       const base = catalogById.get(catalogProductId);
       if (!base) continue;
       products.push({
-        ...mapBrandedListing(col, ref, base),
+        ...mapBrandedListing(col, ref, base, rateCard),
         _recency: recency,
         _refIndex: i,
       });
@@ -158,12 +182,29 @@ export function mockupUrlFromCollections(collections, collectionId, catalogProdu
   return ref?.mockupUrl || '';
 }
 
-/** Branded listing metadata for order snapshots (collection × catalog product). */
-export function resolveBrandedListingSnapshot(collections, listing) {
+/**
+ * Branded listing metadata for order snapshots (collection × catalog product).
+ * Pass `product` + `rateCard` to also price decoration: `decorationInr` is the
+ * per-unit charge and each decorated placement records its method and charge.
+ */
+export function resolveBrandedListingSnapshot(collections, listing, { product = null, rateCard = null } = {}) {
   const collectionId = listing.collectionId ? String(listing.collectionId) : '';
   const catalogProductId = String(listing.catalogProductId);
   const col = collectionId ? collections.find((c) => String(c._id) === collectionId) : null;
   const ref = col?.productRefs?.find((r) => String(r.catalogProductId) === catalogProductId) ?? null;
+  let placements = Array.isArray(ref?.placements) ? ref.placements : [];
+  let decorationInr = 0;
+  if (product && rateCard && ref) {
+    const quote = designDecorationQuote(rateCard, product, col, ref);
+    decorationInr = quote.totalInr;
+    const byKey = new Map(quote.lines.map((l) => [l.key, l]));
+    placements = placements.map((p) => {
+      const line = byKey.get(p.key);
+      return line
+        ? { ...p, method: line.method, artWidthIn: line.widthIn, artHeightIn: line.heightIn, decorationInr: line.priceInr }
+        : p;
+    });
+  }
   return {
     collectionId,
     name: ref?.name || '',
@@ -171,6 +212,7 @@ export function resolveBrandedListingSnapshot(collections, listing) {
     mockupUrl: ref?.mockupUrl || '',
     artworkUrl: productArtworkUrl(col, ref),
     placement: ref?.placement ?? null,
-    placements: Array.isArray(ref?.placements) ? ref.placements : [],
+    placements,
+    decorationInr,
   };
 }

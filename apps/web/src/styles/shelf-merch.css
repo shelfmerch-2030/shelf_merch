@@ -1486,6 +1486,88 @@ select.inp{appearance:none;background:url("data:image/svg+xml,%3Csvg xmlns='http
   font-size: var(--workspace-font-caption, 12px);
   margin-top: 2px;
 }
+/* Decoration method picker + per-unit price estimate (artwork editor). */
+.sw-deco-method {
+  margin-top: 10px;
+}
+.sw-deco-method .lbl {
+  margin-bottom: 6px;
+}
+.sw-deco-method__opts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.sw-deco-method__opt {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface, #fff);
+  font-size: var(--workspace-font-caption, 12.5px);
+  text-align: left;
+  cursor: pointer;
+}
+.sw-deco-method__opt:hover {
+  border-color: var(--brand);
+}
+.sw-deco-method__opt.is-on {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 1px var(--brand);
+  font-weight: var(--font-weight-semibold, 600);
+}
+.sw-deco-method__price {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2, inherit);
+}
+.sw-deco-method__hint {
+  margin-top: 6px;
+  font-size: 11.5px;
+}
+.sw-deco-estimate {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2, #f8f9fb);
+  font-size: var(--workspace-font-caption, 12.5px);
+}
+.sw-deco-estimate__title {
+  font-weight: var(--font-weight-semibold, 600);
+  margin-bottom: 6px;
+}
+.sw-deco-estimate__table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.sw-deco-estimate__table td {
+  padding: 3px 0;
+  vertical-align: top;
+}
+.sw-deco-estimate__table tfoot td {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  font-weight: var(--font-weight-semibold, 600);
+}
+.sw-deco-estimate__amt {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sw-deco-estimate__sub {
+  font-size: 11.5px;
+}
+.sw-deco-estimate__note {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+}
+.sw-deco-line {
+  margin-top: 4px;
+  font-size: var(--workspace-font-caption, 12px);
+}
 .sw-art-selected-empty {
   font-size: var(--workspace-font-body, 13px);
   color: var(--muted);

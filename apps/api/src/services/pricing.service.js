@@ -55,9 +55,11 @@ export function computeAmountBreakdown(items) {
  * The unit price a tenant pays for a product/variant — the ONE place prices are decided for API orders,
  * quotes and the catalog. Per-client (contract/tier) pricing plugs in here later via `tenantId`.
  * Order: SKU-mapping override → variant override → product base price. All GST-inclusive.
+ * `decorationInr` (branded designs) is added on top; a mapping's fixed price is all-in.
  */
-export function priceFor({ tenantId: _tenantId = null, product, variant = null, mapping = null }) {
-  return mapping?.unitPriceInr ?? variant?.priceOverrideInr ?? product.basePriceInr;
+export function priceFor({ tenantId: _tenantId = null, product, variant = null, mapping = null, decorationInr = 0 }) {
+  if (mapping?.unitPriceInr != null) return mapping.unitPriceInr;
+  return (variant?.priceOverrideInr ?? product.basePriceInr) + (Number(decorationInr) || 0);
 }
 
 /**

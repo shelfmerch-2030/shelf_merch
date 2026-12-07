@@ -3,6 +3,7 @@ import { Collection } from '../collections/collection.model.js';
 import { SkuMapping } from '../orderSources/skuMapping.model.js';
 import { listingKey } from '../shops/listingKeys.js';
 import { resolveBrandedListingSnapshot } from '../storefront/brandedShopProducts.js';
+import { getRateCard } from '../decorationPricing/decorationPricing.service.js';
 import { cursorOf, decodeOpaque, encodeOpaque, invalidCursor, limitOf, listResponse } from './pagination.js';
 
 function variantsOf(product) {
@@ -16,6 +17,17 @@ function variantsOf(product) {
       color: v.color || null,
       unit_price: v.priceOverrideInr ?? product.basePriceInr,
     }));
+}
+
+/** Branded listing prices include the per-unit decoration charge (see decorationPricing). */
+function withDecoration(row, decorationInr) {
+  if (!decorationInr) return row;
+  return {
+    ...row,
+    unit_price: row.unit_price + decorationInr,
+    decoration_price: decorationInr,
+    variants: row.variants.map((v) => ({ ...v, unit_price: v.unit_price + decorationInr })),
+  };
 }
 
 function base(product) {
@@ -69,16 +81,23 @@ export async function listApiProducts({ apiKey, query }) {
       .lean();
     const ids = [...new Set(collections.flatMap((c) => (c.productRefs ?? []).map((r) => String(r.catalogProductId)).filter(Boolean)))];
     const products = ids.length
-      ? await CatalogProduct.find({ _id: { $in: ids }, status: 'active' }).select('sku name basePriceInr variants primaryImageUrl').lean()
+      ? await CatalogProduct.find({ _id: { $in: ids }, status: 'active' })
+          .select('sku name basePriceInr variants primaryImageUrl printAreas physicalDimensions customizationMethods')
+          .lean()
       : [];
     const byId = new Map(products.map((p) => [String(p._id), p]));
+    const rateCard = products.length ? await getRateCard() : null;
     for (const col of collections) {
       for (const ref of col.productRefs ?? []) {
         const product = byId.get(String(ref.catalogProductId));
         if (!product) continue;
-        const snap = resolveBrandedListingSnapshot([col], { collectionId: col._id, catalogProductId: ref.catalogProductId });
+        const snap = resolveBrandedListingSnapshot(
+          [col],
+          { collectionId: col._id, catalogProductId: ref.catalogProductId },
+          { product, rateCard },
+        );
         data.push({
-          ...base(product),
+          ...withDecoration(base(product), snap.decorationInr),
           sku: listingKey(col._id, ref.catalogProductId),
           type: 'listing',
           name: snap.name || product.name,

@@ -90,6 +90,8 @@ export const PLATFORM_NAV: PlatformNavItem[] = [
   { area: "catalog", label: "Catalog", path: "/platform/catalog", section: "Supply" },
   { area: "kits", label: "Kits", path: "/platform/kits", section: "Supply" },
   { area: "inventory", label: "Inventory", path: "/platform/inventory", section: "Supply" },
+  // Pricing decisions are super-admin only (settings area).
+  { area: "settings", label: "Decoration Pricing", path: "/platform/decoration-pricing", section: "Supply" },
   { area: "support", label: "Support", path: "/platform/support", section: "Service" },
   { area: "sales", label: "Sales", path: "/platform/sales", section: "Marketing" },
   { area: "blog", label: "Blog", path: "/platform/blog", section: "Marketing" },

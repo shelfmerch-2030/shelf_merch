@@ -8,6 +8,7 @@ import {
   type Placement,
 } from "@/features/swag/mockup-bake";
 import type { UiProduct } from "@/services/mappers";
+import { methodLabel } from "@/lib/decorationPricing";
 import type { OrderItemProduct, PrintArea, ProductVariant } from "../model";
 
 /** Physical spec stored when a client placed the artwork in inches (public API print_areas). */
@@ -23,6 +24,11 @@ export type PlacedSpec = {
   lowResolution?: boolean;
   artworkWidthPx?: number | null;
   artworkHeightPx?: number | null;
+  /** Decoration method the customer chose and paid for (branded designs). */
+  method?: string;
+  /** Printed artwork size the decoration was priced at (branded designs). */
+  artWidthIn?: number;
+  artHeightIn?: number;
 };
 
 type AssetPreview = {
@@ -879,7 +885,23 @@ export function PrintSpecTable({
               <tr key={a.key ?? i}>
                 <td style={{ fontWeight: "var(--font-weight-semibold)" }}>{a.label}</td>
                 <td style={{ textTransform: "uppercase", letterSpacing: ".03em" }}>
-                  {a.methods?.length ? a.methods.join(", ") : "N/A"}
+                  {(() => {
+                    // The customer's chosen (and charged) method wins over the catalog's allowed list.
+                    const chosen = placements?.find((p) => p.key === printAreaStableKey(a, i, areas) && p.method);
+                    if (chosen?.method) {
+                      const size =
+                        Number(chosen.artWidthIn) > 0
+                          ? ` · ${fmtIn(Number(chosen.artWidthIn))}×${fmtIn(Number(chosen.artHeightIn))} in`
+                          : "";
+                      return (
+                        <strong style={{ textTransform: "none", letterSpacing: 0 }}>
+                          {methodLabel(chosen.method)}
+                          {size}
+                        </strong>
+                      );
+                    }
+                    return a.methods?.length ? a.methods.join(", ") : "N/A";
+                  })()}
                 </td>
                 <td style={{ fontFamily: "var(--font-family-code)" }}>
                   {hasIn

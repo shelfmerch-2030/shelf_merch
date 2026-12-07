@@ -17,6 +17,8 @@ import { NotFoundError, ApiError } from '../../utils/errors.js';
 import { collectionsForShopFilter, isCollectionLinkedToAnyShop } from './collectionQueries.js';
 import { publishCollectionToShop, unpublishCollectionFromShop, syncCollectionPublishTargets, unlinkCollectionFromAllShops } from '../shops/shopCatalogSync.js';
 import { Order } from '../orders/order.model.js';
+import { DECORATION_METHODS } from '../decorationPricing/decorationPricing.js';
+import { withDecorationPrices } from '../decorationPricing/decorationPricing.service.js';
 
 const router = Router();
 
@@ -33,6 +35,9 @@ const placementShape = z.object({
   wPct: z.number(),
   rot: z.number(),
   artworkUrl: z.string().optional(),
+  method: z.enum(DECORATION_METHODS).optional(),
+  artWidthIn: z.number().finite().positive().max(200).optional(),
+  artHeightIn: z.number().finite().positive().max(200).optional(),
 });
 
 const productRef = z.object({
@@ -85,7 +90,8 @@ router.get(
         ? { $or: [{ shopId: req.query.shopId }, { shopIds: req.query.shopId }] }
         : {}),
     };
-    res.json(await Collection.find(filter).sort({ createdAt: -1 }));
+    // Each saved design carries its decoration charge so the dashboard shows the real price.
+    res.json(await withDecorationPrices(await Collection.find(filter).sort({ createdAt: -1 })));
   }),
 );
 
@@ -120,7 +126,7 @@ router.post(
       await publishCollectionToShop(shopId, req.tenantId, collection);
     }
     writeAudit({ req, action: 'collection.create', entityType: 'Collection', entityId: collection._id, after: collection.toObject() });
-    res.status(201).json(collection);
+    res.status(201).json(await withDecorationPrices(collection));
   }),
 );
 
@@ -160,7 +166,7 @@ router.patch(
       await publishCollectionToShop(linkedShopId, req.tenantId, collection);
     }
     writeAudit({ req, action: 'collection.update', entityType: 'Collection', entityId: collection._id, after: collection.toObject() });
-    res.json(collection);
+    res.json(await withDecorationPrices(collection));
   }),
 );
 
@@ -462,7 +468,7 @@ router.post(
         status: collection.status,
       },
     });
-    res.json(collection);
+    res.json(await withDecorationPrices(collection));
   }),
 );
 

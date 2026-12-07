@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { SavedDecorationNote } from "./decoration/DecorationEstimate";
 import { useEffect, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ChevronDown, ChevronUp } from "lucide-react";
@@ -107,6 +108,7 @@ export function CollectionInlineCard({
                 {p.brand ? <div className="swag-col-pcard-brand">{p.brand}</div> : null}
                 <div className="swag-col-pcard-name">{p.nm}</div>
                 {p.price ? <div className="swag-col-pcard-price">{p.price}</div> : null}
+                <SavedDecorationNote productPriceInr={p.productPriceInr} decorationPriceInr={p.decorationPriceInr} category={p.category} />
               </div>
             </>
           );

@@ -1,4 +1,6 @@
 import {
+  artworkAspect,
+  artworkPrintInches,
   bakeMockupLayers,
   collectAreaPlacements,
   collectBakeLayers,
@@ -6,6 +8,7 @@ import {
   listPrintAreas,
   primaryAreaKey,
   type MockupUploadItem,
+  type Placement,
 } from "./mockup-bake";
 import type { SwagDraft } from "./swagDraft";
 import type { UiProduct } from "./model";
@@ -14,6 +17,25 @@ export type BakeCollectionDesignInput = {
   draft: Pick<SwagDraft, "picked" | "placements" | "areaArts" | "art">;
   catalog: UiProduct[];
 };
+
+/**
+ * Record each decorated area's printed artwork size (inches) on its placement —
+ * the decoration price tier depends on it.
+ */
+async function withArtworkSizes<P extends { key: string } & Placement>(
+  product: UiProduct,
+  placements: P[],
+  layers: Array<{ artUrl: string; areaKey: string }>,
+): Promise<P[]> {
+  const artByArea = new Map(layers.map((l) => [l.areaKey, l.artUrl]));
+  return Promise.all(
+    placements.map(async (pl) => {
+      const artUrl = artByArea.get(pl.key);
+      if (!artUrl) return pl;
+      return { ...pl, ...artworkPrintInches(product, pl.key, pl, await artworkAspect(artUrl)) };
+    }),
+  );
+}
 
 /**
  * Client-side mockup bake shared by Save Design and Publish.
@@ -31,11 +53,10 @@ export async function bakeCollectionDesignMockups({
       if (!layers.length) return null;
       const areaKey = primaryAreaKey(cp);
       const primaryLayer = layers.find((l) => l.areaKey === areaKey) || layers[0];
-      const areaPlacements = collectAreaPlacements(
+      const areaPlacements = await withArtworkSizes(
         cp,
-        draft.placements,
-        idx,
-        draft.areaArts || {},
+        collectAreaPlacements(cp, draft.placements, idx, draft.areaArts || {}),
+        layers,
       );
       const [frontDataUrl, backDataUrl, design] = await Promise.all([
         bakeMockupLayers(cp, layers, 1000, false, "front"),

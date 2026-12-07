@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SavedDecorationNote } from "./decoration/DecorationEstimate";
 import { Store } from "lucide-react";
 import {
   Dialog,
@@ -151,9 +152,11 @@ function Body({
 
           <CatalogPrice
             price={product.price}
-            basePriceInr={product.basePriceInr}
+            // Saved designs show the ex-GST label (catalog price + decoration), like their cards.
+            basePriceInr={product.decorationPriceInr ? undefined : product.basePriceInr}
             size="detail"
           />
+          <SavedDecorationNote productPriceInr={product.productPriceInr} decorationPriceInr={product.decorationPriceInr} category={product.category} />
 
           <ProductInfoTabs product={product} />
         </div>

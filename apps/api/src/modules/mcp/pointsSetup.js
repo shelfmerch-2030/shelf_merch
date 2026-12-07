@@ -119,7 +119,7 @@ export async function openPointsSetup(ctx, { setupId } = {}) {
     sendStarted: row.sendStarted };
 }
 
-export async function reviewPointsEmployees(actor, row, input, source = 'manual') {
+export async function reviewPointsEmployees(actor, row, input, source = 'manual', upload) {
   const valid = [];
   const errors = [];
   const seen = new Set();
@@ -150,9 +150,23 @@ export async function reviewPointsEmployees(actor, row, input, source = 'manual'
     const approval = await prepareMcpWrite({ ...actor, operation: 'employees.points_onboarding', payload });
     row.employeeReview = { ...approval, payload, idempotencyKey: randomBytes(16).toString('hex') };
   }
-  await row.save();
-  return { confirmationId: row.employeeReview?.confirmationId, valid: valid.length, newContacts: valid.length,
+  const result = { confirmationId: row.employeeReview?.confirmationId, valid: valid.length, newContacts: valid.length,
     invalid: errors.length - duplicates, duplicates, errors: errors.slice(0, 100) };
+  if (upload) upload.review = result;
+  await row.save();
+  return result;
+}
+
+export const POINTS_SPREADSHEET_MAX_BYTES = 5 * 1024 * 1024;
+
+export async function reviewPointsSpreadsheet(actor, row, bytes, filename, upload) {
+  if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > POINTS_SPREADSHEET_MAX_BYTES) {
+    throw new ApiError(422, 'Choose a nonempty spreadsheet up to 5 MB.', 'INVALID_FILE');
+  }
+  let input;
+  try { input = parseContactImportPreview(bytes, filename); }
+  catch { throw new ApiError(422, 'Check the spreadsheet format and include name and work email headers. Use up to 1,000 rows per file.', 'INVALID_FILE'); }
+  return reviewPointsEmployees(actor, row, input, 'csv', upload);
 }
 
 export async function pointsSetupFile(ctx, args, download = downloadChatFileBytes) {
@@ -165,10 +179,7 @@ export async function pointsSetupFile(ctx, args, download = downloadChatFileByte
     throw new ApiError(422, 'Choose a CSV, XLSX, or XLS file.', 'INVALID_FILE');
   }
   const bytes = await download(5, args.file);
-  let input;
-  try { input = parseContactImportPreview(bytes, filename); }
-  catch { throw new ApiError(422, 'Check the spreadsheet format and include name and work email headers. Use up to 1,000 rows per file.', 'INVALID_FILE'); }
-  return reviewPointsEmployees(actor, row, input, 'csv');
+  return reviewPointsSpreadsheet(actor, row, bytes, filename);
 }
 
 async function hrisProviders(actor) {

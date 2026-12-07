@@ -691,6 +691,18 @@ export function reactivateTeamMember(userId: string) {
   return apiFetch(`/platform/team/${userId}/reactivate`, { method: "POST" });
 }
 
+// ---- Decoration pricing (super admin rate card) ----
+export async function fetchDecorationRateCard() {
+  return apiFetch<import("@/lib/decorationPricing").RateCard>("/platform/decoration-pricing");
+}
+
+export async function saveDecorationRateCard(card: import("@/lib/decorationPricing").RateCard) {
+  return apiFetch<import("@/lib/decorationPricing").RateCard>("/platform/decoration-pricing", {
+    method: "PUT",
+    body: JSON.stringify(card),
+  });
+}
+
 // ---- Settings ----
 export function updateSetting(key: string, value: unknown) {
   return apiFetch(`/platform/settings/${key}`, { method: "PUT", body: JSON.stringify({ value }) });

@@ -1162,3 +1162,45 @@ export function productThumbUrl(p: UiProduct, branded = false): string {
   if (branded && p.mockupUrl) return resolveMediaUrl(p.mockupUrl) || "";
   return resolveMediaUrl(p.imgUrl) || resolveMediaUrl(p.mockupUrl) || "";
 }
+
+/**
+ * Printed artwork size (inches) for a placement: width is the placement's share
+ * of the print area, height follows the artwork's aspect ratio. Feeds the
+ * decoration size tier; the API clamps both to the print area.
+ */
+export function artworkPrintInches(
+  product: UiProduct,
+  areaKey: string,
+  placement: Partial<Placement> | null | undefined,
+  aspectWOverH: number,
+): { artWidthIn: number; artHeightIn: number } {
+  const { ph } = resolvePrintAreaStage(product, {}, areaKey);
+  const aspect = aspectWOverH > 0 ? aspectWOverH : 1;
+  const share = Number(placement?.printWPct);
+  // No placement yet: the editor's default fit (92% of the area, aspect preserved).
+  const widthIn =
+    Number.isFinite(share) && share > 0
+      ? (share / 100) * ph.widthIn
+      : Math.min(ph.widthIn * 0.92, ph.heightIn * 0.92 * aspect);
+  const round = (n: number) => Math.max(0.1, Math.round(n * 100) / 100);
+  return { artWidthIn: round(widthIn), artHeightIn: round(widthIn / aspect) };
+}
+
+/**
+ * Natural width/height ratio of an artwork image. Falls back to 1 (square) when
+ * the image fails or is slow — measuring must never hold up saving a design.
+ */
+export async function artworkAspect(src: string, timeoutMs = 2000): Promise<number> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<number>((resolve) => {
+    timer = setTimeout(() => resolve(1), timeoutMs);
+  });
+  const measure = loadImageEl(src)
+    .then((im) => (im.naturalWidth > 0 && im.naturalHeight > 0 ? im.naturalWidth / im.naturalHeight : 1))
+    .catch(() => 1);
+  try {
+    return await Promise.race([measure, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

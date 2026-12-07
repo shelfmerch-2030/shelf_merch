@@ -12,6 +12,7 @@ import { PlatformKit } from '../kits/platformKit.model.js';
 import { withNormalizedVariantImages } from '../kits/kitVariantImages.js';
 import { NotFoundError } from '../../utils/errors.js';
 import { getPagination, paginatedResponse } from '../../utils/pagination.js';
+import { publicRateCardHandler } from '../decorationPricing/decorationPricing.routes.js';
 
 const router = Router();
 
@@ -58,6 +59,9 @@ router.get(
     res.json(await listPublicCategories());
   }),
 );
+
+// Decoration rate card (per-location imprint prices) for live price estimates.
+router.get('/decoration-pricing', asyncHandler(publicRateCardHandler));
 
 // Public kit browse for the marketing catalog (active platform kits only).
 router.get(

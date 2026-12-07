@@ -47,6 +47,12 @@ export type UiProduct = {
    * Display uses `price` (ex-GST); kit checkout strips GST from this value by category.
    */
   basePriceInr?: number;
+  /** Saved designs: catalog price before decoration (GST-inclusive). */
+  productPriceInr?: number;
+  /** Saved designs: per-unit decoration charge already included in price/basePriceInr. */
+  decorationPriceInr?: number;
+  /** Saved designs: decoration charge per print location. */
+  decoration?: Array<{ key: string; label: string; methodLabel: string; widthIn: number; heightIn: number; priceInr: number }>;
   sw: number;
   colors?: string[];
   /** Variant colour name → hex (from catalog variants). */
@@ -105,8 +111,13 @@ export type UiProduct = {
       printWPct?: number;
       /** Hosted artwork for this print area (colour-tint live composite). */
       artworkUrl?: string;
+      method?: string;
+      artWidthIn?: number;
+      artHeightIn?: number;
     }
   >;
+  /** Catalog decoration methods (fallback when a print area lists none). */
+  customizationMethods?: string[];
   /** Super-admin design zones — designer places on pickPrintArea() for now. */
   printAreas?: UiPrintArea[];
   variants?: Array<{ size?: string; color?: string; colorHex?: string; material?: string; sku?: string }>;
@@ -408,6 +419,9 @@ export function mapCatalogProduct(p: ApiProduct): UiProduct {
         : undefined,
     dpi: Number(p.dpi) > 0 ? Number(p.dpi) : undefined,
     printAreas: printAreas?.length ? printAreas : undefined,
+    customizationMethods: Array.isArray(p.customizationMethods)
+      ? (p.customizationMethods as string[])
+      : undefined,
     variants: p.variants,
   };
 }
@@ -455,7 +469,46 @@ export function mergeCatalogProductDetails(
     dpi: product.dpi ?? fromCatalog.dpi,
     price: product.price || fromCatalog.price,
     basePriceInr: product.basePriceInr ?? fromCatalog.basePriceInr,
+    // Saved design mapped before its catalog row was known: add decoration now.
+    ...(product.decorationPriceInr && product.productPriceInr == null
+      ? designPriceFields(fromCatalog.basePriceInr, product.category || fromCatalog.category, product.decorationPriceInr)
+      : {}),
     sw: product.sw ?? fromCatalog.sw,
+  };
+}
+
+/**
+ * Price fields for a saved design: catalog price + its decoration charge.
+ * `price` stays ex-GST like every catalog price label; basePriceInr stays GST-inclusive.
+ */
+/** Decoration fields from an API product ref (set by GET /collections). */
+function designDecorationFields(
+  ref: ApiProduct,
+  fromCatalog: UiProduct | undefined,
+  category: string | undefined,
+): Partial<UiProduct> {
+  const deco = Math.round(Number((ref as { decorationPriceInr?: number }).decorationPriceInr) || 0);
+  if (!deco) return {};
+  const lines = (ref as { decoration?: UiProduct["decoration"] }).decoration;
+  return {
+    decorationPriceInr: deco,
+    ...(Array.isArray(lines) ? { decoration: lines } : {}),
+    ...designPriceFields(fromCatalog?.basePriceInr, category, deco),
+  };
+}
+
+function designPriceFields(
+  catalogBaseInr: number | undefined,
+  category: string | undefined,
+  decorationPriceInr: number,
+): Partial<Pick<UiProduct, "price" | "basePriceInr" | "productPriceInr">> {
+  const base = Math.round(Number(catalogBaseInr) || 0);
+  if (!base) return {};
+  const total = base + decorationPriceInr;
+  return {
+    productPriceInr: base,
+    basePriceInr: total,
+    price: formatInr(netPriceExGst(total, category)),
   };
 }
 
@@ -479,6 +532,8 @@ export function mapProductRef(ref: ApiProduct, catalogById?: Map<string, UiProdu
     keyFeatures: ref.keyFeatures || fromCatalog?.keyFeatures || "",
     sizeGuide: ref.sizeGuide || fromCatalog?.sizeGuide || "",
     price: fromCatalog?.price || "",
+    basePriceInr: fromCatalog?.basePriceInr,
+    ...designDecorationFields(ref, fromCatalog, ref.category || fromCatalog?.category),
     sw: fromCatalog?.sw ?? 4,
     colors: fromCatalog?.colors,
     colorHexByName: fromCatalog?.colorHexByName,
@@ -505,6 +560,7 @@ export function mapProductRef(ref: ApiProduct, catalogById?: Map<string, UiProdu
     areaPlacements: mapAreaPlacements(ref),
     ...(typeof ref.inheritArtwork === 'boolean' ? { inheritArtwork: ref.inheritArtwork } : {}),
     printAreas: fromCatalog?.printAreas,
+    customizationMethods: fromCatalog?.customizationMethods,
     physicalDimensions: fromCatalog?.physicalDimensions,
     dpi: fromCatalog?.dpi,
   };
@@ -548,6 +604,9 @@ export function mapPlacement(
       printCxPct?: number;
       printCyPct?: number;
       printWPct?: number;
+      method?: string;
+      artWidthIn?: number;
+      artHeightIn?: number;
     }
   | undefined {
   if (!raw || typeof raw !== "object") return undefined;
@@ -557,6 +616,8 @@ export function mapPlacement(
   const printCxPct = Number(p.printCxPct);
   const printCyPct = Number(p.printCyPct);
   const printWPct = Number(p.printWPct);
+  const artWidthIn = Number(p.artWidthIn);
+  const artHeightIn = Number(p.artHeightIn);
   return {
     xPct: nums[0],
     yPct: nums[1],
@@ -565,6 +626,9 @@ export function mapPlacement(
     ...(Number.isFinite(printCxPct) ? { printCxPct } : {}),
     ...(Number.isFinite(printCyPct) ? { printCyPct } : {}),
     ...(Number.isFinite(printWPct) ? { printWPct } : {}),
+    ...(typeof p.method === "string" && p.method ? { method: p.method } : {}),
+    ...(artWidthIn > 0 ? { artWidthIn } : {}),
+    ...(artHeightIn > 0 ? { artHeightIn } : {}),
   };
 }
 

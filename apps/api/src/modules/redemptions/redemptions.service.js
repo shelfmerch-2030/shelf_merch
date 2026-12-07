@@ -28,6 +28,7 @@ import { scheduleOrderInvoiceGeneration } from '../orderInvoices/orderInvoice.ho
 import { Contact } from '../contacts/contact.model.js';
 import { transitionRedemption, finalizeRecipientRedemption } from '../campaigns/campaigns.service.js';
 import { computeAmountBreakdown, amountBreakdownForKitCampaign } from '../../services/pricing.service.js';
+import { getRateCard } from '../decorationPricing/decorationPricing.service.js';
 import { recordUsage } from '../../services/usage.service.js';
 import { sumKitProductPrices } from '../kits/kitPricing.js';
 import {
@@ -1167,6 +1168,10 @@ export async function submitRedemption(
       }
     }
 
+    // Store designs: decoration (method × imprint size per print area) is part of
+    // the unit price, exactly as the storefront listing showed it.
+    const rateCard = kitFulfillment ? null : await getRateCard();
+
     // Non-negotiable #4: every order item carries a full product snapshot
     // (price, cost, GST, HSN, image) frozen at order time.
     for (const item of items) {
@@ -1177,7 +1182,10 @@ export async function submitRedemption(
       const kitRef = kitFulfillment
         ? kitEntries.find((e) => String(e.product._id) === String(listing.catalogProductId))?.ref ?? null
         : null;
-      const listingSnap = resolveBrandedListingSnapshot(shopCollections, listing);
+      const listingSnap = resolveBrandedListingSnapshot(shopCollections, listing, {
+        product: rateCard ? product.toObject() : null,
+        rateCard,
+      });
       const listingArtworkUrl =
         listingSnap.artworkUrl || firstPlacementArtworkUrl(listingSnap.placements);
       const listingPlacement =
@@ -1209,7 +1217,8 @@ export async function submitRedemption(
         sku: product.sku,
         variant: item.variant ?? {},
         qty: item.qty,
-        unitPriceInr: product.basePriceInr,
+        unitPriceInr: product.basePriceInr + (listingSnap.decorationInr || 0),
+        ...(listingSnap.decorationInr ? { decorationInr: listingSnap.decorationInr } : {}),
         costPriceInr: product.costPriceInr ?? 0,
         gstRate: product.gstRate ?? 18,
         hsnCode: product.hsnCode ?? '',

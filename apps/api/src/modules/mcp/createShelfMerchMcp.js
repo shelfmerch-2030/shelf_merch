@@ -481,6 +481,8 @@ import { z } from 'zod';
 import { ApiError } from '../../utils/errors.js';
 import { POINTS_SETUP_URI, POINTS_SETUP_LEGACY_URIS, POINTS_SETUP_SCOPE, POINTS_SEND_SCOPE, openPointsSetup, pointsSetupAction, pointsSetupActionSchema, pointsSetupFile, pointsSetupFileSchema, pointsSetupOpenSchema } from './pointsSetup.js';
 import { readPointsSetupApp } from './pointsSetupApp.js';
+import { beginPointsUpload, beginPointsUploadSchema, directPointsUploadOrigin, finishPointsUpload, finishPointsUploadSchema,
+  POINTS_IMPORT_SCOPES } from './pointsDirectUpload.js';
 
 /**
  * Stateless JSON handler. A fresh server is built per request and nothing is
@@ -565,7 +567,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           ? error.message : 'ShelfMerch could not complete this step. Try reopening the setup.' }] };
       }
     });
-    const importScopes = [...POINTS_SETUP_SCOPE, 'employees:write'];
+    const importScopes = POINTS_IMPORT_SCOPES;
     server.registerTool('campaigns_points_setup_import', {
       title: 'Review employee spreadsheet',
       description: 'Validate an uploaded spreadsheet for the current Send Points setup without creating contacts.',
@@ -585,10 +587,30 @@ export const shelfMerchMcpHandler = createMcpHandler(
           return { isError: true, structuredContent: { code: error.code },
             content: [{ type: 'text', text: chatUploadError(error) }] };
         }
-        return { isError: true, content: [{ type: 'text', text: error instanceof ApiError && error.status < 500
+        return { isError: true, structuredContent: { code: error instanceof ApiError && error.code ? error.code : 'IMPORT_FAILED' },
+          content: [{ type: 'text', text: error instanceof ApiError && error.status < 500
           ? error.message : 'Could not read the spreadsheet. Try again.' }] };
       }
     });
+    if (directPointsUploadOrigin()) {
+      for (const [name, title, inputSchema, handler] of [
+        ['campaigns_points_setup_begin_upload', 'Authorize a spreadsheet upload', beginPointsUploadSchema, beginPointsUpload],
+        ['campaigns_points_setup_finish_upload', 'Review an uploaded spreadsheet', finishPointsUploadSchema, finishPointsUpload],
+      ]) {
+        server.registerTool(name, {
+          title, inputSchema, scopeChallenge: requireScopes(...importScopes),
+          annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+          _meta: { ...collectionPickerAppToolMeta(), securitySchemes: [{ type: 'oauth2', scopes: importScopes }] },
+        }, async (args, ctx) => {
+          try { return { _meta: { setupResult: await handler(ctx, args) }, content: [] }; }
+          catch (error) {
+            const safe = error instanceof ApiError;
+            return { isError: true, structuredContent: { code: safe && error.code ? error.code : 'DIRECT_UPLOAD_FAILED' },
+              content: [{ type: 'text', text: safe ? error.message : 'ShelfMerch could not complete the spreadsheet upload. Try again.' }] };
+          }
+        });
+      }
+    }
     if (directPdfOrigin()) {
       for (const [name, inputSchema, handler] of [
         ['wallets_begin_direct_pdf_upload', beginDirectPdfSchema, beginDirectPdf],

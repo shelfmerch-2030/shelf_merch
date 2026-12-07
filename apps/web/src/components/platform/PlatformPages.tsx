@@ -12,4 +12,5 @@ export { FinancePage } from "./pages/finance";
 export { TeamPage } from "./pages/team";
 export { AuditPage } from "./pages/audit";
 export { SettingsPage } from "./pages/settings";
+export { DecorationPricingPage } from "./pages/decoration-pricing";
 export { PlatformIndexRedirect } from "./pages/index-redirect";

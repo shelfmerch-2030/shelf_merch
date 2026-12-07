@@ -857,7 +857,8 @@ export function buildOpenApi(serverUrl) {
             collection: { type: 'string', description: 'Listings only.' },
             has_artwork: { type: 'boolean', description: 'Listings only.' },
             image_url: { type: ['string', 'null'] },
-            unit_price: { type: 'number' },
+            unit_price: { type: 'number', description: 'GST-inclusive. Listings include decoration_price.' },
+            decoration_price: { type: 'number', description: 'Listings only, when charged: per-unit decoration (printing/embroidery) included in unit_price.' },
             currency: { const: 'INR' },
             fixed_variant: { type: 'object', description: 'Mapped SKUs that pin a variant.', properties: { size: { type: ['string', 'null'] }, color: { type: ['string', 'null'] } } },
             variants: {

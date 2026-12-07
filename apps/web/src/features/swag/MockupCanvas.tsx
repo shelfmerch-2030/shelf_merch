@@ -181,6 +181,7 @@ export function MockupCanvas({
    */
   coverFit,
   onChange,
+  onResizePreview,
   onSelectArea,
 }: {
   product: UiProduct;
@@ -200,6 +201,8 @@ export function MockupCanvas({
   /** Cover the container instead of letterboxing. Opt-in only — default is contain. */
   coverFit?: boolean;
   onChange?: (placement: Placement, areaKey: string) => void;
+  /** Fires while the user is scaling (before release) — for live price/size readouts. */
+  onResizePreview?: (placement: Placement, areaKey: string) => void;
   onSelectArea?: (areaKey: string) => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -209,6 +212,8 @@ export function MockupCanvas({
   const onSelectRef = useRef(onSelectArea);
   const layersRef = useRef(layersProp);
   onChangeRef.current = onChange;
+  const onResizePreviewRef = useRef(onResizePreview);
+  onResizePreviewRef.current = onResizePreview;
   onSelectRef.current = onSelectArea;
   layersRef.current = layersProp;
   const [dpiWarn, setDpiWarn] = useState<number | null>(null);
@@ -582,12 +587,27 @@ export function MockupCanvas({
           transformer?.forceUpdate();
           layer.batchDraw();
         }
+        let previewFrame = 0;
         node.on("transform", () => {
           confineNode();
           transformer?.forceUpdate();
           layer.batchDraw();
+          if (!onResizePreviewRef.current || previewFrame) return;
+          // One readout per frame: the size the artwork would have if released now.
+          previewFrame = requestAnimationFrame(() => {
+            previewFrame = 0;
+            const nw = Math.max(MIN_ART_PX, Math.abs(node.width() * node.scaleX()));
+            onResizePreviewRef.current?.(
+              localPixelsToPlacement(node.x(), node.y(), nw, Math.round(node.rotation()), g.box, g.plateRot),
+              g.areaKey,
+            );
+          });
         });
-        node.on("transformend", commit);
+        node.on("transformend", () => {
+          if (previewFrame) cancelAnimationFrame(previewFrame);
+          previewFrame = 0;
+          commit();
+        });
         node.on("dragend", commit);
       } else {
         setDpiWarn(null);

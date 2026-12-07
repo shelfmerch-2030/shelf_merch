@@ -450,6 +450,11 @@ export type ArtworkPlacement = {
   yPct: number;
   wPct: number;
   rot: number;
+  /** Decoration method chosen for this print area (dtf, embroidery, …). */
+  method?: string;
+  /** Printed artwork size in inches — drives the decoration size tier. */
+  artWidthIn?: number;
+  artHeightIn?: number;
 };
 
 export type PrintStageRect = { x: number; y: number; w: number; h: number };

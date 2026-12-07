@@ -55,6 +55,21 @@ import {
   sliceProductAreaArts,
   sliceProductPlacements,
 } from "./artworkStepModel";
+import {
+  formatInrWhole,
+  methodLabel,
+  quoteLocation,
+  resolveMethod,
+  useDecorationRateCard,
+  type RateCard,
+} from "@/lib/decorationPricing";
+import {
+  decorationAreaFor,
+  methodsForArea,
+  useDecorationQuote,
+} from "../decoration/useDecorationQuote";
+import { DecorationEstimate, DecorationPriceLine } from "../decoration/DecorationEstimate";
+import { netPriceExGst } from "@/features/send/money";
 
 type ArtTab = "upload" | "previous";
 type PrintQuality = "good" | "poor";
@@ -95,6 +110,7 @@ export function ArtworkStep({
   onPlacementChange: (key: string, placement: Placement) => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const rateCard = useDecorationRateCard();
   const [tab, setTab] = useState<ArtTab>("upload");
   const [dragging, setDragging] = useState(false);
   const defaultArt = useMemo(() => resolveDefaultArtwork(), []);
@@ -436,9 +452,20 @@ export function ArtworkStep({
                       {p.brand ? <div className="brand">{p.brand}</div> : null}
                       <div className="nm">{p.nm}</div>
                       {listPrintAreas(p).length ? (
-                        <div className={`sw-mockup-card-status${designed ? " is-designed" : ""}`}>
-                          {designed ? "Designed" : "Not Designed"}
-                        </div>
+                        <>
+                          <div className={`sw-mockup-card-status${designed ? " is-designed" : ""}`}>
+                            {designed ? "Designed" : "Not Designed"}
+                          </div>
+                          {designed ? (
+                            <ProductDecorationPrice
+                              rateCard={rateCard}
+                              product={p}
+                              idx={idx}
+                              areaArts={areaArts}
+                              placements={placements}
+                            />
+                          ) : null}
+                        </>
                       ) : (
                         <div className="mut3 sw-mockup-card-status">Logo Branding unavailable for this product.</div>
                       )}
@@ -456,6 +483,7 @@ export function ArtworkStep({
           product={editingProduct}
           productIdx={editIdx}
           libraryArt={art || staging}
+          rateCard={rateCard}
           areaArts={areaArts}
           placements={placements}
           placementEpoch={placementEpoch}
@@ -477,10 +505,30 @@ export function ArtworkStep({
   );
 }
 
+/** Card price line: product price + live decoration estimate for its artwork. */
+function ProductDecorationPrice({
+  rateCard,
+  product,
+  idx,
+  areaArts,
+  placements,
+}: {
+  rateCard: RateCard | null;
+  product: UiProduct;
+  idx: number;
+  areaArts: Record<string, ArtFile>;
+  placements: Record<string, Placement>;
+}) {
+  const quote = useDecorationQuote(rateCard, product, idx, areaArts, placements);
+  if (!quote) return null;
+  return <DecorationPriceLine productPriceInr={product.basePriceInr} category={product.category} totalInr={quote.totalInr} />;
+}
+
 function SwagProductBrandingModal({
   product,
   productIdx,
   libraryArt,
+  rateCard,
   areaArts,
   placements,
   placementEpoch,
@@ -492,6 +540,7 @@ function SwagProductBrandingModal({
   product: UiProduct;
   productIdx: number;
   libraryArt: ArtFile | null;
+  rateCard: RateCard | null;
   areaArts: Record<string, ArtFile>;
   placements: Record<string, Placement>;
   placementEpoch: number;
@@ -511,6 +560,10 @@ function SwagProductBrandingModal({
 
   const [draftArts, setDraftArts] = useState<Record<string, ArtFile>>({});
   const [draftPlacements, setDraftPlacements] = useState<Record<string, Placement>>({});
+  /** Decoration method chosen per filled area (draft key → method). */
+  const [draftMethods, setDraftMethods] = useState<Record<string, string>>({});
+  /** Placement while a scale handle is being dragged — live price only, never saved. */
+  const [resizing, setResizing] = useState<{ key: string; placement: Placement } | null>(null);
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [view, setView] = useState<ProductViewKey>("front");
   const [colorIdx, setColorIdx] = useState(() => defaultWhiteColorIndex(colorNames));
@@ -521,7 +574,15 @@ function SwagProductBrandingModal({
   useEffect(() => {
     if (!open) return;
     setDraftArts(sliceProductAreaArts(areaArts, product, productIdx));
-    setDraftPlacements(sliceProductPlacements(placements, product, productIdx));
+    const slice = sliceProductPlacements(placements, product, productIdx);
+    setDraftPlacements(slice);
+    setDraftMethods(
+      Object.fromEntries(
+        Object.entries(slice)
+          .filter(([, pl]) => pl.method)
+          .map(([key, pl]) => [key, pl.method as string]),
+      ),
+    );
     setMode("edit");
     setView("front");
     setActiveAreaKey(preferredDefaultAreaKey(product));
@@ -598,6 +659,49 @@ function SwagProductBrandingModal({
     mockupBackUrl: undefined,
   };
 
+  const quotePlacements = useMemo(
+    () => (resizing ? { ...draftPlacements, [resizing.key]: resizing.placement } : draftPlacements),
+    [draftPlacements, resizing],
+  );
+  const quote = useDecorationQuote(
+    rateCard,
+    product,
+    productIdx,
+    draftArts,
+    quotePlacements,
+    draftMethods,
+  );
+  const activeMethods = rateCard && activeArt ? methodsForArea(rateCard, product, activeAreaKey) : [];
+  const activeMethod =
+    rateCard && activeArt
+      ? resolveMethod(
+          rateCard,
+          decorationAreaFor(product, activeAreaKey),
+          product.customizationMethods,
+          draftMethods[activeDraftKey],
+        )
+      : null;
+  // Price of each method at the active artwork's current printed size.
+  const activeLine = quote?.lines.find((l) => l.key === activeAreaKey);
+  const methodPrice = (m: string): number | null =>
+    rateCard && activeLine
+      ? quoteLocation(rateCard, decorationAreaFor(product, activeAreaKey), product.customizationMethods, {
+          method: m,
+          artWidthIn: activeLine.widthIn,
+          artHeightIn: activeLine.heightIn,
+        }).priceInr
+      : null;
+
+  /** Placements to commit, each carrying its chosen decoration method. */
+  function placementsWithMethods(): Record<string, Placement> {
+    const out: Record<string, Placement> = {};
+    for (const [key, pl] of Object.entries(draftPlacements)) {
+      const method = draftMethods[key];
+      out[key] = method ? { ...pl, method } : pl;
+    }
+    return out;
+  }
+
   function selectView(next: ProductViewKey) {
     setView(next);
     const keys = areasForMockupView(product, next).map((a) =>
@@ -628,6 +732,11 @@ function SwagProductBrandingModal({
       return next;
     });
     setDraftPlacements((prev) => {
+      const next = { ...prev };
+      delete next[activeDraftKey];
+      return next;
+    });
+    setDraftMethods((prev) => {
       const next = { ...prev };
       delete next[activeDraftKey];
       return next;
@@ -666,6 +775,9 @@ function SwagProductBrandingModal({
         <div className="sw-brand-modal__body">
           <DialogHeader className="sw-brand-modal__head">
             <DialogTitle style={{ fontSize: 18 }}>{title}</DialogTitle>
+            {quote ? (
+              <DecorationPriceLine productPriceInr={product.basePriceInr} category={product.category} totalInr={quote.totalInr} />
+            ) : null}
             <DialogDescription className="sr-only">
               Edit logo placement for {title}
             </DialogDescription>
@@ -760,8 +872,13 @@ function SwagProductBrandingModal({
                         }}
                         onChange={(next, areaKey) => {
                           const draftKey = areaPlacementKey(product, productIdx, areaKey);
+                          setResizing(null);
                           if (!draftArts[draftKey]) return;
                           setDraftPlacements((prev) => ({ ...prev, [draftKey]: next }));
+                        }}
+                        onResizePreview={(next, areaKey) => {
+                          const draftKey = areaPlacementKey(product, productIdx, areaKey);
+                          if (draftArts[draftKey]) setResizing({ key: draftKey, placement: next });
                         }}
                       />
                     )}
@@ -841,6 +958,43 @@ function SwagProductBrandingModal({
                         Drag the logo on the mockup to reposition. Remove to clear this placeholder
                         only.
                       </p>
+                      {activeMethod ? (
+                        <div className="sw-deco-method">
+                          <div className="lbl">Print type for {activeLabel}</div>
+                          {activeMethods.length > 1 ? (
+                            <div className="sw-deco-method__opts" role="radiogroup" aria-label="Print type">
+                              {activeMethods.map((m) => {
+                                const price = methodPrice(m);
+                                return (
+                                  <button
+                                    key={m}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={activeMethod === m}
+                                    className={`sw-deco-method__opt${activeMethod === m ? " is-on" : ""}`}
+                                    onClick={() =>
+                                      setDraftMethods((prev) => ({ ...prev, [activeDraftKey]: m }))
+                                    }
+                                  >
+                                    <span>{methodLabel(m)}</span>
+                                    {price != null ? (
+                                      <span className="sw-deco-method__price">+{formatInrWhole(netPriceExGst(price, product.category))}</span>
+                                    ) : null}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <div className="mut3">{methodLabel(activeMethod)}</div>
+                          )}
+                          {activeLine && rateCard?.enabled ? (
+                            <div className="mut3 sw-deco-method__hint">
+                              Priced for {activeLine.widthIn}×{activeLine.heightIn} in artwork ({activeLine.tierLabel}). Resize
+                              the logo to see the price change.
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
                   ) : (
                     <>
@@ -873,6 +1027,15 @@ function SwagProductBrandingModal({
                       </button>
                     </>
                   )}
+
+                  {quote ? (
+                    <DecorationEstimate
+                      productPriceInr={product.basePriceInr}
+                      category={product.category}
+                      lines={quote.lines}
+                      totalInr={quote.totalInr}
+                    />
+                  ) : null}
 
                   {previousUploads.length > 0 ? (
                     <div className="sw-art-prev-block">
@@ -962,7 +1125,7 @@ function SwagProductBrandingModal({
                               productIdx,
                               sliceProductAreaArts(areaArts, product, productIdx),
                               draftArts,
-                              draftPlacements,
+                              placementsWithMethods(),
                             ),
                           )
                         }
@@ -979,6 +1142,14 @@ function SwagProductBrandingModal({
                     Clean product view with logos applied. Return to edit to adjust placement or
                     placeholders.
                   </p>
+                  {quote ? (
+                    <DecorationEstimate
+                      productPriceInr={product.basePriceInr}
+                      category={product.category}
+                      lines={quote.lines}
+                      totalInr={quote.totalInr}
+                    />
+                  ) : null}
                   {colorNames.length > 0 ? (
                     <div className="sw-brand-modal__colors">
                       <div className="lbl" style={{ marginBottom: 6 }}>
@@ -1031,7 +1202,7 @@ function SwagProductBrandingModal({
                               productIdx,
                               sliceProductAreaArts(areaArts, product, productIdx),
                               draftArts,
-                              draftPlacements,
+                              placementsWithMethods(),
                             ),
                           )
                         }

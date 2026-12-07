@@ -104,6 +104,8 @@ const orderSchema = new mongoose.Schema(
         variant: { size: String, color: String },
         qty: Number,
         unitPriceInr: Number,
+        /** Per-unit decoration charge included in unitPriceInr (branded designs). */
+        decorationInr: { type: Number, default: undefined },
         costPriceInr: { type: Number, default: 0 },
         gstRate: { type: Number, default: 18 },
         hsnCode: { type: String, default: '' },
@@ -163,6 +165,13 @@ const orderSchema = new mongoose.Schema(
               artworkWidthPx: Number,
               artworkHeightPx: Number,
               artworkFormat: String,
+              /** Decoration method charged for this area (branded designs). */
+              method: String,
+              /** Printed artwork size used for decoration pricing. */
+              artWidthIn: Number,
+              artHeightIn: Number,
+              /** Per-unit decoration charge for this area, at order time. */
+              decorationInr: Number,
             },
           ],
           default: [],

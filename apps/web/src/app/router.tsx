@@ -248,6 +248,7 @@ const platformChildren: RouteObject[] = [
   },
   { path: "finance", lazy: page(platformPages, "FinancePage") },
   { path: "inventory", lazy: page(platformPages, "InventoryPage") },
+  { path: "decoration-pricing", lazy: page(platformPages, "DecorationPricingPage") },
   { path: "production", lazy: page(platformPages, "ProductionPage") },
   { path: "shipments", lazy: page(platformPages, "ShipmentsPage") },
   { path: "sales", lazy: page(platformPages, "SalesPage") },

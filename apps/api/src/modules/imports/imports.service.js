@@ -61,6 +61,8 @@ function validateXlsxArchive(buffer) {
   const count = buffer.readUInt16LE(end + 10);
   let cursor = buffer.readUInt32LE(end + 16);
   let remaining = 32 * 1024 * 1024;
+  let hasWorkbook = false;
+  let hasXlsxType = false;
   if (count !== buffer.readUInt16LE(end + 8) || count > 512 ||
       cursor + buffer.readUInt32LE(end + 12) !== end) throw invalid();
   for (let entry = 0; entry < count; entry++) {
@@ -71,20 +73,31 @@ function validateXlsxArchive(buffer) {
     if (local + 30 > cursor || buffer.readUInt32LE(local) !== 0x04034b50 || expanded > remaining) throw invalid();
     const method = buffer.readUInt16LE(local + 8);
     const flags = buffer.readUInt16LE(local + 6);
-    const data = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
+    const nameLength = buffer.readUInt16LE(cursor + 28);
+    const name = buffer.subarray(cursor + 46, cursor + 46 + nameLength);
+    const localNameLength = buffer.readUInt16LE(local + 26);
+    const data = local + 30 + localNameLength + buffer.readUInt16LE(local + 28);
+    if (localNameLength !== nameLength || !name.equals(buffer.subarray(local + 30, local + 30 + localNameLength))) throw invalid();
     const localSize = buffer.readUInt32LE(local + 18);
     const localExpanded = buffer.readUInt32LE(local + 22);
     if (data + compressed > cursor || method !== buffer.readUInt16LE(cursor + 10) ||
         (flags & 0x2041) || (localSize !== compressed && (!(flags & 8) || localSize !== 0)) ||
         (localExpanded !== expanded && (!(flags & 8) || localExpanded !== 0))) throw invalid();
+    let content = buffer.subarray(data, data + compressed);
     if (method === 8) {
-      const stream = inflateRawSync(buffer.subarray(data, data + compressed), { maxOutputLength: Math.max(1, expanded), info: true });
+      const stream = inflateRawSync(content, { maxOutputLength: Math.max(1, expanded), info: true });
       if (stream.buffer.length !== expanded || stream.engine.bytesWritten !== compressed) throw invalid();
+      content = stream.buffer;
     } else if (method !== 0 || compressed !== expanded || (flags & 8)) throw invalid();
+    const part = name.toString('utf8');
+    if (part === 'xl/workbook.xml') hasWorkbook = true;
+    if (part === '[Content_Types].xml') {
+      hasXlsxType = /\bContentType\s*=\s*(['"])application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet\.main\+xml\1/.test(content.toString('utf8'));
+    }
     remaining -= expanded;
-    cursor += 46 + buffer.readUInt16LE(cursor + 28) + buffer.readUInt16LE(cursor + 30) + buffer.readUInt16LE(cursor + 32);
+    cursor += 46 + nameLength + buffer.readUInt16LE(cursor + 30) + buffer.readUInt16LE(cursor + 32);
   }
-  if (cursor !== end) throw invalid();
+  if (cursor !== end || !hasXlsxType || !hasWorkbook) throw invalid();
 }
 
 export function parseContactImportPreview(buffer, fileName, maxRows = 1000) {
@@ -92,8 +105,10 @@ export function parseContactImportPreview(buffer, fileName, maxRows = 1000) {
   const magic = buffer.subarray(0, 8).toString('hex');
   if (!['csv', 'xlsx', 'xls'].includes(extension) ||
       (extension === 'xlsx' && !magic.startsWith('504b0304')) ||
-      (extension === 'xls' && magic !== 'd0cf11e0a1b11ae1') ||
-      (extension === 'csv' && buffer.includes(0))) throw new Error('Unsupported spreadsheet format');
+      (extension === 'xls' && magic !== 'd0cf11e0a1b11ae1')) throw new Error('Unsupported spreadsheet format');
+  if (extension === 'csv' && /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(new TextDecoder('utf-8', { fatal: true }).decode(buffer))) {
+    throw new Error('Unsupported CSV encoding');
+  }
   if (extension === 'xlsx') validateXlsxArchive(buffer);
   const rows = parseImportRows(buffer, fileName, maxRows);
   if (!rows.length || rows.length > maxRows) throw new Error('Spreadsheet row limit');
