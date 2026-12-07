@@ -406,6 +406,27 @@ describe('MCP organization wallet top-up', () => {
       'wallets_prepare_document_upload',
       'wallet_list_balances',
     ]));
+    for (const name of ['wallets_prepare_topup', 'wallets_execute_topup']) {
+      const tool = body.result.tools.find(tool => tool.name === name);
+      expect(tool._meta['openai/widgetAccessible']).toBe(true);
+    }
+  });
+
+  it('reopens the same verified ticket with its top-up context without creating a funding request', async () => {
+    const { ticketId } = await uploadPo(admin.user._id, 'Agreement');
+    const token = await issueOauth(admin, 'openid offline_access wallets:setup wallets:read');
+    const open = args => mcpRequest(token, 'tools/call', {
+      name: 'wallets_prepare_document_upload', arguments: { ticketId, ...args },
+    });
+    const topup = { walletId: String(wallet._id), amount: 1_500, description: 'Budget reference' };
+    for (const args of [{ topup }, {}]) {
+      const result = rpcBody(await open(args)).result;
+      expect(result.structuredContent).toMatchObject({ ticketId, status: 'ready', docType: 'Agreement' });
+      expect(result._meta.upload).toMatchObject({ resumeReady: true, topup: { ...topup, walletName: wallet.name } });
+    }
+    const unchanged = await Wallet.findOne({ tenantId: tenant._id, _id: wallet._id });
+    expect(unchanged.fundingDocument.approvalStatus).toBe('approved');
+    expect(unchanged.balance).toBe(50_000);
   });
 
   it('prepares a PO top-up without mutating the wallet, then executes pending finance request', async () => {

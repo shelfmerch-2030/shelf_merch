@@ -5,6 +5,7 @@ import { ApiError, ForbiddenError } from '../../utils/errors.js';
 import { rolesForTenantArea } from '../../middleware/tenantAccess.middleware.js';
 import { persistPrivateWalletPdf, uploadFile } from '../../services/storage.service.js';
 import { appEnv } from '../../config/deployment.js';
+import { Wallet } from '../wallets/wallet.model.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { McpWalletDocumentTicket, WALLET_DOCUMENT_TRANSFER_METHODS, WALLET_DOCUMENT_TYPES } from './mcpWalletDocumentTicket.model.js';
 import { loadMcpActor } from './mcpWriteSafety.js';
@@ -113,6 +114,11 @@ export const walletsChatPrepareDocumentUploadInputSchema = walletsPrepareDocumen
     .describe('Existing upload ticket to reopen. Omit only when starting a new upload.'),
   docType: z.enum(WALLET_DOCUMENT_TYPES).optional()
     .describe('For a new ticket, pass the exact type only if explicitly chosen by the user. The broad funding method is not a document type.'),
+  topup: z.object({
+    walletId: z.string().regex(/^[a-fA-F0-9]{24}$/),
+    amount: z.number().min(1),
+    description: z.string().trim().max(500).optional(),
+  }).strict().optional().describe('For an existing wallet PO top-up, pass the wallet, amount, and optional reference note already shown to the user.'),
 });
 
 export const walletsChatPrepareDocumentUploadOutputSchema = z.object({
@@ -155,10 +161,17 @@ function browserUploadUrl(ticketId) {
   return `${apiBase()}/api/v1/mcp/wallet-documents/${ticketId}?signIn=1`;
 }
 
+async function walletTopupContext(tenantId, topup) {
+  const wallet = await Wallet.findOne({ tenantId, _id: topup.walletId }).select('name').lean();
+  if (!wallet) throw new ApiError(404, 'That wallet was not found.', 'NOT_FOUND');
+  return { ...topup, walletId: String(wallet._id), walletName: wallet.name };
+}
+
 export async function prepareWalletDocumentUpload({ tenantId, actorUserId, input = {} }) {
   await ensureIndexes();
   const actor = await loadMcpActor({ tenantId, actorUserId });
   assertWriter(actor);
+  const topup = input.topup && appEnv() !== 'production' ? await walletTopupContext(tenantId, input.topup) : undefined;
   const ticketId = randomBytes(16).toString('hex');
   const uploadToken = randomBytes(24).toString('base64url');
   const expiresAt = new Date(Date.now() + TICKET_TTL_MS);
@@ -170,6 +183,7 @@ export async function prepareWalletDocumentUpload({ tenantId, actorUserId, input
     status: 'pending',
     originalName: input.originalName || '',
     ...(input.docType ? { docType: input.docType } : {}),
+    ...(topup ? { topup } : {}),
     expiresAt,
   });
   const uploadUrl = `${apiBase()}/api/v1/mcp/wallet-documents/${ticketId}`;
@@ -181,6 +195,7 @@ export async function prepareWalletDocumentUpload({ tenantId, actorUserId, input
     uploadToken,
     expiresAt: expiresAt.toISOString(),
     ...(input.docType ? { docType: input.docType } : {}),
+    ...(topup ? { topup } : {}),
     instructions: [
       'Open uploadPageUrl in a browser (clickable link). The secure token is in the URL fragment (after #), not the query string.',
       'Do not paste the file into chat — ChatGPT cannot forward binaries to ShelfMerch.',
@@ -362,7 +377,20 @@ export async function prepareChatWalletDocumentUploadForCaller(ctx, args) {
     if (existing.status === 'consumed') {
       throw new ApiError(409, 'This document was already used.', 'CONFIRMATION_REUSED');
     }
-    return existing;
+    if (appEnv() === 'production') return existing;
+    const caller = requireCaller(ctx);
+    const filter = {
+      tenantId: caller.tenantId, userId: caller.user.userId, ticketId: args.ticketId,
+    };
+    let saved = await McpWalletDocumentTicket.findOne(filter, { topup: 1 }).lean();
+    if (!saved?.topup && args.topup) {
+      const topup = await walletTopupContext(caller.tenantId, args.topup);
+      await McpWalletDocumentTicket.updateOne({
+        ...filter, status: { $in: ['pending', 'ready'] }, topup: { $exists: false },
+      }, { $set: { topup } });
+      saved = await McpWalletDocumentTicket.findOne(filter, { topup: 1 }).lean();
+    }
+    return saved?.topup ? { ...existing, topup: saved.topup } : existing;
   }
   const upload = await prepareWalletDocumentUploadForCaller(ctx, args);
   return { ...upload, status: 'pending', browserUploadUrl: browserUploadUrl(upload.ticketId) };

@@ -104,7 +104,9 @@ describe('MCP file upload UI', () => {
     const selectFiles = vi.fn(async () => [{ fileId: 'file-test', fileName, mimeType: config.mime }]);
     const getFileDownloadUrl = vi.fn(async () => ({ downloadUrl }));
     let confirm;
-    const onUpload = vi.fn(() => new Promise(resolve => { confirm = resolve; }));
+    const onUpload = vi.fn(params => params.name === config.statusTool
+      ? { structuredContent: { ticketId, status: 'ready', originalName: fileName } }
+      : new Promise(resolve => { confirm = resolve; }));
     const { view, result, calls, element } = mount(config, {
       uploadFile: origin === 'local' ? uploadFile : undefined, selectFiles, getFileDownloadUrl,
       widgetState: { fileName: 'old-failed-upload' + config.extension },
@@ -138,6 +140,12 @@ describe('MCP file upload UI', () => {
       element('submit').dispatchEvent(new view.Event('click'));
       expect(onUpload).toHaveBeenCalledOnce();
       confirm({ structuredContent: { ticketId, status: 'ready', originalName: fileName } });
+      if (kind === 'document') {
+        await vi.waitFor(() => expect(element('next').hidden).toBe(false));
+        expect(element('next').textContent).toBe('Verify upload and continue');
+        expect(calls.some(call => ['ui/message', 'ui/update-model-context'].includes(call.method))).toBe(false);
+        element('next').click();
+      }
       await vi.waitFor(() => expect(calls.find(call => call.method === 'ui/message')).toBeDefined());
       expect(element('status').textContent).toBe('Upload complete');
       expect(element('selected').textContent).toBe(fileName);
@@ -329,7 +337,7 @@ describe('MCP file upload UI', () => {
     }
   });
 
-  it('offers only Continue when the host refuses automatic continuation', async () => {
+  it('keeps verification available when the host refuses an explicit continuation', async () => {
     const config = CHAT_UPLOADS.document;
     const sendFollowUpMessage = vi.fn()
       .mockRejectedValueOnce(new Error('Host declined'))
@@ -347,6 +355,10 @@ describe('MCP file upload UI', () => {
       await vi.waitFor(() => expect(element('next').hidden).toBe(false));
       expect(element('status').textContent).toBe('Upload complete');
       expect(element('choose').hidden && element('submit').hidden && element('fallback').hidden).toBe(true);
+      expect(sendFollowUpMessage).not.toHaveBeenCalled();
+      element('next').click();
+      await vi.waitFor(() => expect(element('next').disabled).toBe(false));
+      expect(sendFollowUpMessage).toHaveBeenCalledOnce();
       element('next').click();
       await vi.waitFor(() => expect(sendFollowUpMessage).toHaveBeenCalledTimes(2));
       expect(element('next').hidden).toBe(true);
@@ -355,7 +367,7 @@ describe('MCP file upload UI', () => {
     }
   });
 
-  it('automatically verifies a browser upload on return to the card', async () => {
+  it('recovers a browser upload on return and waits for explicit verification', async () => {
     const config = CHAT_UPLOADS.document;
     const callTool = vi.fn(async () => ({ structuredContent: { ticketId, status: 'ready', originalName: 'order.pdf' } }));
     const sendFollowUpMessage = vi.fn(async () => ({}));
@@ -363,8 +375,9 @@ describe('MCP file upload UI', () => {
     try {
       element('fallback').dispatchEvent(new view.Event('click'));
       view.dispatchEvent(new view.Event('focus'));
-      await vi.waitFor(() => expect(sendFollowUpMessage).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(element('next').hidden).toBe(false));
       expect(callTool).toHaveBeenCalledExactlyOnceWith(config.statusTool, { ticketId });
+      expect(sendFollowUpMessage).not.toHaveBeenCalled();
       expect(element('status').textContent).toBe('Upload complete');
       expect(element('fallback').hidden).toBe(true);
     } finally {
@@ -389,14 +402,17 @@ describe('MCP file upload UI', () => {
       status: 'ready', uploadPageUrl: undefined,
     });
     try {
-      await vi.waitFor(() => expect(sendFollowUpMessage).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(element('next').hidden).toBe(false));
       expect(callTool).toHaveBeenCalledExactlyOnceWith(config.statusTool, { ticketId });
+      expect(sendFollowUpMessage).not.toHaveBeenCalled();
       expect(element('summary').hidden).toBe(false);
       expect(element('selected').textContent).toBe('purchase-order.pdf');
       expect(element('transfer-method').hidden).toBe(!label);
       expect(element('transfer-method').textContent).toBe(label);
       expect(element('status').textContent).toBe('Upload complete');
       expect(element('submit').hidden).toBe(true);
+      element('next').click();
+      await vi.waitFor(() => expect(sendFollowUpMessage).toHaveBeenCalledOnce());
       const prompt = sendFollowUpMessage.mock.calls[0][0].prompt;
       const context = calls.find(call => call.method === 'ui/update-model-context').params.structuredContent;
       expect(prompt).toContain('Document reference number');
@@ -439,6 +455,111 @@ describe('MCP file upload UI', () => {
       expect(element('transfer-method').textContent).toBe('Uploaded via ChatGPT');
     } finally {
       env.APP_ENV = previousAppEnv;
+      await view.happyDOM.abort();
+    }
+  });
+
+  it.each(['Agreement', undefined])('gates each top-up step with a user action (saved type %s)', async docType => {
+    const config = CHAT_UPLOADS.document;
+    const walletId = 'b'.repeat(24);
+    const ready = { structuredContent: { ticketId, status: 'ready', originalName: 'order.pdf', docType } };
+    const stagedReplies = {};
+    const callTool = vi.fn(async name => {
+      if (name === config.tool) return ready;
+      return new Promise(resolve => { stagedReplies[name] = resolve; });
+    });
+    const sendFollowUpMessage = vi.fn();
+    const { view, element, calls } = mount(config, {
+      selectFiles: async () => [{ fileId: 'file-pdf', fileName: 'order.pdf' }],
+      getFileDownloadUrl: async () => ({ downloadUrl }),
+      callTool, sendFollowUpMessage,
+    }, undefined, undefined, { topup: { walletId, walletName: 'Company budget', amount: 5000 } });
+    const submit = () => element('document-details').dispatchEvent(new view.Event('submit', { cancelable: true }));
+    const calledTools = () => callTool.mock.calls.map(([name]) => name);
+    try {
+      expect(element('topup-summary').textContent).toContain('Company budget');
+      element('choose').click();
+      await vi.waitFor(() => expect(element('submit').disabled).toBe(false));
+      element('submit').click();
+      await vi.waitFor(() => expect(element('next').disabled || element('next').hidden).toBe(false));
+      expect(element('selected').textContent).toBe('order.pdf');
+      expect(element('summary-title').textContent).toBe('Document uploaded');
+      expect(element('document-details').hidden).toBe(true);
+      expect(element('topup-review').hidden).toBe(true);
+      expect(calledTools()).toEqual([config.tool]);
+
+      element('next').click();
+      element('next').dispatchEvent(new view.Event('click'));
+      expect(element('next').disabled).toBe(true);
+      expect(element('next').textContent).toBe('Verifying…');
+      expect(element('document-details').hidden).toBe(true);
+      expect(calledTools()).toEqual([config.tool, config.statusTool]);
+      stagedReplies[config.statusTool](ready);
+      await vi.waitFor(() => expect(element('document-details').hidden).toBe(false));
+      expect(element('document-type-label').hidden).toBe(Boolean(docType));
+      expect(element('document-type').value).toBe('');
+      expect(element('summary-title').textContent).toBe('Document verified');
+      expect(element('topup-review').hidden).toBe(true);
+      submit();
+      expect(calledTools()).toEqual([config.tool, config.statusTool]);
+
+      if (!docType) element('document-type').value = 'Work Order';
+      element('document-number').value = ' REF-10 ';
+      submit();
+      submit();
+      const details = { walletId, amount: 5000, documentTicketId: ticketId,
+        docType: docType || 'Work Order', docNumber: 'REF-10', fundingMethod: 'po_upload', description: '' };
+      expect(callTool).toHaveBeenLastCalledWith('wallets_prepare_topup', details);
+      expect(element('details-continue').disabled).toBe(true);
+      expect(element('topup-review').hidden).toBe(true);
+      stagedReplies.wallets_prepare_topup({ structuredContent: {
+        confirmationId: 'confirmation-from-server',
+        preview: { ...details, currency: 'INR', walletName: 'Company budget', documentReady: true },
+      } });
+      await vi.waitFor(() => expect(element('topup-review').hidden).toBe(false));
+      expect(element('document-details').hidden).toBe(true);
+      expect(element('summary').hidden).toBe(true);
+      for (const item of ['Company budget', '5,000', 'order.pdf', details.docType, 'REF-10', 'Finance approval required']) {
+        expect(element('review-details').textContent).toContain(item);
+      }
+      expect(calledTools()).toEqual([config.tool, config.statusTool, 'wallets_prepare_topup']);
+      expect(element('confirm-topup').textContent).toBe('Confirm top-up request');
+
+      element('confirm-topup').click();
+      element('confirm-topup').dispatchEvent(new view.Event('click'));
+      expect(element('confirm-topup').disabled).toBe(true);
+      expect(calledTools()).toEqual([config.tool, config.statusTool, 'wallets_prepare_topup', 'wallets_execute_topup']);
+      expect(callTool).toHaveBeenLastCalledWith('wallets_execute_topup', {
+        ...details, confirmationId: 'confirmation-from-server', idempotencyKey: 'wallet-pdf-topup:' + ticketId,
+      });
+      stagedReplies.wallets_execute_topup({ structuredContent: { walletId, fundingApprovalStatus: 'pending' } });
+      await vi.waitFor(() => expect(element('status').textContent).toContain('Finance approval: pending'));
+      expect(element('confirm-topup').hidden).toBe(true);
+      element('confirm-topup').dispatchEvent(new view.Event('click'));
+      expect(calledTools().filter(name => name === 'wallets_execute_topup')).toHaveLength(1);
+      expect(sendFollowUpMessage).not.toHaveBeenCalled();
+      expect(calls.some(call => ['ui/message', 'ui/update-model-context'].includes(call.method))).toBe(false);
+    } finally {
+      await view.happyDOM.abort();
+    }
+  });
+
+  it('recovers the existing file after a refresh and blocks an expired ticket at verification', async () => {
+    const config = CHAT_UPLOADS.document;
+    const callTool = vi.fn()
+      .mockResolvedValueOnce({ structuredContent: { ticketId, status: 'ready', originalName: 'order.pdf' } })
+      .mockResolvedValueOnce({ structuredContent: { ticketId, status: 'expired' } });
+    const { view, element } = mount(config, { callTool, widgetState: { uploadedTicket: ticketId } });
+    try {
+      await vi.waitFor(() => expect(element('next').hidden).toBe(false));
+      expect(element('selected').textContent).toBe('order.pdf');
+      expect(element('submit').hidden).toBe(true);
+      element('next').click();
+      await vi.waitFor(() => expect(element('status').textContent).toContain('expired'));
+      expect(element('next').hidden).toBe(true);
+      expect(element('document-details').hidden).toBe(true);
+      expect(callTool.mock.calls.map(([name]) => name)).toEqual([config.statusTool, config.statusTool]);
+    } finally {
       await view.happyDOM.abort();
     }
   });

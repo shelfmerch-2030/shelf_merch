@@ -14,6 +14,9 @@ const mcpWalletDocumentTicketSchema = new mongoose.Schema(
     documentUrl: { type: String, default: '' },
     docType: { type: String, enum: WALLET_DOCUMENT_TYPES },
     transferMethod: { type: String, enum: WALLET_DOCUMENT_TRANSFER_METHODS },
+    topup: { type: new mongoose.Schema({
+      walletId: String, walletName: String, amount: Number, description: String,
+    }, { _id: false }), default: undefined },
     mimeType: { type: String, default: '' },
     originalName: { type: String, default: '' },
     directUpload: { type: new mongoose.Schema({

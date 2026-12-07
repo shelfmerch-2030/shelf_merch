@@ -2,6 +2,7 @@ import { createMcpHandler, McpServer, requireScopes } from '@modelcontextprotoco
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { logger } from '../../config/logger.js';
 import { getRequestContext } from '../../config/requestContext.js';
+import { appEnv } from '../../config/deployment.js';
 import {
   CATALOG_SEARCH_DESCRIPTION,
   catalogCardVisibleFromContext,
@@ -1549,7 +1550,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       );
     }
     const walletSetupDocTools = [
-      ['wallets_prepare_document_upload', 'Prepare wallet document upload', 'Prepare a PO/agreement PDF upload for wallet setup or top-up. On a new ticket, save docType only when the user explicitly chose Purchase Order, Agreement, or Work Order. Reopen a known ticket by passing ticketId. If the card is unavailable, share browserUploadUrl so the user can sign in and upload. Ticket creation does not establish that the card is visible. Verify with wallets_get_document_upload before preparing the wallet operation.', walletsChatPrepareDocumentUploadInputSchema, walletsChatPrepareDocumentUploadOutputSchema, false, prepareChatWalletDocumentUploadForCaller, 'Document upload ticket failed.', walletsDocumentUploadText, walletsDocumentUploadError],
+      ['wallets_prepare_document_upload', 'Prepare wallet document upload', 'Prepare a PO/agreement PDF upload for wallet setup or top-up. On a new ticket, save docType only when the user explicitly chose Purchase Order, Agreement, or Work Order. Reopen a known ticket by passing ticketId. If the card is unavailable, share browserUploadUrl so the user can sign in and upload. Ticket creation does not establish that the card is visible. Verify with wallets_get_document_upload before preparing the wallet operation.' + (appEnv() === 'production' ? '' : ' For an existing wallet PO top-up always pass topup with the selected walletId, the amount, and any reference note. When the card is available, wait for the user to verify and continue inside it. The card handles document details, final review, and explicit confirmation in place.'), walletsChatPrepareDocumentUploadInputSchema, walletsChatPrepareDocumentUploadOutputSchema, false, prepareChatWalletDocumentUploadForCaller, 'Document upload ticket failed.', walletsDocumentUploadText, walletsDocumentUploadError],
       ['wallets_get_document_upload', 'Get wallet document upload', 'Check an existing PO/agreement upload ticket. Reuse a pending ticket and offer browserUploadUrl if the card is unavailable. Use a ready ticket as documentTicketId for wallet setup or top-up. If expired or unavailable, open a fresh upload only when needed.', walletsGetDocumentUploadInputSchema, walletsChatGetDocumentUploadOutputSchema, true, getChatWalletDocumentUploadForCaller, 'Document upload status failed.', walletsDocumentUploadText, walletsDocumentUploadError],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback, textFor, errorFor] of walletSetupDocTools) {
@@ -1614,6 +1615,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           scopeChallenge: requireScopes('wallets:setup'),
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }],
+            ...(appEnv() === 'production' ? {} : { ui: { visibility: ['model', 'app'] }, 'openai/widgetAccessible': true }),
           },
         },
         async (args, ctx) => {
@@ -1628,6 +1630,8 @@ export const shelfMerchMcpHandler = createMcpHandler(
             return {
               isError: true,
               content: [{ type: 'text', text: errorFor(err, fallback) }],
+              ...(appEnv() !== 'production' && ['CONFIRMATION_EXPIRED', 'CONFIRMATION_STALE'].includes(err?.code)
+                ? { _meta: { topupReviewExpired: true } } : {}),
             };
           }
         },

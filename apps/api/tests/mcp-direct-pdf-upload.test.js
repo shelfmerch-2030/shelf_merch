@@ -276,6 +276,11 @@ it.each(['success', 'blocked', 'http_403'])('traces the native PDF transfer when
     await vi.waitFor(() => expect(by('summary').hidden).toBe(false));
     expect(by('transfer-method').hidden).toBe(false);
     expect(by('transfer-method').textContent).toBe('Uploaded via Direct S3');
+    expect(by('next').textContent).toBe('Verify upload and continue');
+    expect(by('document-details').hidden).toBe(true);
+    expect(callTool.mock.calls.map(([name]) => name)).toEqual([
+      'wallets_begin_direct_pdf_upload', 'wallets_finish_direct_pdf_upload',
+    ]);
   } finally {
     diagnostic.mockRestore();
     await window.happyDOM.abort();
