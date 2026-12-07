@@ -19,7 +19,7 @@ import { downloadChatFileBytes, chatUploadInput } from './chatFileUpload.js';
 import { parseContactImportPreview } from '../imports/imports.service.js';
 import { SPREADSHEET_TYPES } from '../../middleware/upload.middleware.js';
 
-export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v10.html';
+export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v12.html';
 export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v1.html',
   'ui://shelfmerch/points-setup-v2.html',
@@ -30,6 +30,8 @@ export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v7.html',
   'ui://shelfmerch/points-setup-v8.html',
   'ui://shelfmerch/points-setup-v9.html',
+  'ui://shelfmerch/points-setup-v10.html',
+  'ui://shelfmerch/points-setup-v11.html',
 ];
 export const POINTS_SETUP_SCOPE = ['campaigns:draft', 'employees:read'];
 export const POINTS_SEND_SCOPE = ['wallets:allocate', 'campaigns:send'];

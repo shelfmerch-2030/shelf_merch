@@ -67,12 +67,29 @@ a{color:var(--sm-text);text-underline-offset:3px}
 #spreadsheet-review .secondary-actions{margin:0}
 .sm-card #spreadsheet-review button.sm-primary{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:start}
 #spreadsheet-review .sm-primary:not(:disabled)::after{content:'→'}
+.hris-connected,.hris-handoff,.hris-available{display:grid;gap:9px}
+.hris-connected+.hris-connected,.hris-handoff+.hris-connected{border-top:1px solid var(--sm-border);padding-top:12px}
+#hris-content{display:grid;gap:12px}
+.hris-row{display:flex;justify-content:space-between;align-items:center;gap:10px;overflow-wrap:anywhere}
+.hris-row > :last-child{flex:none}
+.hris-row .sm-status{font-size:12px}
+.hris-available h3{font-size:13px;margin:0}
+.hris-available ul{list-style:none;margin:0;padding:0}
+.hris-available li{min-height:35px;padding:4px 0;border-bottom:1px solid var(--sm-border)}
+.hris-available li:last-child{border-bottom:0}
+.hris-available button{min-width:72px;min-height:26px;font-size:12px;padding-block:3px}
+.hris-handoff p{margin:0}
+.hris-handoff a.sm-primary{text-decoration:none}
+#hrms button.text-action{text-decoration:none}
+#hrms button.text-action:hover:not(:disabled){text-decoration:underline}
+.hris-footer{border-top:1px solid var(--sm-border);margin-top:12px;padding-top:8px}
+.hris-sync:not(:disabled)::after{content:' →'}
 .secondary-actions{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-block:9px}
 button.text-action{min-height:28px;background:none;border-color:transparent;color:var(--sm-muted);padding:2px 0;text-decoration:underline;text-underline-offset:3px}
 button.text-action:hover:not(:disabled){border-color:transparent;color:var(--sm-text)}
 #search-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px}
 #search-form input{min-width:0;width:100%}
-.list{max-height:315px;overflow:auto;scrollbar-width:thin;margin:8px 0}
+.list{margin:8px 0}
 .list label{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,auto);align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid var(--sm-border);overflow-wrap:anywhere}
 .recipient-department{text-align:end}
 .selection-tools{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
@@ -870,14 +887,50 @@ function startPointsSetup(directOrigin, icons) {
   }
   by('refresh-import').onclick = safe(() => search(1));
 
+  const hrisNames = {
+    workday: 'Workday', bamboohr: 'BambooHR', gusto: 'Gusto', keka: 'Keka', deel: 'Deel',
+    'ukg-pro': 'UKG Pro', hibob: 'HiBob', 'google-workspace': 'Google Workspace', 'zoho-people': 'Zoho People',
+  };
+  const hrisDate = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+
+  async function syncHrisProvider(provider) {
+    const sync = await action('syncHris', { provider: provider.provider });
+    if (sync.page) {
+      setup.page = sync.page;
+      showDirectory(sync.page);
+      return;
+    }
+    await showHris(sync);
+    by('status').textContent = 'Syncing employees…';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      const read = await action('hris');
+      const current = read.providers.find(item => item.provider === provider.provider);
+      if (current?.syncStatus === 'failed') {
+        await showHris(read);
+        throw new Error('Employee sync failed. Try again or check the connection in ShelfMerch.');
+      }
+      if (current?.syncStatus === 'success' && current.lastSync !== provider.lastSync) {
+        await search(1);
+        by('status').textContent = 'Employee directory updated.';
+        return;
+      }
+    }
+    by('status').textContent = 'Sync requested. Refresh to see its status.';
+  }
+
   async function showHris(result) {
     result ||= await action('hris');
     const container = by('hris-content');
     container.replaceChildren();
     if (!result.providers.length) container.append(line('No HRMS providers are available for this workspace.'));
     if (result.handoff) {
+      const handoff = document.createElement('div');
+      handoff.className = 'hris-handoff';
+      handoff.append(line('Connect ' + (hrisNames[result.handoff.provider] || result.handoff.provider) + ' in ShelfMerch, then verify the connection here.'));
       if (result.url) {
         const link = document.createElement('a');
+        link.className = 'sm-primary';
         link.href = result.url;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
@@ -888,48 +941,82 @@ function startPointsSetup(directOrigin, icons) {
             bridge.openExternal({ href: result.url });
           }
         };
-        container.append(link);
+        handoff.append(link);
       }
-      container.append(button('Verify connection', async () => {
+      const controls = document.createElement('div');
+      controls.className = 'group';
+      controls.append(button('Verify connection', async () => {
         const verified = await action('checkHris');
         await showHris(verified);
         if (verified.handoff) by('status').textContent = 'Complete authorization in ShelfMerch, then verify again.';
       }), button('Cancel connection', async () => showHris(await action('cancelHris'))));
+      handoff.append(controls);
+      container.append(handoff);
     }
+    const available = document.createElement('ul');
     for (const provider of result.providers) {
-      const connected = provider.status === 'connected';
-      const detail = [provider.status.replaceAll('_', ' '), provider.lastSync && 'Last sync ' + new Date(provider.lastSync).toLocaleString(),
-        provider.syncStatus && provider.syncStatus !== 'idle' && provider.syncStatus.replaceAll('_', ' ')].filter(Boolean).join(' · ');
-      container.append(line(provider.name + ' · ' + detail));
-      container.append(connected
-        ? button('Sync employees', async () => {
-          const sync = await action('syncHris', { provider: provider.provider });
-          if (sync.page) {
-            setup.page = sync.page;
-            showDirectory(sync.page);
-          } else {
-            await showHris(sync);
-            by('status').textContent = 'Syncing employees…';
-            for (let attempt = 0; attempt < 3; attempt++) {
-              await new Promise(resolve => setTimeout(resolve, 2000));
-              const read = await action('hris');
-              const current = read.providers.find(item => item.provider === provider.provider);
-              if (current?.syncStatus === 'failed') {
-                await showHris(read);
-                throw new Error('Employee sync failed. Try again or check the connection in ShelfMerch.');
-              }
-              if (current?.syncStatus === 'success' && current.lastSync !== provider.lastSync) {
-                await search(1);
-                by('status').textContent = 'Employee directory updated.';
-                return;
-              }
-            }
-            by('status').textContent = 'Sync requested. Refresh to see its status.';
-          }
-        })
-        : button('Connect ' + provider.name, async () => showHris(await action('connectHris', { provider: provider.provider }))));
+      const name = provider.name && provider.name !== provider.provider ? provider.name : hrisNames[provider.provider] || provider.provider;
+      const label = document.createElement('strong');
+      label.textContent = name;
+      if (provider.status === 'connected') {
+        const connected = document.createElement('div');
+        connected.className = 'hris-connected';
+        const header = document.createElement('div');
+        header.className = 'hris-row';
+        const badge = document.createElement('span');
+        badge.className = 'sm-status';
+        badge.dataset.tone = 'approved';
+        badge.textContent = 'Connected';
+        header.append(label, badge);
+        connected.append(header);
+        const lastSync = provider.lastSync ? new Date(provider.lastSync) : null;
+        const details = [lastSync && Number.isFinite(lastSync.getTime()) && 'Last sync · ' + hrisDate.format(lastSync),
+          provider.syncStatus && provider.syncStatus !== 'idle' && 'Sync status · ' + provider.syncStatus.replaceAll('_', ' ')].filter(Boolean);
+        if (details.length) {
+          const meta = document.createElement('small');
+          meta.textContent = details.join(' · ');
+          connected.append(meta);
+        }
+        const sync = button('Sync employees', async () => {
+          sync.disabled = true;
+          try { await syncHrisProvider(provider); }
+          finally { sync.disabled = false; }
+        });
+        sync.className = 'sm-primary hris-sync';
+        sync.setAttribute('aria-label', 'Sync employees from ' + name);
+        connected.append(sync);
+        container.append(connected);
+      } else {
+        const row = document.createElement('li');
+        row.className = 'hris-row';
+        const copy = document.createElement('div');
+        copy.append(label);
+        if (provider.status && provider.status !== 'not_connected') {
+          const meta = document.createElement('small');
+          meta.textContent = provider.status.replaceAll('_', ' ');
+          copy.append(meta);
+        }
+        const connect = button('Connect', async () => showHris(await action('connectHris', { provider: provider.provider })));
+        connect.setAttribute('aria-label', 'Connect ' + name);
+        row.append(copy, connect);
+        available.append(row);
+      }
     }
-    container.append(button('Refresh sync status', () => showHris()), button('Refresh recipients', () => search(1)));
+    const refresh = document.createElement('div');
+    refresh.className = 'group';
+    for (const control of [button('Refresh sync status', () => showHris()), button('Refresh recipients', () => search(1))]) {
+      control.className = 'text-action';
+      refresh.append(control);
+    }
+    container.append(refresh);
+    if (available.childElementCount) {
+      const integrations = document.createElement('div');
+      integrations.className = 'hris-available sm-section';
+      const heading = document.createElement('h3');
+      heading.textContent = 'Available integrations';
+      integrations.append(heading, available);
+      container.append(integrations);
+    }
   }
   window.addEventListener('message', event => {
     if (event.source !== parent || event.data?.jsonrpc !== '2.0') return;
@@ -1004,12 +1091,12 @@ ${pointsSetupStyles}
 </section>
 <section id="hrms" class="sm-card" hidden>
   ${heading('sync', 'Connect HRMS')}
-  <div id="hris-content"></div><button class="text-action" data-onboarding-back>Back</button>
+  <div id="hris-content"></div><div class="hris-footer"><button class="text-action" data-onboarding-back>Back</button></div>
 </section>
 <section id="recipients" class="sm-card" hidden>
   ${heading('select', 'Select recipients')}
   <form id="search-form"><input id="search" aria-label="Search by name or email" placeholder="Name or email" maxlength="80"><input id="department" aria-label="Department" placeholder="Department" maxlength="120"><button>Search</button></form>
-  <div class="list" id="employees" role="region" aria-label="Employees" tabindex="0"></div>
+  <div class="list" id="employees" role="region" aria-label="Employees"></div>
   <div class="selection-tools">
     <div class="group"><button id="previous">Previous</button><button id="next">Next</button><span id="count" aria-live="polite"></span></div>
     <div class="group"><button id="all">Select all eligible</button><button id="clear">Clear</button></div>

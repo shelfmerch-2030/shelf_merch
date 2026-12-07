@@ -65,7 +65,7 @@ it('uploads the native file to private S3 then displays the verified preview wit
   const fetch = vi.fn(async () => ({ ok: true }));
   const view = mountDirect(callTool, fetch);
   try {
-    expect(view.resource.uri).toMatch(/points-setup-v10\.html$/);
+    expect(view.resource.uri).toMatch(/points-setup-v12\.html$/);
     expect(view.resource._meta.ui.csp.connectDomains).toEqual([directOrigin]);
     expect(callTool).not.toHaveBeenCalled();
     await Promise.resolve();
@@ -182,6 +182,40 @@ it('requests the spreadsheet URL immediately before import and requires reselect
     expect(view.by('contacts-link').hidden).toBe(false);
     view.switchMethod('import');
     expect(view.by('method-selection-count').textContent).toBe('1 selected');
+  } finally { await view.window.happyDOM.abort(); }
+});
+
+it('groups connected HRMS providers above available integrations and preserves connect and sync actions', async () => {
+  const providers = [
+    { provider: 'bamboohr', name: 'bamboohr', status: 'not_connected' },
+    { provider: 'zoho-people', name: 'Zoho People', status: 'connected', lastSync: '2026-12-07T12:48:00Z' },
+    { provider: 'gusto', name: 'gusto', status: 'disconnected' },
+  ];
+  const url = 'https://shelfmerch.example.test/app/integrations?provider=bamboohr';
+  const callTool = vi.fn(async (_name, { action }) => result({ providers,
+    ...(action === 'connectHris' && { handoff: { provider: 'bamboohr' }, url }),
+    ...(action === 'syncHris' && { page: directory }),
+  }));
+  const view = mount(setup('hrms-setup'), { callTool });
+  try {
+    view.choose(2);
+    const content = view.by('hris-content');
+    await vi.waitFor(() => expect(content.firstElementChild?.className).toBe('hris-connected'));
+    expect(content.firstElementChild.textContent).toMatch(/Zoho PeopleConnectedLast sync/);
+    expect(content.querySelector('.hris-available h3').textContent).toBe('Available integrations');
+    const rows = content.querySelectorAll('.hris-available li');
+    expect(rows[0].textContent).toBe('BambooHRConnect');
+    expect(rows[1].textContent).toContain('disconnected');
+    rows[0].querySelector('button').click();
+    await vi.waitFor(() => expect(content.querySelector('.hris-handoff a')?.href).toBe(url));
+    const [verify] = content.querySelectorAll('.hris-handoff button');
+    verify.click();
+    await vi.waitFor(() => expect(content.querySelector('.hris-handoff')).toBeNull());
+    content.querySelector('.hris-sync').click();
+    await vi.waitFor(() => expect(view.by('recipients').hidden).toBe(false));
+    expect(callTool.mock.calls.map(([, args]) => [args.action, args.provider])).toEqual([
+      ['hris', undefined], ['connectHris', 'bamboohr'], ['checkHris', undefined], ['syncHris', 'zoho-people'],
+    ]);
   } finally { await view.window.happyDOM.abort(); }
 });
 
