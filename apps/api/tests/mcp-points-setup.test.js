@@ -291,12 +291,15 @@ describe('MCP Send Points employee onboarding', () => {
         await vi.waitFor(() => expect(by('spreadsheet-submit').disabled).toBe(false));
       }
       by('spreadsheet-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
-      await vi.waitFor(() => expect(by('spreadsheet-review').textContent, by('status').textContent).toContain('1 new'));
+      await vi.waitFor(() => expect(by('spreadsheet-review').textContent, by('status').textContent).toContain('Valid employees1'));
       if (source === 'local') expect(window.openai.uploadFile).toHaveBeenCalledWith(file);
       else expect(window.openai.selectFiles).toHaveBeenCalledOnce();
       expect(await Contact.countDocuments({ tenantId: tenant._id })).toBe(0);
-      by('spreadsheet-review').querySelector('button').click();
+      const confirm = by('spreadsheet-review').querySelector('button');
+      confirm.click();
+      confirm.click();
       await vi.waitFor(() => expect(by('employees').textContent).toContain('Grace Hopper'));
+      expect(callTool.mock.calls.filter(([, args]) => args.action === 'saveEmployees')).toHaveLength(1);
       expect(by('count').textContent).toBe('0 selected');
     } finally {
       await window.happyDOM.abort();

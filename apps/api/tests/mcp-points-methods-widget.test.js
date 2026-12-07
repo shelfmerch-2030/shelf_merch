@@ -28,7 +28,7 @@ function mount(data, fileBridge = {}) {
     const options = [...by('options').querySelectorAll('button')];
     expect(options).toHaveLength(methods.length);
     methods.forEach((name, index) => expect(options[index].textContent).toContain(name));
-    for (const panel of ['recipients', 'manual', 'import', 'hrms']) expect(by(panel).hidden).toBe(true);
+    for (const panel of ['recipients', 'manual', 'import', 'hrms', 'allocation', 'review']) expect(by(panel).hidden).toBe(true);
   }
   return { window, by, choose, switchMethod, expectChooser, callTool, uploadFile, resource };
 }
@@ -65,16 +65,24 @@ it('uploads the native file to private S3 then displays the verified preview wit
   const fetch = vi.fn(async () => ({ ok: true }));
   const view = mountDirect(callTool, fetch);
   try {
-    expect(view.resource.uri).toMatch(/points-setup-v8\.html$/);
+    expect(view.resource.uri).toMatch(/points-setup-v10\.html$/);
     expect(view.resource._meta.ui.csp.connectDomains).toEqual([directOrigin]);
     expect(callTool).not.toHaveBeenCalled();
     await Promise.resolve();
     view.submit();
     view.submit();
-    await vi.waitFor(() => expect(view.by('spreadsheet-review').textContent).toContain('employees.csv · Uploaded and checked'));
-    expect(view.by('spreadsheet-review').textContent).toContain('2 new · 1 invalid · 1 duplicate');
-    expect(view.by('spreadsheet-review').textContent).toContain('Row 3 — Check the work email.');
-    expect(view.by('spreadsheet-review').querySelector('button').textContent).toBe('Confirm and add employees');
+    const output = view.by('spreadsheet-review');
+    await vi.waitFor(() => expect(output.hidden).toBe(false));
+    expect(view.by('spreadsheet-entry').hidden).toBe(true);
+    expect(output.querySelector('.import-file strong').textContent).toBe('employees.csv');
+    expect(output.querySelector('.sm-status').textContent).toBe('Uploaded');
+    expect(output.querySelector('dl').textContent).toBe('Valid employees2Invalid rows1Duplicates1');
+    const issues = output.querySelector('details');
+    expect(issues.open).toBe(false);
+    issues.querySelector('summary').click();
+    expect(issues.open).toBe(true);
+    expect(issues.textContent).toContain('Row 3 — Check the work email.');
+    expect(output.querySelector('button').textContent).toBe('Confirm and add employees');
     expect(view.by('spreadsheet-submit').disabled).toBe(true);
     expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ href: signedUrl }), expect.objectContaining({
       method: 'PUT', body: view.file, headers: directGrant.headers, credentials: 'omit', redirect: 'error',
@@ -87,6 +95,30 @@ it('uploads the native file to private S3 then displays the verified preview wit
     expect(fetch.mock.invocationCallOrder[0]).toBeLessThan(callTool.mock.invocationCallOrder[1]);
     expect(view.uploadFile).not.toHaveBeenCalled();
     expect(view.window.document.body.textContent).not.toContain(signedUrl);
+    output.querySelector('.secondary-actions button').click();
+    expect(view.by('spreadsheet-entry').hidden).toBe(false);
+    expect(output.hidden).toBe(true);
+    expect(output.childElementCount).toBe(0);
+    expect(view.by('spreadsheet-submit').disabled).toBe(true);
+    view.submit();
+    expect(callTool).toHaveBeenCalledTimes(2);
+  } finally { await view.window.happyDOM.abort(); }
+});
+
+it('keeps a spreadsheet with no valid employees on review without offering confirmation', async () => {
+  const callTool = vi.fn().mockResolvedValueOnce(result(directGrant)).mockResolvedValueOnce(result({
+    ...review, valid: 0, newContacts: 0, confirmationId: undefined,
+  }));
+  const view = mountDirect(callTool, vi.fn(async () => ({ ok: true })));
+  try {
+    await Promise.resolve();
+    view.submit();
+    const output = view.by('spreadsheet-review');
+    await vi.waitFor(() => expect(output.hidden).toBe(false));
+    expect(output.querySelector('dl').textContent).toContain('Valid employees0');
+    expect(output.querySelector('.sm-primary')).toBeNull();
+    expect(output.querySelector('summary').textContent).toBe('Review row issues');
+    expect(callTool).toHaveBeenCalledTimes(2);
   } finally { await view.window.happyDOM.abort(); }
 });
 
@@ -97,7 +129,7 @@ it('uses the existing ChatGPT fallback when the S3 PUT fails', async () => {
   try {
     await Promise.resolve();
     view.submit();
-    await vi.waitFor(() => expect(view.by('spreadsheet-review').textContent).toContain('2 new'));
+    await vi.waitFor(() => expect(view.by('spreadsheet-review').textContent).toContain('Valid employees2'));
     expect(view.uploadFile).toHaveBeenCalledExactlyOnceWith(view.file);
     expect(view.getFileDownloadUrl).toHaveBeenCalledExactlyOnceWith({ fileId: 'test-file' });
     expect(callTool.mock.calls.map(([name]) => name)).toEqual(['campaigns_points_setup_begin_upload', 'campaigns_points_setup_import']);
@@ -117,7 +149,7 @@ it('retries spreadsheet verification without uploading again and hides raw tool 
     expect(view.by('status').textContent).toContain('could not check the uploaded spreadsheet');
     expect(view.window.document.body.textContent).not.toContain(signedUrl);
     view.submit();
-    await vi.waitFor(() => expect(view.by('spreadsheet-review').textContent).toContain('Uploaded and checked'));
+    await vi.waitFor(() => expect(view.by('spreadsheet-review').textContent).toContain('Uploaded'));
     expect(fetch).toHaveBeenCalledOnce();
     expect(view.uploadFile).not.toHaveBeenCalled();
     expect(callTool.mock.calls[2]).toEqual(callTool.mock.calls[1]);
@@ -159,6 +191,9 @@ it('opens all methods on a new card even if the host supplies old spreadsheet UI
     view.expectChooser();
     view.choose(1);
     expect(view.by('import').hidden).toBe(false);
+    expect(view.by('spreadsheet-entry').hidden).toBe(false);
+    expect(view.by('spreadsheet-review').hidden).toBe(true);
+    expect(view.by('spreadsheet-submit').disabled).toBe(true);
     view.switchMethod('import');
     view.expectChooser();
     const reopened = mount(setup('another-conversation'));
@@ -199,13 +234,12 @@ it('clears the old panels and selection when a new setup replaces an older sent 
       recipientIdentities: [], walletImpact: { unallocatedBefore: 1000, unallocatedAfter: 500 } },
   } });
   try {
-    expect(view.by('allocation').hidden).toBe(false);
+    expect(view.by('review').hidden).toBe(false);
     const fresh = setup('new');
     view.window.dispatchEvent(new view.window.CustomEvent('openai:set_globals', {
       detail: { globals: { toolOutput: { setupId: fresh.setupId }, toolResponseMetadata: { setup: fresh } } },
     }));
     view.expectChooser();
-    expect(view.by('allocation').hidden).toBe(true);
     expect(view.by('send-preview').textContent).toBe('');
     view.choose(0);
     expect(view.by('employees').querySelector('input').checked).toBe(false);

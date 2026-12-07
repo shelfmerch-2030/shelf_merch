@@ -6,6 +6,70 @@ const confirmationId = 'test-confirmation';
 const verified = { outcome: 'completed', campaignId: 'backend-campaign', campaignName: 'Verified rewards',
   recipientCount: 13, currencyMode: 'inr', creditsPerRecipient: 1000, totalBudget: 13000, fundingName: 'Verified wallet' };
 
+it.each(['inr', 'points'])('keeps rewards, review and sending as separate %s views', async currency => {
+  const window = new Window({ url: 'https://widget.example.test' });
+  Object.defineProperty(window, 'parent', { value: { postMessage() {} } });
+  let finishSend;
+  const callTool = vi.fn(async (_tool, { action }) => ({ _meta: { setupResult: await ({
+    wallets: () => ({ wallets: [{ id: 'wallet', name: 'Rewards wallet', currency: 'INR' }] }),
+    reviewSend: () => ({ confirmationId, preview: { name: 'Corporate gifting', shopName: 'Rewards store',
+      currencyMode: currency, fundingName: 'Rewards wallet', creditsPerRecipient: currency === 'points' ? 250 : 500,
+      totalBudget: currency === 'points' ? 250 : 500, recipientCount: 1, recipientIdentities: [],
+      walletImpact: { unallocatedBefore: 698400, unallocatedAfter: 697900 } } }),
+    send: () => new Promise(resolve => { finishSend = resolve; }),
+  })[action]() } }));
+  window.openai = { callTool, toolResponseMetadata: { setup: {
+    setupId: 'setup', name: 'Corporate gifting', shopId: 'store', currency, recipientIds: ['employee'],
+    shops: [{ id: 'store', name: 'Rewards store', currencyMode: currency, activeProductCount: 1 }],
+    page: { items: [{ id: 'employee', name: 'Employee', department: 'Finance' }], pagination: { page: 1, totalPages: 1, total: 1 } },
+  } } };
+  try {
+    window.document.write(readPointsSetupApp().contents[0].text);
+    window.eval(window.document.querySelector('script').textContent);
+    const by = id => window.document.getElementById(id);
+    const active = () => Array.from(window.document.querySelectorAll('section:not([hidden])'), node => node.id);
+    expect(active()).toEqual(['onboarding']);
+    by('options').querySelector('button').click();
+    await Promise.resolve();
+    expect(active()).toEqual(['recipients']);
+    expect(by('employees').querySelector('.recipient-department').textContent).toBe('Finance');
+    by('allocation-next').click();
+    await vi.waitFor(() => expect(active()).toEqual(['allocation']));
+    expect(by('review-next').disabled).toBe(true);
+    by('wallet').value = 'wallet';
+    by('amount').value = '500';
+    by('amount').dispatchEvent(new window.Event('input', { bubbles: true }));
+    expect(by('review-next').disabled).toBe(false);
+    const review = () => by('allocation-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+    review();
+    await vi.waitFor(() => expect(active()).toEqual(['review']));
+    expect(by('review-title').textContent).toBe('Review campaign');
+    const label = currency === 'points' ? 'Points per recipient' : 'INR Credits per recipient';
+    expect(by('send-preview').textContent).toContain(label + '500');
+    expect(by('send-preview').textContent).toContain('Remaining₹6,97,900');
+    expect(callTool.mock.calls.map(([, args]) => args.action)).toEqual(['wallets', 'reviewSend']);
+
+    by('review-back').click();
+    await vi.waitFor(() => expect(active()).toEqual(['allocation']));
+    expect(by('wallet').value).toBe('wallet');
+    expect(by('amount').value).toBe('500');
+    review();
+    await vi.waitFor(() => expect(active()).toEqual(['review']));
+    const confirm = by('send-preview').querySelector('button');
+    confirm.click();
+    confirm.click();
+    expect(by('review-title').textContent).toBe('Sending points');
+    expect(by('review-back').hidden).toBe(true);
+    expect(by('send-preview').querySelector('details').hidden).toBe(true);
+    expect(confirm.textContent).toBe('Sending…');
+    expect(confirm.disabled).toBe(true);
+    expect(callTool.mock.calls.filter(([, args]) => args.action === 'send')).toHaveLength(1);
+    finishSend(verified);
+    await vi.waitFor(() => expect(by('send-preview').textContent).toContain('Points sent successfully'));
+    expect(active()).toEqual(['review']);
+  } finally { await window.happyDOM.abort(); }
+});
+
 it.each(['success', 'in progress', 'timeout', 'disconnected', 'expired', 'unverified', 'reopened'])(
   'handles %s without executing the send twice', async scenario => {
     const window = new Window({ url: 'https://widget.example.test' });
