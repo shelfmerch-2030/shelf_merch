@@ -66,7 +66,7 @@ export const WALLETS_PREPARE_TOPUP_DESCRIPTION = [
   'Preview an organization wallet top-up — dashboard Budget → Request top-up (Add Funds).',
   'Use this for an EXISTING funded wallet. Do NOT use wallets_prepare_setup (that creates a new wallet).',
   'Collect amount, funding method, and optional reference note.',
-  'For po_upload: reuse the user’s exact document type when calling wallets_prepare_document_upload. If the user only chose the funding method, collect the exact type before upload. Include topup with the wallet and amount when using the top-up upload card.',
+  'If wallets_open_topup is available, let its card choose the payment method. Purchase Order uses docType Purchase Order for new top-ups. Reuse saved document types when continuing older tickets.',
   'For a verified ticket, reuse its saved document type and collect the required reference number. If an older ticket lacks the type, recover the exact choice using the same PDF. Review with documentTicketId, docType, and docNumber before asking for explicit confirmation.',
   'For online: do not call this tool — use wallets_prepare_payment_order / wallets_execute_payment_order then hosted checkout and wallets_*_payment_verify.',
   'Dashboard may mention up to 5% PO bonus after finance approval; MCP never applies bonus funds.',

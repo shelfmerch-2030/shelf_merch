@@ -142,6 +142,8 @@ export function useWalletsController(): WalletsScreen {
     hasBudget,
     onSetup: startBudgetSetup,
     onAllocate: startAllocateFunds,
-    openTopupOnMount: addFunds === "1",
+    openTopupOnMount: addFunds === "1" && (
+      searchParams.get("payment") !== "online" || Boolean(walletId && org.wallet.id === walletId)
+    ),
   };
 }

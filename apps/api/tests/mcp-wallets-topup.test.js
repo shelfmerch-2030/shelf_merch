@@ -7,6 +7,7 @@ import { connectTestDb, clearTestDb, disconnectTestDb } from './setup.js';
 import { createApp } from '../src/app.js';
 import { Wallet } from '../src/modules/wallets/wallet.model.js';
 import { WalletTransaction } from '../src/modules/wallets/walletTransaction.model.js';
+import { Payment } from '../src/modules/payments/payment.model.js';
 import { McpWriteIdempotency } from '../src/modules/mcp/mcpWriteIdempotency.model.js';
 import { McpWalletDocumentTicket } from '../src/modules/mcp/mcpWalletDocumentTicket.model.js';
 import { clearTenantLimitCache } from '../src/services/tenantGuardrails.service.js';
@@ -404,12 +405,33 @@ describe('MCP organization wallet top-up', () => {
       'wallets_execute_topup',
       'wallets_prepare_payment_order',
       'wallets_prepare_document_upload',
+      'wallets_open_topup',
       'wallet_list_balances',
     ]));
     for (const name of ['wallets_prepare_topup', 'wallets_execute_topup']) {
       const tool = body.result.tools.find(tool => tool.name === name);
       expect(tool._meta['openai/widgetAccessible']).toBe(true);
     }
+  });
+
+  it('opens the payment selector without saving any payment or upload ticket', async () => {
+    const token = await issueOauth(admin, 'openid offline_access wallets:setup');
+    const select = (name, walletId) => mcpRequest(token, 'tools/call', {
+      name, arguments: { walletId, amount: 1234 },
+    });
+    const topup = { walletId: String(wallet._id), walletName: wallet.name, amount: 1234 };
+    const chooser = rpcBody(await select('wallets_open_topup', topup.walletId)).result;
+    expect(chooser._meta.upload).toMatchObject({ chooseMethod: true, topup });
+    expect(chooser._meta.upload.ticketId).toBeUndefined();
+    expect(await McpWalletDocumentTicket.countDocuments({ tenantId: tenant._id })).toBe(0);
+    expect(await Payment.countDocuments({ tenantId: tenant._id })).toBe(0);
+
+    const outside = await makeFundedWallet(otherTenant);
+    expect(rpcBody(await select('wallets_open_topup', String(outside._id))).result.isError).toBe(true);
+    const po = rpcBody(await select('wallets_start_topup_purchase_order', topup.walletId)).result;
+    expect(po._meta.upload).toMatchObject({ docType: 'Purchase Order', topup });
+    expect(await McpWalletDocumentTicket.countDocuments({ tenantId: tenant._id, docType: 'Purchase Order' })).toBe(1);
+    expect(await Payment.countDocuments({ tenantId: tenant._id })).toBe(0);
   });
 
   it('reopens the same verified ticket with its top-up context without creating a funding request', async () => {

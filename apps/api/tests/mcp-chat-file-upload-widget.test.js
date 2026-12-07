@@ -24,6 +24,7 @@ function mount(config, openai, onUpload, swagCollectionId, upload = {}) {
   const view = new Window({ url: 'https://widget.example.test' });
   const expiresAt = new Date(Date.now() + 60_000).toISOString();
   const result = uploadAppResult({ ticketId, expiresAt, uploadPageUrl: fallbackUrl, swagCollectionId, ...upload }, config);
+  if (upload.chooseMethod) result._meta.upload = { kind: config.tool, chooseMethod: true, topup: upload.topup };
   const calls = [];
   const host = {
     postMessage(data) {
@@ -47,6 +48,50 @@ function mount(config, openai, onUpload, swagCollectionId, upload = {}) {
 }
 
 describe('MCP file upload UI', () => {
+  it.each(['Purchase Order', 'Online Payment'])('opens only the %s route after selection', async method => {
+    const config = CHAT_UPLOADS.document;
+    const topup = { walletId: 'b'.repeat(24), walletName: 'Company Wallet', amount: 2500 };
+    const callTool = vi.fn(async () => uploadAppResult({
+      ticketId, docType: 'Purchase Order', topup, status: 'pending', uploadPageUrl: fallbackUrl,
+    }, config));
+    const { view, element, calls } = mount(config, { callTool }, undefined, undefined, { chooseMethod: true, topup });
+    try {
+      const methods = element('payment-methods');
+      expect(methods.hidden).toBe(false);
+      expect(methods.textContent).toContain('Top up organisation wallet');
+      expect(methods.textContent).toContain('Choose payment method');
+      expect([...methods.querySelectorAll('button, a')].map(item => item.textContent)).toEqual(['Purchase Order', 'Online Payment']);
+      expect(element('fallback').hidden).toBe(true);
+      expect(callTool).not.toHaveBeenCalled();
+      if (method === 'Purchase Order') {
+        element('choose-purchase-order').click();
+        element('choose-purchase-order').dispatchEvent(new view.Event('click'));
+        await vi.waitFor(() => expect(methods.hidden).toBe(true));
+        expect(callTool).toHaveBeenCalledExactlyOnceWith('wallets_start_topup_purchase_order', {
+          walletId: topup.walletId, amount: topup.amount, description: undefined,
+        });
+        expect(element('upload-title').textContent).toBe('Upload Purchase Order');
+        expect(element('fallback').hidden).toBe(false);
+      } else {
+        const link = element('choose-online-payment');
+        const url = new URL(link.href);
+        expect(url.pathname).toBe('/dashboard/wallets');
+        expect(Object.fromEntries(url.searchParams)).toEqual({
+          wallet: topup.walletId, addFunds: '1', payment: 'online', amount: '2500',
+        });
+        link.addEventListener('click', event => event.preventDefault());
+        link.click();
+        expect(element('choose-purchase-order').hidden).toBe(true);
+        expect(element('document-details').hidden).toBe(true);
+        expect(element('status').textContent).toContain('Complete Online Payment in ShelfMerch');
+        expect(callTool).not.toHaveBeenCalled();
+      }
+      expect(calls.some(call => call.method === 'ui/message')).toBe(false);
+    } finally {
+      await view.happyDOM.abort();
+    }
+  });
+
   it('shows only the runtime origin on staging PDF cards with direct upload disabled', async () => {
     const previous = { NODE_ENV: env.NODE_ENV, APP_ENV: env.APP_ENV, MCP_S3_PDF_UPLOAD_ENABLED: env.MCP_S3_PDF_UPLOAD_ENABLED };
     const template = parse(readFileSync(new URL('../../../deploy/env.staging.template', import.meta.url)));

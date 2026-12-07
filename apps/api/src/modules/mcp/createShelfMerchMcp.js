@@ -124,6 +124,8 @@ import {
   walletsChatPrepareDocumentUploadOutputSchema,
   walletsRecoverDocumentTypeInputSchema,
   walletsRecoverDocumentTypeOutputSchema,
+  walletTopupContextForCaller,
+  walletTopupContextSchema,
 } from './walletsDocumentUpload.js';
 import {
   WALLETS_EXECUTE_TOPUP_DESCRIPTION,
@@ -1552,8 +1554,43 @@ export const shelfMerchMcpHandler = createMcpHandler(
         },
       );
     }
+    if (appEnv() !== 'production') {
+      const scope = { securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }] };
+      server.registerTool('wallets_open_topup', {
+        title: 'Top up organisation wallet',
+        description: 'Open the payment method selector for an existing organisation wallet after collecting its walletId and amount. Use this first for a new top-up. Let the user choose Purchase Order or Online Payment in this card. Do not open an upload card, create a payment order, or request a document type while waiting for their choice.',
+        inputSchema: walletTopupContextSchema,
+        scopeChallenge: requireScopes('wallets:setup'),
+        annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+        _meta: { ...scope, ...uploadAppToolMeta(CHAT_UPLOADS.document) },
+      }, async (args, ctx) => {
+        try {
+          const topup = await walletTopupContextForCaller(ctx, args);
+          return {
+            content: [{ type: 'text', text: 'Let the user choose Purchase Order or Online Payment in this card.' }],
+            _meta: { upload: { kind: CHAT_UPLOADS.document.tool, chooseMethod: true, topup } },
+          };
+        } catch (err) {
+          return { isError: true, content: [{ type: 'text', text: walletsDocumentUploadError(err, 'Could not open wallet top-up.') }] };
+        }
+      });
+      server.registerTool('wallets_start_topup_purchase_order', {
+        description: 'Open the Purchase Order PDF step after the user chooses Purchase Order in the wallet top-up card.',
+        inputSchema: walletTopupContextSchema,
+        scopeChallenge: requireScopes('wallets:setup'),
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+        _meta: { ...scope, ui: { visibility: ['app'] }, 'openai/widgetAccessible': true },
+      }, async (args, ctx) => {
+        try {
+          const upload = await prepareChatWalletDocumentUploadForCaller(ctx, { topup: args, docType: 'Purchase Order' });
+          return { _meta: uploadAppResult(upload, CHAT_UPLOADS.document)._meta, content: [] };
+        } catch (err) {
+          return { isError: true, content: [{ type: 'text', text: walletsDocumentUploadError(err, 'Could not start the PDF upload.') }] };
+        }
+      });
+    }
     const walletSetupDocTools = [
-      ['wallets_prepare_document_upload', 'Prepare wallet document upload', 'Prepare a PDF upload for wallet setup or top-up. Pass the exact docType already selected by the user. Reopen a known ticket using ticketId and include the already-selected docType if it was never saved. If the card is unavailable, share browserUploadUrl so the user can sign in and upload. Verify with wallets_get_document_upload before preparing the wallet operation.' + (appEnv() === 'production' ? '' : ' For an existing wallet PO top-up, always pass topup with the walletId, amount, and optional reference note, and pass docType separately. If the user only chose the broad funding method, get their exact type once before opening the upload card. Wait for the user to verify and continue inside the card. The card handles the reference number, review, and explicit confirmation.'), walletsChatPrepareDocumentUploadInputSchema, walletsChatPrepareDocumentUploadOutputSchema, false, prepareChatWalletDocumentUploadForCaller, 'Document upload ticket failed.', walletsDocumentUploadText, walletsDocumentUploadError],
+      ['wallets_prepare_document_upload', 'Prepare wallet document upload', 'Prepare a PDF upload for wallet setup or reopen an existing ticket. Pass the exact docType already selected by the user when available. Reopen a known ticket using ticketId. If the card is unavailable, share browserUploadUrl so the user can sign in and upload. Verify with wallets_get_document_upload before preparing the wallet operation.' + (appEnv() === 'production' ? '' : ' For a new existing-wallet top-up, use wallets_open_topup instead. If a Purchase Order was explicitly selected outside the card and a PDF handoff is needed, pass topup and docType Purchase Order. Online Payment needs no PDF or document number.'), walletsChatPrepareDocumentUploadInputSchema, walletsChatPrepareDocumentUploadOutputSchema, false, prepareChatWalletDocumentUploadForCaller, 'Document upload ticket failed.', walletsDocumentUploadText, walletsDocumentUploadError],
       ['wallets_get_document_upload', 'Get wallet document upload', 'Check an existing PO/agreement upload ticket. Reuse a pending ticket and offer browserUploadUrl if the card is unavailable. Use a ready ticket as documentTicketId for wallet setup or top-up. If expired or unavailable, open a fresh upload only when needed.', walletsGetDocumentUploadInputSchema, walletsChatGetDocumentUploadOutputSchema, true, getChatWalletDocumentUploadForCaller, 'Document upload status failed.', walletsDocumentUploadText, walletsDocumentUploadError],
     ];
     if (appEnv() !== 'production') {

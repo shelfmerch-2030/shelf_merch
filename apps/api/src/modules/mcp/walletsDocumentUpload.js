@@ -109,16 +109,18 @@ export const walletsPrepareDocumentUploadInputSchema = z.object({
   originalName: z.string().trim().min(1).max(200).optional(),
 }).strict();
 
+export const walletTopupContextSchema = z.object({
+  walletId: z.string().regex(/^[a-fA-F0-9]{24}$/),
+  amount: z.number().min(1),
+  description: z.string().trim().max(500).optional(),
+}).strict();
+
 export const walletsChatPrepareDocumentUploadInputSchema = walletsPrepareDocumentUploadInputSchema.extend({
   ticketId: z.string().regex(/^[a-f0-9]{32}$/).optional()
     .describe('Existing upload ticket to reopen. Omit only when starting a new upload.'),
   docType: z.enum(WALLET_DOCUMENT_TYPES).optional()
     .describe('Pass the exact type the user already selected. Required for a new top-up ticket. When reopening a ticket missing its type, pass the previously selected type.'),
-  topup: z.object({
-    walletId: z.string().regex(/^[a-fA-F0-9]{24}$/),
-    amount: z.number().min(1),
-    description: z.string().trim().max(500).optional(),
-  }).strict().optional().describe('For an existing wallet PO top-up, pass the wallet, amount, and optional reference note already shown to the user.'),
+  topup: walletTopupContextSchema.optional().describe('Existing wallet, amount, and optional reference note.'),
 });
 
 export const walletsRecoverDocumentTypeInputSchema = z.object({
@@ -171,6 +173,12 @@ async function walletTopupContext(tenantId, topup) {
   const wallet = await Wallet.findOne({ tenantId, _id: topup.walletId }).select('name').lean();
   if (!wallet) throw new ApiError(404, 'That wallet was not found.', 'NOT_FOUND');
   return { ...topup, walletId: String(wallet._id), walletName: wallet.name };
+}
+
+export async function walletTopupContextForCaller(ctx, args) {
+  const caller = requireCaller(ctx);
+  assertWriter(await loadMcpActor({ tenantId: caller.tenantId, actorUserId: caller.user.userId }));
+  return walletTopupContext(caller.tenantId, args);
 }
 
 export async function prepareWalletDocumentUpload({ tenantId, actorUserId, input = {} }) {

@@ -2,6 +2,7 @@ import { catalogProductCardResourceDomains, catalogSiteOrigin } from './catalogP
 import { storageImageOrigins } from '../../services/storage.service.js';
 import { directPdfOrigin } from './walletsDirectUpload.js';
 import { appEnv } from '../../config/deployment.js';
+import { env } from '../../config/env.js';
 import { WALLET_DOCUMENT_TYPES } from './mcpWalletDocumentTicket.model.js';
 
 export function uploadResourceDomains() {
@@ -59,6 +60,9 @@ export function startUpload(config, embedded) {
   const fallback = byId('fallback');
   const next = byId('next');
   const topupSummary = byId('topup-summary');
+  const paymentMethods = byId('payment-methods');
+  const purchaseOrder = byId('choose-purchase-order');
+  const onlinePayment = byId('choose-online-payment');
   const documentDetails = byId('document-details');
   const documentType = byId('document-type');
   const documentTypeRecovery = byId('document-type-recovery');
@@ -82,6 +86,8 @@ export function startUpload(config, embedded) {
   let ready = false;
   let verifiedDocType;
   let topup;
+  let choosingMethod = false;
+  let methodTicket;
   let topupStep;
   let reviewedTopup;
   let retry = false;
@@ -146,24 +152,51 @@ export function startUpload(config, embedded) {
     status.dataset.state = state;
     status.hidden = !message;
   }
-  function rememberUploadTicket() {
+  function rememberUploadTicket(uploadedTicket = ticket) {
     if (!config.manualVerification) return;
     try {
-      Promise.resolve(bridge?.setWidgetState?.({ uploadedTicket: ticket })).catch(() => {});
+      Promise.resolve(bridge?.setWidgetState?.({ uploadedTicket, methodTicket })).catch(() => {});
     } catch { /* The ticket still exists on the server. */ }
   }
   function boot(result) {
     const envelope = result?.mcp_tool_result ?? result?.call_tool_result ?? result;
     const upload = envelope?._meta?.upload ?? envelope?.upload;
-    if (ticket || !upload || upload.kind !== config.tool || !/^[a-f0-9]{32}$/.test(upload.ticketId)) return;
-    ticket = upload.ticketId;
-    ticketExpiry = Date.parse(upload.expiresAt);
-    if (config.documentTypes?.includes(upload.docType)) verifiedDocType = upload.docType;
+    if (ticket || !upload || upload.kind !== config.tool) return;
     if (config.manualVerification && /^[a-f0-9]{24}$/i.test(upload.topup?.walletId) &&
         Number.isFinite(upload.topup.amount) && upload.topup.amount >= 1) {
       topup = upload.topup;
       topupSummary.textContent = topup.walletName + ' · ' + formatAmount(topup.amount, 'INR');
       topupSummary.hidden = false;
+    }
+    if (upload.chooseMethod && topup && !choosingMethod) {
+      const saved = bridge?.widgetState?.methodTicket;
+      if (saved?.walletId === topup.walletId && saved.amount === topup.amount &&
+          /^[a-f0-9]{32}$/.test(saved.ticketId)) {
+        methodTicket = saved;
+        boot({ upload: { ...saved, kind: config.tool, topup, docType: 'Purchase Order' } });
+        return;
+      }
+      choosingMethod = true;
+      card.classList.add('choosing-payment');
+      const url = new URL('/dashboard/wallets', config.topupOrigin);
+      url.search = new URLSearchParams({
+        wallet: topup.walletId, addFunds: '1', payment: 'online', amount: String(topup.amount),
+      }).toString();
+      onlinePayment.href = url.href;
+      paymentMethods.hidden = false;
+      return;
+    }
+    if (!/^[a-f0-9]{32}$/.test(upload.ticketId)) return;
+    ticket = upload.ticketId;
+    ticketExpiry = Date.parse(upload.expiresAt);
+    if (config.documentTypes?.includes(upload.docType)) verifiedDocType = upload.docType;
+    if (choosingMethod) {
+      choosingMethod = false;
+      paymentMethods.hidden = true;
+      card.classList.remove('choosing-payment');
+      byId('upload-title').textContent = 'Upload Purchase Order';
+      methodTicket = { ticketId: ticket, expiresAt: upload.expiresAt, walletId: topup.walletId,
+        amount: topup.amount };
     }
     collectionId = /^[a-f0-9]{24}$/.test(upload.swagCollectionId) ? upload.swagCollectionId : undefined;
     try {
@@ -171,12 +204,37 @@ export function startUpload(config, embedded) {
       if (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost')) {
         fallback.href = url.href;
         fallbackAvailable = true;
+        if (methodTicket) {
+          url.hash = '';
+          url.searchParams.set('signIn', '1');
+          methodTicket.fallbackUrl = url.href;
+        }
       }
     } catch { /* Some hosts do not provide the browser fallback metadata. */ }
+    if (methodTicket && !bridge?.widgetState?.uploadedTicket) rememberUploadTicket(null);
     sync();
     showStatus(canChoose() || fallbackAvailable ? '' : 'File uploads are unavailable in this chat.');
     if (upload.resumeReady || (config.manualVerification && bridge?.widgetState?.uploadedTicket === ticket)) {
       void refreshUpload();
+    }
+  }
+  async function startPurchaseOrder() {
+    if (!choosingMethod || active || ticket || purchaseOrder.hidden) return;
+    active = purchaseOrder.disabled = true;
+    onlinePayment.setAttribute('aria-disabled', 'true');
+    showStatus('Preparing PDF upload…');
+    try {
+      const { walletId, amount, description } = topup;
+      const reply = await callTool('wallets_start_topup_purchase_order', { walletId, amount, description });
+      if (reply?.isError) throw new Error(reply.content?.[0]?.text || 'Couldn’t open the PDF upload.');
+      boot(reply);
+      if (!ticket) throw new Error('Couldn’t open the PDF upload.');
+    } catch (error) {
+      showStatus(error.message, 'error');
+    } finally {
+      active = purchaseOrder.disabled = false;
+      onlinePayment.removeAttribute('aria-disabled');
+      sync();
     }
   }
   function acceptedType(mime) {
@@ -810,6 +868,16 @@ export function startUpload(config, embedded) {
     if (!publish.hidden && confirmShopId) void submitSwag({ confirmPublish: true, confirmShopId });
   });
   next.addEventListener('click', () => void (config.manualVerification ? verifyAndContinue() : continueInChat()));
+  purchaseOrder?.addEventListener('click', () => void startPurchaseOrder());
+  onlinePayment?.addEventListener('click', event => {
+    if (active || !choosingMethod) {
+      event.preventDefault();
+      return;
+    }
+    purchaseOrder.hidden = true;
+    byId('choose-payment-label').hidden = true;
+    showStatus('Complete Online Payment in ShelfMerch. Your wallet changes only after finance approval.');
+  });
   documentDetails?.addEventListener('submit', event => void prepareTopupReview(event));
   for (const button of documentTypeRecovery?.querySelectorAll('button') || []) {
     button.addEventListener('click', () => void recoverDocumentType(button.value));
@@ -864,6 +932,7 @@ export function uploadWidgetConfig({ tool, statusTool, button, mime, extension, 
   return { tool, statusTool, button, mime, extension, maxMb, next,
     ...(tool === 'wallets_store_chat_document' ? {
       documentTypes: WALLET_DOCUMENT_TYPES, manualVerification: appEnv() !== 'production',
+      topupOrigin: env.CLIENT_URL || (appEnv() === 'staging' ? env.APP_URL : 'http://localhost:8080'),
     } : {}),
     ...(tool === 'wallets_store_chat_document' && appEnv() === 'staging'
       ? { directOrigin: directPdfOrigin(), pdfDiagnostic: true } : {}) };
@@ -893,6 +962,12 @@ export function uploadWidgetControls({ mime, extension, button, successTitle }, 
 </div>
  ${mime === 'application/pdf' ? `
 <p ${attribute}="topup-summary" class="upload-status" hidden></p>
+<section ${attribute}="payment-methods" class="wallet-details" hidden>
+  <h2>Top up organisation wallet</h2>
+  <p ${attribute}="choose-payment-label" class="upload-status">Choose payment method</p>
+  <button type="button" ${attribute}="choose-purchase-order" class="upload-primary">Purchase Order</button>
+  <a ${attribute}="choose-online-payment" class="upload-primary" target="_blank" rel="noopener noreferrer">Online Payment</a>
+</section>
 <section ${attribute}="document-type-recovery" class="wallet-details" hidden>
   <h2>Recover document type</h2>
   <p class="upload-status">This ticket has no saved document type. Choose the type to continue with the same PDF.</p>
@@ -927,7 +1002,7 @@ export const uploadCardStyles = `
 .upload-heading-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--upload-surface);color:var(--upload-muted)}
 .upload-heading-icon span{display:block;width:14px;height:18px;border:1.5px solid currentColor;border-radius:3px;position:relative}
 .upload-heading-icon span::after{content:"";position:absolute;left:3px;right:3px;top:6px;height:3px;border-block:1px solid currentColor}
-.upload-card.has-upload :is(header,.pdf-upload-diagnostic){display:none}
+.upload-card:is(.has-upload,.choosing-payment) :is(header,.pdf-upload-diagnostic){display:none}
 .upload-card header p{color:var(--upload-muted);margin:3px 0 0;font-size:14px;line-height:1.5}
 .upload-card button{font:inherit;cursor:pointer}
 .upload-card button:disabled{cursor:default;opacity:.65}
@@ -955,6 +1030,7 @@ export const uploadCardStyles = `
 .has-upload .upload-status[data-state="upload-complete"]{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .upload-status[data-state="error"]{color:light-dark(#a12626,#ffada7)}
 .wallet-details,.wallet-details label{display:grid;gap:8px}
+.wallet-details a.upload-primary{box-sizing:border-box;text-decoration:none}
 .wallet-details input{box-sizing:border-box;width:100%;padding:8px;border:1px solid var(--upload-border);border-radius:8px;background:var(--upload-surface);color:inherit;font:inherit}
 .wallet-details dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:0}
 .wallet-details dt{color:var(--upload-muted)}

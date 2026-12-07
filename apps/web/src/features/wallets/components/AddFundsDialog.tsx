@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { ArrowLeft, ChevronDown, Clock, CreditCard, FileText, Zap } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
+import { ArrowLeft, Clock, CreditCard, FileText, Zap } from "lucide-react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -34,31 +35,36 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
   const verifyPayment = useVerifyRazorpayPayment();
   const invalidateWorkspace = useInvalidateWorkspace();
 
-  const [step, setStep] = useState(1);
-  const [amount, setAmount] = useState(0);
+  const [params] = useSearchParams();
+  const linkedAmount = Number(params.get("amount"));
+  const onlineHandoff = params.get("addFunds") === "1" && params.get("payment") === "online" &&
+    params.get("wallet") === walletId && Number.isFinite(linkedAmount) && linkedAmount >= 1;
+  const initialStep = onlineHandoff ? 4 : 1;
+  const initialAmount = onlineHandoff ? linkedAmount : 0;
+  const [step, setStep] = useState(initialStep);
+  const [amount, setAmount] = useState(initialAmount);
   const [amountText, setAmountText] = useState("");
   const [note, setNote] = useState("");
   const [method, setMethod] = useState<PaymentMethod>("online");
-  const [docType, setDocType] = useState("Purchase Order");
   const [docNumber, setDocNumber] = useState("");
   const [uploadFile, setUploadFile] = useState<WalletUploadFile | null>(null);
   const [paying, setPaying] = useState(false);
+  const confirming = useRef(false);
 
   const busy = fund.isPending || rzpOrder.isPending || verifyPayment.isPending || paying;
 
   useEffect(() => {
     if (!open) {
-      setStep(1);
-      setAmount(0);
+      setStep(initialStep);
+      setAmount(initialAmount);
       setAmountText("");
       setNote("");
       setMethod("online");
-      setDocType("Purchase Order");
       setDocNumber("");
       setUploadFile(null);
       setPaying(false);
     }
-  }, [open]);
+  }, [open, initialStep, initialAmount]);
 
   const poBonusEligible = method === "po" && amount >= PO_BONUS_THRESHOLD;
 
@@ -115,7 +121,7 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
         amount,
         description: description || "Top-up to organization budget",
         fundingMethod: "po_upload",
-        docType,
+        docType: "Purchase Order",
         docNumber: docNumber.trim(),
         uploadFile: uploadFile?.file,
       });
@@ -136,56 +142,69 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
     setPaying(true);
     try {
       const order = await rzpOrder.mutateAsync({ walletId, amount });
+      let verification: Promise<void> | undefined;
       await openRazorpayCheckout({
         order,
         walletName,
-        onSuccess: async (response) => {
-          try {
-            await verifyPayment.mutateAsync({
+        onSuccess: (response) => {
+          verification ??= (async () => {
+            if (response.razorpay_order_id !== order.orderId) {
+              throw new Error("Payment does not match this checkout");
+            }
+            const result = await verifyPayment.mutateAsync({
               razorpay_order_id: response.razorpay_order_id,
               razorpay_payment_id: response.razorpay_payment_id,
               razorpay_signature: response.razorpay_signature,
             });
+            if (!result.verified || result.walletId !== walletId) {
+              throw new Error("Payment verification failed");
+            }
             persistFundingSuccess({
               amount,
               name: walletName,
               walletId,
               kind: "topup",
             });
-            toast.success("Payment submitted for review", {
-              description: `${inr(amount)} pending approval`,
-            });
+            if (result.pendingApproval) {
+              toast.success("Payment submitted for review", { description: `${inr(result.amount)} pending approval` });
+            } else {
+              toast.success("Payment verified");
+            }
             invalidateWorkspace();
             onOpenChange(false);
-          } catch (err) {
-            toast.error(err instanceof Error ? err.message : "Payment verification failed");
-          } finally {
-            setPaying(false);
-          }
+          })();
+          return verification;
         },
-        onDismiss: () => setPaying(false),
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Payment could not be started";
       if (message.includes("RAZORPAY_NOT_CONFIGURED") || message.includes("not configured")) {
         toast.error("Payment setup incomplete");
-      } else if (message !== "Payment cancelled") {
+      } else if (message === "Payment cancelled") {
+        toast.info("Payment cancelled");
+      } else {
         toast.error(message);
       }
+    } finally {
       setPaying(false);
     }
   }
 
   async function handleConfirm() {
-    if (method === "po") {
-      await handlePoSubmit();
-    } else {
-      await handleRazorpayPay();
+    if (confirming.current) return;
+    confirming.current = true;
+    try {
+      if (method === "po") await handlePoSubmit();
+      else await handleRazorpayPay();
+    } finally {
+      confirming.current = false;
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(value) => {
+      if (!confirming.current) onOpenChange(value);
+    }}>
       <DialogContent className="add-funds-modal">
         <div className="add-funds-inner">
           <div className="add-funds-scroll">
@@ -252,7 +271,7 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
             {step === 2 && (
               <div className="add-funds-body add-funds-step">
                 <DialogHeader className="add-funds-header">
-                  <DialogTitle>Select your payment method</DialogTitle>
+                  <DialogTitle>Choose payment method</DialogTitle>
                   <DialogDescription>
                     Choose how you want to fund <b>{walletName}</b>.
                   </DialogDescription>
@@ -273,7 +292,7 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
                         aria-hidden="true"
                       />
                       <div>
-                        <div className="add-funds-method-title">Pay online (Razorpay)</div>
+                        <div className="add-funds-method-title">Online Payment</div>
                         <div className="add-funds-method-sub">
                           UPI, cards, or net banking. Credited after finance approval.
                         </div>
@@ -294,7 +313,7 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
                         aria-hidden="true"
                       />
                       <div>
-                        <div className="add-funds-method-title">Upload Purchase Order</div>
+                        <div className="add-funds-method-title">Purchase Order</div>
                         <div className="add-funds-method-sub">
                           Submit a signed PO for finance approval. Credited once approved.
                         </div>
@@ -323,26 +342,8 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
                   <p className="add-funds-brand-card-title">Document details</p>
                   <div className="add-funds-doc-grid">
                     <div className="add-funds-field add-funds-field--tight">
-                      <label className="add-funds-lbl" htmlFor="add-funds-doctype">
-                        Document type
-                      </label>
-                      <div className="add-funds-select-wrap">
-                        <select
-                          id="add-funds-doctype"
-                          className="add-funds-inp add-funds-select"
-                          value={docType}
-                          onChange={(e) => setDocType(e.target.value)}
-                        >
-                          <option>Agreement</option>
-                          <option>Purchase Order</option>
-                          <option>Work Order</option>
-                        </select>
-                        <ChevronDown size={16} className="add-funds-select-chevron" aria-hidden />
-                      </div>
-                    </div>
-                    <div className="add-funds-field add-funds-field--tight">
                       <label className="add-funds-lbl" htmlFor="add-funds-docnum">
-                        Document number
+                        Purchase Order number
                       </label>
                       <input
                         id="add-funds-docnum"
@@ -455,7 +456,7 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
                         <div className="add-funds-detail-row">
                           <span>Document</span>
                           <b>
-                            {docType} {docNumber}
+                            Purchase Order {docNumber}
                           </b>
                         </div>
                         <div className="add-funds-detail-row">
@@ -492,7 +493,7 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
           </div>
 
           <div className="add-funds-foot">
-            {step > 1 ? (
+            {step > 1 && !onlineHandoff ? (
               <button
                 type="button"
                 className="add-funds-back"
