@@ -23,17 +23,19 @@ import { activePointsCard, advancePointsCard, claimPointsCard, newPointsConversa
 import { pointsNarration } from './pointsNarration.js';
 import { assertUniquePointsCampaignName } from './pointsSetupErrors.js';
 
-export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v20.html';
-export const POINTS_RECIPIENTS_URI = 'ui://shelfmerch/points-recipients-v5.html';
+export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v21.html';
+export const POINTS_RECIPIENTS_URI = 'ui://shelfmerch/points-recipients-v6.html';
 export const POINTS_RECIPIENTS_LEGACY_URIS = [
   'ui://shelfmerch/points-recipients-v1.html', 'ui://shelfmerch/points-recipients-v2.html',
   'ui://shelfmerch/points-recipients-v3.html', 'ui://shelfmerch/points-recipients-v4.html',
+  'ui://shelfmerch/points-recipients-v5.html',
 ];
-export const POINTS_STEP_URI = 'ui://shelfmerch/points-step-v7.html';
+export const POINTS_STEP_URI = 'ui://shelfmerch/points-step-v8.html';
 export const POINTS_STEP_LEGACY_URIS = [
   'ui://shelfmerch/points-step-v1.html', 'ui://shelfmerch/points-step-v2.html',
   'ui://shelfmerch/points-step-v3.html', 'ui://shelfmerch/points-step-v4.html',
   'ui://shelfmerch/points-step-v5.html', 'ui://shelfmerch/points-step-v6.html',
+  'ui://shelfmerch/points-step-v7.html',
 ];
 export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v1.html',
@@ -55,6 +57,7 @@ export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v17.html',
   'ui://shelfmerch/points-setup-v18.html',
   'ui://shelfmerch/points-setup-v19.html',
+  'ui://shelfmerch/points-setup-v20.html',
 ];
 export const POINTS_SETUP_SCOPE = ['campaigns:draft', 'employees:read'];
 export const POINTS_SEND_SCOPE = ['wallets:allocate', 'campaigns:send'];

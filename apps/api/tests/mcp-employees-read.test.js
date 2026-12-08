@@ -291,11 +291,11 @@ describe('employee read tools', () => {
     const uriFor = version => `ui://shelfmerch/points-setup-v${version}.html`;
     const tools = rpcBody(await mcpRequest(token, 'tools/list')).result.tools;
     const setup = tools.find(tool => tool.name === 'campaigns_open_points_setup');
-    expect(setup._meta.ui.resourceUri).toBe(uriFor(20));
-    expect(setup._meta['openai/outputTemplate']).toBe(uriFor(20));
+    expect(setup._meta.ui.resourceUri).toBe(uriFor(21));
+    expect(setup._meta['openai/outputTemplate']).toBe(uriFor(21));
     expect(setup._meta['openai/widgetAccessible']).toBe(true);
     const resources = rpcBody(await mcpRequest(token, 'resources/list')).result.resources;
-    const uris = [20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(uriFor);
+    const uris = [21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(uriFor);
     expect(resources.map(resource => resource.uri)).toEqual(expect.arrayContaining(uris));
     const html = [];
     for (const uri of uris) {

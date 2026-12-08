@@ -196,21 +196,32 @@ function startPointsSetup(directOrigin, icons) {
       : await rpc('tools/call', { name, arguments: args });
     return unwrap(response);
   }
+  function actionFailure(result) {
+    const candidates = [result?.structuredContent, result?._meta?.setupResult];
+    for (const details of candidates) {
+      if (details && details.success === false) return details;
+    }
+    if (result?.isError) return result.structuredContent || {};
+    return null;
+  }
   async function tool(name, args) {
     const result = await callTool(name, args);
-    if (result?.isError) {
-      const details = result.structuredContent || {};
-      const error = new Error(result.content?.[0]?.text || 'ShelfMerch could not complete this step.');
+    const details = actionFailure(result);
+    if (details) {
+      const error = new Error(details.message || result.content?.[0]?.text || 'ShelfMerch could not complete this step.');
       error.code = details.code;
       error.campaignName = details.campaignName;
       error.campaignStatus = details.campaignStatus;
       error.canContinue = details.canContinue === true;
       error.recoveryActions = Array.isArray(details.recoveryActions) ? details.recoveryActions : [];
+      error.recoverable = details.recoverable === true || result?.isError !== true;
       throw error;
     }
     const payload = result?._meta?.setupResult ?? (args.action === 'configure' || args.action === 'renameCampaign'
       ? result?.structuredContent : undefined);
-    if (!payload) throw new Error('ChatGPT did not return the ShelfMerch response. Reopen the setup to check your progress.');
+    if (!payload || payload.success === false) {
+      throw new Error('ChatGPT did not return the ShelfMerch response. Reopen the setup to check your progress.');
+    }
     return payload;
   }
   async function action(action, args = {}) {

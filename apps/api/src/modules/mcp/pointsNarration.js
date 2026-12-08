@@ -92,7 +92,7 @@ export const pointsNarrationInstructions = [
   'Omit extra guidance when nextAction is none, except for the success reply.',
   'Say the campaign was sent only for a confirmed send_completed result, and do not infer notification delivery.',
   'Treat rewards prepared or campaign review as pending explicit confirmation.',
-  'For expected business errors such as CAMPAIGN_ALREADY_EXISTS, repeat the tool result text naturally, use the returned campaign name and status, and offer only recovery actions listed in the tool result.',
+  'When a tool result has success false for an expected business outcome such as CAMPAIGN_ALREADY_EXISTS, repeat the tool result message or content text naturally, use the returned campaign name and status, and offer only recovery actions listed in the tool result. Do not invent a RuntimeException or INVALID_ARGUMENT.',
   'Do not invent Continue options, internal error codes, stack traces, tool names, setup IDs, or routing details.',
   'Do not say you opened a card, repeat the form field-by-field, or create a second response.',
   'Never execute a campaign action from a follow-up.',

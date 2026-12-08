@@ -32,6 +32,29 @@ const EXPECTED_SETUP_ERRORS = {
   CAMPAIGN_ALREADY_EXISTS: 'A campaign with this name already exists. Choose a different name to continue this setup.',
 };
 
+/** Expected business outcomes the widget can recover from without marking the MCP tool as failed. */
+export const RECOVERABLE_POINTS_SETUP_ERRORS = new Set([
+  'CAMPAIGN_ALREADY_EXISTS',
+  'VALIDATION',
+  'NO_RECIPIENTS',
+  'INSUFFICIENT_FUNDS',
+  'INSUFFICIENT_ENTITY_BUDGET',
+  'BUDGET_TOO_LOW',
+  'CONFIRMATION_EXPIRED',
+  'CONFIRMATION_INVALID',
+  'CONFIRMATION_REUSED',
+  'CONFIRMATION_STALE',
+  'UPLOAD_EXPIRED',
+  'INVALID_FILE',
+  'RECIPIENT_DUPLICATE',
+]);
+
+export function isRecoverablePointsSetupError(error) {
+  return error instanceof ApiError
+    && error.status < 500
+    && RECOVERABLE_POINTS_SETUP_ERRORS.has(error.code);
+}
+
 function normalizedCampaignName(value) {
   return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
@@ -128,10 +151,9 @@ function parseLegacyCampaignExistsMessage(message) {
   return match ? { name: match[1], status: match[2] } : {};
 }
 
-export function pointsSetupErrorPayload(error, fallback) {
-  const text = pointsSetupError(error, fallback);
-  const details = error?.code === 'CAMPAIGN_ALREADY_EXISTS'
-    ? {
+function pointsSetupFailureDetails(error) {
+  if (error?.code === 'CAMPAIGN_ALREADY_EXISTS') {
+    return {
       ...campaignAlreadyExistsDetails({
         name: error.details?.campaignName,
         status: error.details?.campaignStatus,
@@ -139,11 +161,30 @@ export function pointsSetupErrorPayload(error, fallback) {
         ...(error.details?.campaignName ? {} : parseLegacyCampaignExistsMessage(error.message)),
       }, { canContinue: error.details?.canContinue === true }),
       ...(error.details || {}),
-    }
-    : {
-      code: error instanceof ApiError && error.code ? error.code : 'POINTS_SETUP_ACTION_FAILED',
-      ...(error?.details && typeof error.details === 'object' ? error.details : {}),
     };
+  }
+  return {
+    code: error instanceof ApiError && error.code ? error.code : 'POINTS_SETUP_ACTION_FAILED',
+    ...(error?.details && typeof error.details === 'object' ? error.details : {}),
+  };
+}
+
+export function pointsSetupErrorPayload(error, fallback) {
+  const text = pointsSetupError(error, fallback);
+  const details = pointsSetupFailureDetails(error);
+  if (isRecoverablePointsSetupError(error)) {
+    const outcome = {
+      success: false,
+      recoverable: true,
+      message: text,
+      ...details,
+    };
+    return {
+      structuredContent: outcome,
+      _meta: { setupResult: outcome },
+      content: [{ type: 'text', text }],
+    };
+  }
   return {
     isError: true,
     structuredContent: details,

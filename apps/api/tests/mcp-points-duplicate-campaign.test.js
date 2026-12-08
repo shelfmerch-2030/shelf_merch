@@ -46,7 +46,7 @@ describe('Send Points duplicate campaign handling', () => {
   afterEach(() => { env.EMBEDDED_COPILOT_WRITE_SEND_POINTS = previousFlag; });
   afterAll(disconnectTestDb);
 
-  it('turns CAMPAIGN_ALREADY_EXISTS into a friendly MCP payload without raw exception text', () => {
+  it('turns CAMPAIGN_ALREADY_EXISTS into a recoverable MCP outcome without isError', () => {
     const error = new ApiError(409, 'legacy', 'CAMPAIGN_ALREADY_EXISTS', {
       campaignName: 'nnnewww yyeeeaaar 2027',
       campaignStatus: 'redemption_open',
@@ -54,24 +54,28 @@ describe('Send Points duplicate campaign handling', () => {
       recoveryActions: ['choose_different_name'],
     });
     const payload = pointsSetupErrorPayload(error);
-    expect(payload.isError).toBe(true);
+    expect(payload.isError).not.toBe(true);
     expect(payload.content[0].text).toBe(
       'A campaign with this name already exists and is open for redemption. Choose a different name to continue this setup.',
     );
-    expect(payload.content[0].text).not.toMatch(/INVALID_ARGUMENT|RuntimeException|CAMPAIGN_ALREADY_EXISTS/);
+    expect(payload.content[0].text).not.toMatch(/INVALID_ARGUMENT|RuntimeException/);
     expect(payload.structuredContent).toMatchObject({
+      success: false,
+      recoverable: true,
+      message: payload.content[0].text,
       code: 'CAMPAIGN_ALREADY_EXISTS',
       campaignName: 'nnnewww yyeeeaaar 2027',
       campaignStatus: 'redemption_open',
       canContinue: false,
       recoveryActions: ['choose_different_name'],
     });
+    expect(payload._meta.setupResult).toEqual(payload.structuredContent);
     expect(canContinueExistingCampaignFromSetup('redemption_open')).toBe(false);
     expect(campaignAlreadyExistsMessage({ name: 'Holiday', status: 'approved' }, { canContinue: true }))
       .toContain('You can continue with the existing campaign or choose a different name.');
   });
 
-  it('maps other expected Send Points errors to friendly copy', () => {
+  it('maps other expected Send Points errors to friendly copy and keeps unexpected failures as MCP errors', () => {
     expect(pointsSetupError(new ApiError(422, 'raw', 'INSUFFICIENT_FUNDS')))
       .toBe('The selected wallet does not have enough available budget for this send.');
     expect(pointsSetupError(new ApiError(422, 'Select at least one recipient.', 'VALIDATION')))
@@ -81,6 +85,18 @@ describe('Send Points duplicate campaign handling', () => {
     expect(pointsSetupError(new ApiError(410, 'gone', 'UPLOAD_EXPIRED')))
       .toBe('The spreadsheet upload expired. Upload the file again.');
     expect(pointsSetupError(new Error('boom'))).toMatch(/could not complete this step/i);
+    const validation = pointsSetupErrorPayload(new ApiError(422, 'Enter a campaign name.', 'VALIDATION'));
+    expect(validation.isError).not.toBe(true);
+    expect(validation.structuredContent).toMatchObject({
+      success: false, recoverable: true, code: 'VALIDATION', message: 'Enter a campaign name.',
+    });
+    const unexpected = pointsSetupErrorPayload(new Error('database exploded'));
+    expect(unexpected.isError).toBe(true);
+    expect(unexpected.structuredContent).toMatchObject({ code: 'POINTS_SETUP_ACTION_FAILED' });
+    expect(unexpected.content[0].text).toMatch(/could not complete this step/i);
+    const stale = pointsSetupErrorPayload(new ApiError(409, 'stale', 'STALE_CARD'));
+    expect(stale.isError).toBe(true);
+    expect(stale.structuredContent).toMatchObject({ code: 'STALE_CARD' });
   });
 
   it.each(['redemption_open', 'approved', 'draft', 'launched'])(
@@ -164,16 +180,20 @@ describe('Send Points duplicate campaign handling', () => {
     const callTool = vi.fn(async (_tool, { action }) => {
       if (action === 'wallets') return { _meta: { setupResult: { wallets: [{ id: 'wallet', name: 'Org', currency: 'INR' }] } } };
       if (action === 'reviewSend') {
+        const outcome = {
+          success: false,
+          recoverable: true,
+          message: 'A campaign with this name already exists and is open for redemption. Choose a different name to continue this setup.',
+          code: 'CAMPAIGN_ALREADY_EXISTS',
+          campaignName: 'nnnewww yyeeeaaar 2027',
+          campaignStatus: 'redemption_open',
+          canContinue: false,
+          recoveryActions: ['choose_different_name'],
+        };
         return {
-          isError: true,
-          structuredContent: {
-            code: 'CAMPAIGN_ALREADY_EXISTS',
-            campaignName: 'nnnewww yyeeeaaar 2027',
-            campaignStatus: 'redemption_open',
-            canContinue: false,
-            recoveryActions: ['choose_different_name'],
-          },
-          content: [{ type: 'text', text: 'A campaign with this name already exists and is open for redemption. Choose a different name to continue this setup.' }],
+          structuredContent: outcome,
+          _meta: { setupResult: outcome },
+          content: [{ type: 'text', text: outcome.message }],
         };
       }
       if (action === 'renameCampaign') {
@@ -204,15 +224,20 @@ describe('Send Points duplicate campaign handling', () => {
       by('amount').dispatchEvent(new window.Event('input', { bubbles: true }));
       by('allocation-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
       await vi.waitFor(() => expect(by('status').textContent).toContain('open for redemption'));
-      expect(by('status').textContent).not.toMatch(/INVALID_ARGUMENT|RuntimeException/);
+      expect(by('status').textContent).not.toMatch(/INVALID_ARGUMENT|RuntimeException|isError/);
       expect(by('name-recovery').hidden).toBe(false);
       expect(by('allocation').hidden).toBe(false);
+      expect(by('review').hidden).toBe(true);
+      expect(callTool.mock.calls.filter(([, args]) => args.action === 'reviewSend')).toHaveLength(1);
+      expect(callTool.mock.calls.some(([, args]) => args.action === 'send')).toBe(false);
       const input = by('name-recovery').querySelector('input');
       input.value = 'Fresh Year 2027';
       by('name-recovery').querySelector('button').click();
       await vi.waitFor(() => expect(by('status').textContent).toContain('Campaign name updated'));
       expect(callTool.mock.calls.some(([, args]) => args.action === 'renameCampaign' && args.name === 'Fresh Year 2027')).toBe(true);
       expect(by('name-recovery').hidden).toBe(true);
+      expect(by('allocation').hidden).toBe(false);
+      expect(by('review').hidden).toBe(true);
     } finally {
       await window.happyDOM.abort();
     }

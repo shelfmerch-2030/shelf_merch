@@ -602,7 +602,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
     }
     server.registerTool('campaigns_points_setup_action', {
       title: 'Update Send Points setup',
-      description: 'Applies actions initiated in the Send Points setup card. Save employee records and send campaigns only after confirmation in the card.',
+      description: 'Applies actions initiated in the Send Points setup card. Save employee records and send campaigns only after confirmation in the card. Recoverable business outcomes such as a duplicate campaign name return success=false with a friendly message instead of an MCP tool error.',
       inputSchema: pointsSetupActionSchema,
       scopeChallenge: context => {
         const action = context.request.params?.arguments?.action;
