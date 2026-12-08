@@ -16,6 +16,11 @@ const schema = new mongoose.Schema({
   name: { type: String, default: '' },
   shopId: { type: String, default: '' },
   currency: { type: String, default: '' },
+  conversational: { type: Boolean, default: false },
+  setupCompletion: {
+    type: new mongoose.Schema({ name: String, storeName: String, currency: String, recipientsEditKey: String }, { _id: false }),
+    default: null,
+  },
   recipientIds: { type: [String], default: [] },
   employeeReview: { type: mongoose.Schema.Types.Mixed, default: null },
   spreadsheetUpload: { type: spreadsheetUpload, default: null },

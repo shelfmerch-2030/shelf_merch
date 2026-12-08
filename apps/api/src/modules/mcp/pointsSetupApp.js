@@ -351,6 +351,7 @@ function startPointsSetup(directOrigin, icons) {
     const envelope = unwrap(result);
     const data = envelope?._meta?.setup ?? envelope?.setup;
     const outputId = envelope?.structuredContent?.setupId ?? toolOutput?.setupId;
+    if (setup?.card === 'setup') return;
     if (!data?.setupId || (outputId && outputId !== data.setupId) ||
         data.setupId === setup?.setupId || replacedSetupIds.has(data.setupId)) return;
     // Outside Step 1, require the host to corroborate a replacement setup
@@ -362,6 +363,10 @@ function startPointsSetup(directOrigin, icons) {
     }
     if (setup) replacedSetupIds.add(setup.setupId);
     setup = data;
+    if (data.card === 'setup' && data.completion) {
+      showCompletedSetup(data.completion);
+      return;
+    }
     page = data.page;
     for (const id of ['search', 'department', 'amount']) by(id).value = '';
     for (const id of ['entries', 'manual-review', 'hris-content', 'employees', 'send-preview']) {
@@ -398,12 +403,54 @@ function startPointsSetup(directOrigin, icons) {
     }
     by('no-stores').hidden = !!data.shops.length;
     by('configure-continue').disabled = !data.shops.length;
+    by('setup-form').hidden = data.card === 'setup';
     by('store').onchange();
-    if (data.sendReview?.preview) {
+    if (data.card === 'setup') {
+      screen('configuration');
+      void safe(restoreSetupCard)();
+    } else if (data.sendReview?.preview) {
       by('amount').value = data.amount;
       displaySendReview(data.sendReview);
     } else if (data.name && data.shopId) onboarding();
     else screen('configuration');
+  }
+  function showCompletedSetup(completion) {
+    setup.completion = completion;
+    by('setup-form').hidden = true;
+    for (const input of by('setup-form').elements) input.disabled = true;
+    by('restart-setup').hidden = true;
+    by('restart-setup').disabled = true;
+    by('setup-complete').replaceChildren(summaryRows([
+      ['Campaign', completion.name], ['Store', completion.storeName],
+      ['Rewards', completion.currency === 'points' ? 'Points' : 'INR Credits'],
+    ]));
+    by('setup-complete').hidden = false;
+    by('setup-title').textContent = 'Send Points setup complete';
+    by('status').textContent = '';
+    screen('configuration');
+    by('setup-title').tabIndex = -1;
+    by('setup-title').focus({ preventScroll: true });
+  }
+  async function restoreSetupCard() {
+    by('status').textContent = 'Checking setup…';
+    const { completion } = await action('setupStatus');
+    if (completion) showCompletedSetup(completion);
+    else {
+      by('setup-form').hidden = false;
+      by('status').textContent = '';
+    }
+  }
+  async function openRecipientsInChat() {
+    const prompt = 'Continue my Send Points setup. Open the Add campaign recipients card using campaigns_open_points_recipients with setupId ' +
+      setup.setupId + '. Show the card once.';
+    try {
+      const response = typeof bridge?.sendFollowUpMessage === 'function'
+        ? await withTimeout(bridge.sendFollowUpMessage({ prompt, scrollToBottom: true }), 8000)
+        : await withTimeout(rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }), 8000);
+      if (response?.isError) throw new Error('Host rejected follow-up.');
+    } catch {
+      by('status').textContent = 'Setup saved. Ask ChatGPT to open the recipients card for this Send Points setup.';
+    }
   }
   const selectedStore = () => by('store').querySelector('input:checked');
   by('store').onchange = () => {
@@ -417,12 +464,19 @@ function startPointsSetup(directOrigin, icons) {
   };
   by('setup-form').onsubmit = event => {
     event.preventDefault();
+    if (by('setup-form').hidden || by('configure-continue').disabled) return;
     void safe(async () => {
       try {
         Object.assign(setup, await action('configure', {
           name: by('name').value.trim(), shopId: selectedStore()?.value, acknowledgeCredits: by('acknowledge').checked,
+          ...(setup.card === 'recipients' && { recipientsEditKey: setup.recipientsEditKey }),
         }));
       } catch (error) {
+        if (setup.card === 'setup' && error.code === 'SETUP_COMPLETED') {
+          by('setup-form').hidden = true;
+          await restoreSetupCard();
+          return;
+        }
         if (error.code === 'ACTOR_INACTIVE' || error.code === 'FORBIDDEN') {
           by('status').textContent = 'Reconnect to ShelfMerch as a company admin in this setup’s workspace, then try again.';
           return;
@@ -430,8 +484,14 @@ function startPointsSetup(directOrigin, icons) {
         if (error.code !== 'NOT_FOUND' &&
             !/^(?:INVALID_ARGUMENT:\s*)?This campaign setup is unavailable or expired\.$/.test(error.message)) throw error;
         by('configure-continue').disabled = true;
-        by('restart-setup').hidden = false;
-        by('status').textContent = 'This setup is no longer available. Start a new setup in your connected workspace.';
+        by('restart-setup').hidden = setup.card === 'setup';
+        by('status').textContent = setup.card === 'setup' ? 'This setup is no longer available. Ask ChatGPT to open a new Send Points setup.'
+          : 'This setup is no longer available. Start a new setup in your connected workspace.';
+        return;
+      }
+      if (setup.card === 'setup') {
+        showCompletedSetup(setup.completion);
+        await openRecipientsInChat();
         return;
       }
       selected = new Set(setup.recipientIds);
@@ -1052,13 +1112,14 @@ ${pointsSetupStyles}
 </style>
 <body class="sm-widget">
 <section id="configuration" class="sm-card" hidden>
-  ${heading('store', 'Set up Send Points')}
+  <header class="card-heading">${icons.store}<h2 id="setup-title" class="sm-title">Set up Send Points</h2></header>
   <form id="setup-form" class="stack">
     <fieldset class="store-options"><legend>Select a store</legend><div id="store"></div><p id="no-stores" hidden>No live stores are available.</p></fieldset>
     <label class="field sm-section" for="name">Campaign name<input id="name" placeholder="Enter a campaign name" maxlength="160" required></label>
     <label id="currency-note" class="inline-choice" hidden><input id="acknowledge" type="checkbox"> This store sends INR Credits. Continue with INR Credits.</label>
     <button class="sm-primary" id="configure-continue">Continue</button>
   </form>
+  <div id="setup-complete" hidden></div>
   <button type="button" id="restart-setup" hidden>Start a new setup</button>
 </section>
 <section id="onboarding" class="sm-card" hidden>

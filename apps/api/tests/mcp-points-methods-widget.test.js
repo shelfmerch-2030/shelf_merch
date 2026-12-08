@@ -65,7 +65,7 @@ it('uploads the native file to private S3 then displays the verified preview wit
   const fetch = vi.fn(async () => ({ ok: true }));
   const view = mountDirect(callTool, fetch);
   try {
-    expect(view.resource.uri).toMatch(/points-setup-v12\.html$/);
+    expect(view.resource.uri).toMatch(/points-setup-v13\.html$/);
     expect(view.resource._meta.ui.csp.connectDomains).toEqual([directOrigin]);
     expect(callTool).not.toHaveBeenCalled();
     await Promise.resolve();

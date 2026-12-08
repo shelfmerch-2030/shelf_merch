@@ -4,7 +4,7 @@ import * as XLSX from 'xlsx';
 import { Contact } from '../src/modules/contacts/contact.model.js';
 import { env } from '../src/config/env.js';
 import { McpPointsSetup } from '../src/modules/mcp/mcpPointsSetup.model.js';
-import { openPointsSetup, pointsSetupAction, pointsSetupFile } from '../src/modules/mcp/pointsSetup.js';
+import { openPointsSetup, POINTS_RECIPIENTS_URI, pointsSetupAction, pointsSetupFile } from '../src/modules/mcp/pointsSetup.js';
 import { readPointsSetupApp } from '../src/modules/mcp/pointsSetupApp.js';
 import { connectTestDb, disconnectTestDb, clearTestDb } from './setup.js';
 import { makeTenant, makeUser, makeFundedWallet, makeShop } from './helpers.js';
@@ -23,6 +23,104 @@ describe('MCP Send Points employee onboarding', () => {
   beforeAll(connectTestDb);
   beforeEach(clearTestDb);
   afterAll(disconnectTestDb);
+
+  it('allows one initial setup submission, keeps its summary immutable, and still supports editing from recipients', async () => {
+    const { ctx, tenant } = await company();
+    const other = await company();
+    const shop = await makeShop(tenant, { name: 'Rewards store', currencyMode: 'points' });
+    const { setupId } = await openPointsSetup(ctx, {}, { conversational: true });
+    const args = { setupId, action: 'configure', name: 'First campaign', shopId: String(shop._id) };
+    const status = () => pointsSetupAction(ctx, { setupId, action: 'setupStatus' });
+    const next = (caller = ctx) => openPointsSetup(caller, { setupId }, { recipients: true });
+    await expect(next()).rejects.toMatchObject({ code: 'SETUP_INCOMPLETE' });
+    expect(await status()).toEqual({ completion: null });
+    const [a, b] = await Promise.allSettled([pointsSetupAction(ctx, args), pointsSetupAction(ctx, args)]);
+    const results = [a, b];
+    const completion = { name: args.name, storeName: shop.name, currency: 'points' };
+    expect(results.filter(entry => entry.status === 'fulfilled').map(entry => entry.value.completion)).toEqual([completion]);
+    expect(results.find(entry => entry.status === 'rejected')?.reason).toMatchObject({ code: 'SETUP_COMPLETED' });
+    await expect(next(other.ctx)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(pointsSetupAction(other.ctx, { setupId, action: 'setupStatus' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const recipients = await next();
+    expect(recipients).toMatchObject({ setupId, card: 'recipients', recipientsEditKey: expect.any(String) });
+    await expect(pointsSetupAction(ctx, { ...args, name: 'Stale edit' })).rejects.toMatchObject({ code: 'SETUP_COMPLETED' });
+    await pointsSetupAction(ctx, { ...args, name: 'Edited from recipients', recipientsEditKey: recipients.recipientsEditKey });
+    expect(await next()).toMatchObject({ name: 'Edited from recipients' });
+    expect(await status()).toEqual({ completion });
+    expect(await openPointsSetup(ctx, { setupId })).toMatchObject({ card: 'setup', completion });
+    expect(await Campaign.countDocuments({ tenantId: tenant._id })).toBe(0);
+  });
+
+  it.each(['host bridge', 'MCP message', 'rejected bridge'])('locks the setup after one %s handoff and renders recipients in a separate widget', async transport => {
+    const { ctx, tenant } = await company();
+    const shop = await makeShop(tenant, { name: 'Rewards store', currencyMode: 'inr' });
+    await Contact.create({ tenantId: tenant._id, name: 'Ada Doe', email: 'ada@example.com' });
+    const original = await openPointsSetup(ctx, {}, { conversational: true });
+    const usesBridge = transport !== 'MCP message';
+    const followUp = vi.fn(async () => {
+      if (transport === 'rejected bridge') throw new Error('Host rejected');
+      return {};
+    });
+    const postMessage = vi.fn();
+    const callTool = vi.fn(async (_tool, args) => {
+      const result = await pointsSetupAction(ctx, args);
+      return { ...(args.action === 'configure' && { structuredContent: result }), _meta: { setupResult: result }, content: [] };
+    });
+    const windows = [];
+    function mount(setup, uri) {
+      const window = new Window({ url: 'https://widget.example.test' });
+      windows.push(window);
+      const parent = { postMessage(message) {
+        if (message.method === 'ui/message') postMessage(message);
+        queueMicrotask(() => window.dispatchEvent(new window.MessageEvent('message', {
+          source: parent, data: { id: message.id, jsonrpc: '2.0', result: {} },
+        })));
+      } };
+      Object.defineProperty(window, 'parent', { value: parent });
+      window.openai = { toolResponseMetadata: { setup }, callTool,
+        ...(usesBridge && { sendFollowUpMessage: followUp }) };
+      window.document.write(readPointsSetupApp(uri).contents[0].text);
+      window.eval(window.document.querySelector('script').textContent);
+      return id => window.document.getElementById(id);
+    }
+    try {
+      const by = mount(original);
+      await vi.waitFor(() => expect(by('setup-form').hidden).toBe(false));
+      by('store').querySelector('input').checked = true;
+      by('store').dispatchEvent(new windows[0].Event('change'));
+      by('acknowledge').checked = true;
+      by('name').value = 'December rewards';
+      by('configure-continue').click();
+      by('configure-continue').click();
+      await vi.waitFor(() => expect(by('setup-complete').hidden).toBe(false));
+      expect(by('setup-complete').textContent).toContain('CampaignDecember rewardsStoreRewards storeRewardsINR Credits');
+      expect(by('configure-continue').disabled).toBe(true);
+      expect(by('onboarding').hidden).toBe(true);
+      expect(followUp.mock.calls.length + postMessage.mock.calls.length).toBe(1);
+      expect(JSON.stringify((usesBridge ? followUp : postMessage).mock.calls)).toContain('campaigns_open_points_recipients');
+      if (transport === 'rejected bridge') {
+        await vi.waitFor(() => expect(by('status').textContent).toContain('Setup saved. Ask ChatGPT'));
+      }
+
+      const refreshed = mount(original);
+      const reopened = mount(await openPointsSetup(ctx, { setupId: original.setupId }));
+      await vi.waitFor(() => expect(refreshed('setup-complete').hidden).toBe(false));
+      for (const previous of [refreshed, reopened]) {
+        expect(previous('setup-form').hidden).toBe(true);
+        expect(previous('configure-continue').disabled).toBe(true);
+        previous('configure-continue').click();
+      }
+      const recipients = mount(await openPointsSetup(ctx, { setupId: original.setupId }, { recipients: true }), POINTS_RECIPIENTS_URI);
+      expect(recipients('onboarding').hidden).toBe(false);
+      recipients('options').querySelector('button').click();
+      expect(recipients('employees').textContent).toContain('Ada Doe');
+      expect(by('onboarding').hidden).toBe(true);
+      expect(callTool.mock.calls.filter(([, args]) => args.action === 'configure')).toHaveLength(1);
+      expect(followUp.mock.calls.length + postMessage.mock.calls.length).toBe(1);
+    } finally {
+      await Promise.all(windows.map(window => window.happyDOM.abort()));
+    }
+  });
 
   it.each([
     ['uploadFile', 'rejected', 'NotReadableError'],

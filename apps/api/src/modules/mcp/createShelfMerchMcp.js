@@ -479,7 +479,9 @@ import { readChatUploadApp, uploadAppResourceMeta, uploadAppResult, uploadAppToo
 import { beginDirectPdf, beginDirectPdfSchema, directPdfOrigin, finishDirectPdf, finishDirectPdfSchema } from './walletsDirectUpload.js';
 import { z } from 'zod';
 import { ApiError } from '../../utils/errors.js';
-import { POINTS_SETUP_URI, POINTS_SETUP_LEGACY_URIS, POINTS_SETUP_SCOPE, POINTS_SEND_SCOPE, openPointsSetup, pointsSetupAction, pointsSetupActionSchema, pointsSetupFile, pointsSetupFileSchema, pointsSetupOpenSchema } from './pointsSetup.js';
+import { POINTS_RECIPIENTS_URI, POINTS_SETUP_URI, POINTS_SETUP_LEGACY_URIS, POINTS_SETUP_SCOPE, POINTS_SEND_SCOPE,
+  openPointsSetup, pointsRecipientsOpenSchema, pointsSetupAction, pointsSetupActionSchema, pointsSetupFile,
+  pointsSetupFileSchema, pointsSetupOpenSchema } from './pointsSetup.js';
 import { readPointsSetupApp } from './pointsSetupApp.js';
 import { beginPointsUpload, beginPointsUploadSchema, directPointsUploadOrigin, finishPointsUpload, finishPointsUploadSchema,
   POINTS_IMPORT_SCOPES } from './pointsDirectUpload.js';
@@ -526,9 +528,12 @@ export const shelfMerchMcpHandler = createMcpHandler(
         scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
       }, async () => readPointsSetupApp(uri));
     }
+    const conversationalPoints = appEnv() !== 'production';
     server.registerTool('campaigns_open_points_setup', {
       title: 'Set up Send Points',
-      description: 'Open the interactive Send Points setup for company administrators. Choose the store and campaign name, then onboard or select employees. If this conversation already has a setupId, pass it to resume. Opening the card does not create a campaign.',
+      description: conversationalPoints
+        ? 'Open Send Points setup for company administrators to choose the store and campaign name. Pass an existing setupId to reopen its setup card. To continue a completed conversational setup, use campaigns_open_points_recipients. Opening setup does not create a campaign.'
+        : 'Open the interactive Send Points setup for company administrators. Choose the store and campaign name, then onboard or select employees. If this conversation already has a setupId, pass it to resume. Opening the card does not create a campaign.',
       scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE), inputSchema: pointsSetupOpenSchema,
       outputSchema: z.object({ setupId: z.string() }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -536,13 +541,34 @@ export const shelfMerchMcpHandler = createMcpHandler(
         securitySchemes: [{ type: 'oauth2', scopes: POINTS_SETUP_SCOPE }] },
     }, async (args, ctx) => {
       try {
-        const setup = await openPointsSetup(ctx, args);
+        const setup = await openPointsSetup(ctx, args, { conversational: conversationalPoints });
         return { structuredContent: { setupId: setup.setupId }, _meta: { setup },
           content: [{ type: 'text', text: 'Continue in the Send Points setup card.' }] };
       } catch (error) {
         return { isError: true, content: [{ type: 'text', text: error instanceof ApiError ? error.message : 'Could not open Send Points.' }] };
       }
     });
+    if (conversationalPoints) {
+      server.registerResource('points_recipients', POINTS_RECIPIENTS_URI, {
+        title: 'Add campaign recipients', mimeType: CATALOG_PRODUCT_CARD_MIME, scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
+      }, async () => readPointsSetupApp(POINTS_RECIPIENTS_URI));
+      server.registerTool('campaigns_open_points_recipients', {
+        title: 'Add campaign recipients',
+        description: 'Render the recipient card for an existing completed Send Points setup. Call once when the widget asks to open recipients with a setupId, or when the user asks to resume its recipient step. Use the given setupId. The card guides the user. Avoid repeating its instructions. This tool only renders the card and does not send points.',
+        scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE), inputSchema: pointsRecipientsOpenSchema,
+        outputSchema: z.object({ setupId: z.string() }),
+        annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+        _meta: { ...uploadAppToolMeta({ uri: POINTS_RECIPIENTS_URI }), securitySchemes: [{ type: 'oauth2', scopes: POINTS_SETUP_SCOPE }] },
+      }, async (args, ctx) => {
+        try {
+          const setup = await openPointsSetup(ctx, args, { recipients: true });
+          return { structuredContent: { setupId: setup.setupId }, _meta: { setup }, content: [] };
+        } catch (error) {
+          return { isError: true, content: [{ type: 'text', text: error instanceof ApiError && error.status < 500
+            ? error.message : 'Could not open campaign recipients.' }] };
+        }
+      });
+    }
     server.registerTool('campaigns_points_setup_action', {
       title: 'Update Send Points setup',
       description: 'Applies actions initiated in the Send Points setup card. Save employee records and send campaigns only after confirmation in the card.',
