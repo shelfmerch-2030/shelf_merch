@@ -357,7 +357,7 @@ export function startUpload(config, embedded) {
     if (config.documentTypes?.includes(docType)) verifiedDocType = docType;
     const expiresAt = Date.parse(result.structuredContent.expiresAt);
     if (Number.isFinite(expiresAt)) ticketExpiry = expiresAt;
-    if (config.manualVerification) return;
+    if (config.manualVerification || embedded?.deferContinue) return;
     publishUploadContext();
     void continueInChat();
   }

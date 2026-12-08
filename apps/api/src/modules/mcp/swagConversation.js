@@ -79,7 +79,8 @@ export function advanceSwagCard(row, step, summary) {
 export function refreshSwagHandoff(row, completedCardId) {
   const previous = row.conversation.cards.at(-2);
   const current = activeSwagCard(row);
-  if (previous?.id !== completedCardId || current.opened || !['categories', 'products'].includes(current.step)) return false;
+  if (previous?.id !== completedCardId || current.opened
+    || !['categories', 'products', 'artwork', 'customize', 'review'].includes(current.step)) return false;
   if (current.referenceExpiresAt > new Date()) return false;
   current.reference = 'sc_' + randomBytes(24).toString('hex');
   current.referenceExpiresAt = new Date(Date.now() + HANDOFF_MS);

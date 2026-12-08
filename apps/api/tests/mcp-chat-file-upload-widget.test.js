@@ -105,7 +105,9 @@ describe('MCP file upload UI', () => {
       expect(resource._meta.ui.csp.connectDomains).toBeUndefined();
       view.document.write(resource.text);
       const script = view.document.querySelector('script').textContent;
-      const diagnostic = script.slice(0, script.indexOf('(function startUpload'));
+      const uploadStart = script.indexOf('(function startUpload');
+      const originPos = script.indexOf("getElementById('pdf-runtime-origin')");
+      const diagnostic = script.slice(script.lastIndexOf('(() => {', originPos), uploadStart);
       const output = view.document.getElementById('pdf-runtime-origin');
       view.eval(diagnostic);
       expect(output.textContent).toBe('https://widget.example.test');

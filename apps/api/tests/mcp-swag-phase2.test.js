@@ -228,7 +228,8 @@ describe('conversational swag collection cards', () => {
     await waitFor(() => reopened.by('done').textContent.includes('Starter kit'));
     expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'draft', shopId: null })).toBe(1);
     expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'ready' })).toBe(0);
-    expect(reopened.messages).toEqual([]);
+    await waitFor(() => reopened.messages.includes('Continue to artwork upload.'));
+    expect(reopened.contexts.at(-1)).toMatchObject({ step: 'artwork' });
     const completedPicker = await mount(SWAG_PICKER_URI, openedPicker);
     await waitFor(() => completedPicker.by('picker').classList.contains('swag-completed'));
     expect(completedPicker.by('confirm').hidden).toBe(true);

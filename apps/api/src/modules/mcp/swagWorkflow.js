@@ -221,15 +221,23 @@ function missingFor(step, collection) {
   return [];
 }
 
-function presentProducts(collection) {
-  return (collection?.productRefs || []).map((ref) => ({
-    catalogProductId: String(ref.catalogProductId || ''),
-    name: ref.name || '',
-    mockupUrl: ref.mockupUrl?.startsWith('/uploads/')
-      ? new URL(ref.mockupUrl, catalogSiteOrigin()).href
-      : ref.mockupUrl || '',
-    designed: refDesigned(ref),
-  }));
+function absoluteAssetUrl(url) {
+  if (!url) return '';
+  return String(url).startsWith('/uploads/') ? new URL(url, catalogSiteOrigin()).href : String(url);
+}
+
+function presentProducts(collection, { lastError = '' } = {}) {
+  return (collection?.productRefs || []).map((ref) => {
+    const designed = refDesigned(ref);
+    return {
+      catalogProductId: String(ref.catalogProductId || ''),
+      name: ref.name || '',
+      mockupUrl: absoluteAssetUrl(ref.mockupUrl),
+      imageUrl: absoluteAssetUrl(ref.designOnlyImageUrl || ref.mockupUrl || ''),
+      designed,
+      mockupStatus: designed ? 'completed' : lastError ? 'failed' : 'missing',
+    };
+  });
 }
 
 async function loadCollection(row) {
@@ -277,7 +285,7 @@ async function present(row) {
     pickerInput: step === 'products' && row
       ? { name: row.name, categories: row.categories || [], deferShop: true }
       : null,
-    products: presentProducts(collection),
+    products: presentProducts(collection, { lastError: row?.lastError || '' }),
     stores,
   };
 }
@@ -791,7 +799,7 @@ async function readConversationState(row, cardId) {
     ...(row.artworkTicketId && { artwork: {
       status: artwork && artwork.expiresAt > new Date() ? artwork.status : 'expired',
     } }),
-    ...(draft && { products: presentProducts(draft) }),
+    ...(draft && { products: presentProducts(draft, { lastError: row.lastError }) }),
     ...(categories && { catalogCategories: [...new Set(flattenCategories(categories.categories).map(item => item.name))] }),
   } };
 }
@@ -879,10 +887,12 @@ async function runSwagCardAction(row, action, input) {
     }
     case 'prepareArtwork': {
       const ticket = await exactArtworkTicket(row);
-      if (ticket?.expiresAt > new Date() && (artworkUsable(ticket) || ticket.status === 'pending')) return;
+      if (ticket?.expiresAt > new Date() && (artworkUsable(ticket) || ticket.status === 'pending')) {
+        return presentArtworkTicket(ticket);
+      }
       const upload = await prepareProductArtworkUpload({ ...actor, input: {}, draftCollectionId: row.collectionId, swagWorkflowId: row._id });
       row.artworkTicketId = upload.ticketId;
-      break;
+      return upload;
     }
     case 'verifyArtwork':
       if (!await usableSwagArtwork(row)) {
@@ -932,13 +942,28 @@ function exactArtworkTicket(row) {
   });
 }
 
+function presentArtworkTicket(ticket) {
+  if (!ticket) return undefined;
+  return {
+    ticketId: ticket.ticketId,
+    kind: 'product_artwork',
+    status: ticket.status,
+    expiresAt: new Date(ticket.expiresAt).toISOString(),
+    ...(ticket.assetUrl && { assetUrl: absoluteAssetUrl(ticket.assetUrl) }),
+    ...(ticket.uploadUrl && { uploadUrl: ticket.uploadUrl }),
+    ...(ticket.uploadPageUrl && { uploadPageUrl: ticket.uploadPageUrl }),
+  };
+}
+
 async function usableSwagArtwork(row) {
   const ticket = await exactArtworkTicket(row);
   return ticket?.expiresAt > new Date() && artworkUsable(ticket);
 }
 
+const artworkWriteActions = new Set(['prepareArtwork', 'verifyArtwork', 'applyArtwork', 'recoverArtwork']);
+
 export async function submitSwagConversationAction(ctx, { reference, cardId, revision, action, input = {} }) {
-  const row = await exactSwagWorkflow(ctx, reference, { artworkWrite: action === 'prepareArtwork' });
+  const row = await exactSwagWorkflow(ctx, reference, { artworkWrite: artworkWriteActions.has(action) });
   const card = requireSwagCard(row, { cardId, revision }, action);
   const parsed = cardInputs[action].safeParse(input);
   if (!parsed.success) throw invalid();
@@ -983,6 +1008,24 @@ export async function uploadSwagConversationArtwork(ctx, { reference, cardId, re
     row.conversation.operation = undefined;
     await saveSwagCard(row);
   }
+}
+
+/** ChatGPT file widgets only send ticketId + file; bind them to the open artwork card. */
+export async function uploadSwagConversationArtworkByTicket(ctx, { ticketId }, loadFile) {
+  const actor = await conversationalActor(ctx, { artworkWrite: true });
+  const row = await McpSwagWorkflow.findOne({
+    tenantId: actor.tenantId, userId: actor.actorUserId, artworkTicketId: ticketId,
+    'conversation.expiresAt': { $gt: new Date() },
+  });
+  if (!row) throw new ApiError(404, 'This artwork upload is unavailable.', 'NOT_FOUND');
+  const card = activeSwagCard(row);
+  return uploadSwagConversationArtwork(ctx, {
+    reference: row.conversation.reference,
+    cardId: card.id,
+    revision: card.revision,
+    collectionId: String(row.collectionId || ''),
+    artworkTicketId: ticketId,
+  }, loadFile);
 }
 
 export function swagWorkflowText(output) {

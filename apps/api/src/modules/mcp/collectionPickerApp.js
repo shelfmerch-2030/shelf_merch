@@ -4,7 +4,7 @@ import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadWidgetHead
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v10.html';
-export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v1.html';
+export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v2.html';
 export const COLLECTION_PICKER_LEGACY_URIS = [
   'ui://shelfmerch/collection-product-picker-v1.html',
   'ui://shelfmerch/collection-product-picker-v2.html',
@@ -588,6 +588,8 @@ function showSwagRetry(message) {
   document.getElementById('recover-swag').hidden = false;
 }
 
+let sentArtworkReference;
+
 function finishSwagPicker() {
   mode = 'done';
   const picker = document.getElementById('picker');
@@ -602,6 +604,28 @@ function finishSwagPicker() {
   document.getElementById('recover-swag').hidden = true;
   paint(true);
   reportSize();
+}
+
+async function requestArtworkHandoff() {
+  const next = swag.nextCard;
+  if (!next || next.step !== 'artwork' || !next.reference || next.reference === sentArtworkReference) return;
+  const prompt = 'Continue to artwork upload.';
+  const context = await request('ui/update-model-context', { structuredContent: { swagCollection: {
+    reference: swag.reference, cardReference: next.reference, step: next.step,
+  } } }, 5000);
+  if (context?.isError) throw new Error('ChatGPT could not receive the saved step.');
+  const bridge = window.openai;
+  const result = typeof bridge?.sendFollowUpMessage === 'function'
+    ? await Promise.race([bridge.sendFollowUpMessage({ prompt, scrollToBottom: true }), new Promise((_, reject) => {
+      setTimeout(() => reject(new Error('ChatGPT could not open the next step.')), 8000);
+    })])
+    : await request('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }, 8000);
+  if (result?.isError) throw new Error('ChatGPT could not open the next step.');
+  sentArtworkReference = next.reference;
+  try { bridge?.setWidgetState?.({ ...bridge.widgetState, swagHandoff: { cardId: swag.card.id, reference: sentArtworkReference } }); } catch { /* Server claims each next card once. */ }
+  setStatus('Next step requested.');
+  document.getElementById('recover-swag').hidden = false;
+  document.getElementById('recover-swag').textContent = 'Open artwork step';
 }
 
 async function confirmSwagDraft() {
@@ -620,9 +644,15 @@ async function confirmSwagDraft() {
     const saved = await swagAction('confirmDraft', { ticketId });
     if (!saved.card.completed || saved.result?.published !== false) throw new Error('ShelfMerch could not verify that the draft was saved.');
     finishSwagPicker();
+    try { await requestArtworkHandoff(); }
+    catch { setStatus('Draft saved. Select Open artwork step to continue.'); document.getElementById('recover-swag').hidden = false; document.getElementById('recover-swag').textContent = 'Open artwork step'; }
   } catch (error) {
     try { await swagAction('status'); } catch { /* The next explicit status check can recover. */ }
-    if (swag.card.completed) finishSwagPicker();
+    if (swag.card.completed) {
+      finishSwagPicker();
+      try { await requestArtworkHandoff(); }
+      catch { setStatus('Draft saved. Select Open artwork step to continue.'); document.getElementById('recover-swag').hidden = false; document.getElementById('recover-swag').textContent = 'Open artwork step'; }
+    }
     else showSwagRetry(error.message);
   } finally {
     loading = false;
@@ -634,11 +664,34 @@ async function refreshSwagPicker() {
   if (!swag || startingSwag || loading) return;
   startingSwag = true;
   document.getElementById('recover-swag').hidden = true;
+  document.getElementById('recover-swag').textContent = 'Check status';
   try {
+    const cached = window.openai?.widgetState?.swagHandoff;
+    if (cached?.cardId === swag.card.id) sentArtworkReference = cached.reference;
+    const checkingSent = sentArtworkReference && swag.nextCard?.reference === sentArtworkReference;
+    if (swag.card.completed) {
+      const saved = await swagAction(checkingSent ? 'status' : 'renewHandoff');
+      finishSwagPicker();
+      if (checkingSent && saved.nextCard) {
+        sentArtworkReference = undefined;
+        setStatus('ChatGPT has not opened the artwork card yet. You can request it again.');
+        document.getElementById('recover-swag').hidden = false;
+        document.getElementById('recover-swag').textContent = 'Open artwork step';
+      } else if (saved.card.completed && saved.nextCard?.step === 'artwork') {
+        try { await requestArtworkHandoff(); }
+        catch { setStatus('Draft saved. Select Open artwork step to continue.'); document.getElementById('recover-swag').hidden = false; document.getElementById('recover-swag').textContent = 'Open artwork step'; }
+      }
+      return;
+    }
     await swagAction('status');
     document.getElementById('message').hidden = true;
     document.getElementById('picker').hidden = false;
-    if (swag.card.completed) return finishSwagPicker();
+    if (swag.card.completed) {
+      finishSwagPicker();
+      try { await requestArtworkHandoff(); }
+      catch { setStatus('Draft saved. Select Open artwork step to continue.'); document.getElementById('recover-swag').hidden = false; document.getElementById('recover-swag').textContent = 'Open artwork step'; }
+      return;
+    }
     if (!swag.processing && (!swag.state.pickerTicketId || swag.state.picker?.status === 'expired')) await swagAction('preparePicker');
     ticketId = swag.state.pickerTicketId;
     shopDeferred = true;

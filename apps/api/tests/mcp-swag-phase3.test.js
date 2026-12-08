@@ -1,0 +1,301 @@
+import { Window } from 'happy-dom';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { CatalogProduct } from '../src/modules/catalog/catalogProduct.model.js';
+import { Category } from '../src/modules/catalog/category.model.js';
+import { Collection } from '../src/modules/collections/collection.model.js';
+import { Shop } from '../src/modules/shops/shop.model.js';
+import * as swagRenderer from '../src/modules/copilot/swagRenderer.service.js';
+import { McpShopAssetTicket } from '../src/modules/mcp/mcpShopAssetTicket.model.js';
+import { McpSwagWorkflow } from '../src/modules/mcp/mcpSwagWorkflow.model.js';
+import { SWAG_PICKER_URI } from '../src/modules/mcp/collectionPickerApp.js';
+import { registerSwagConversationTools } from '../src/modules/mcp/swagConversationTools.js';
+import { SWAG_ARTWORK_URI, SWAG_CUSTOMIZE_URI, SWAG_REVIEW_URI } from '../src/modules/mcp/swagPhase3App.js';
+import { prepareCollectionPublish } from '../src/modules/mcp/shopsCollectionWrite.js';
+import { prepareProductArtworkUpload } from '../src/modules/mcp/productArtworkWrite.js';
+import {
+  continueSwagWorkflowForCaller, openSwagConversationCard, readSwagConversation,
+  startSwagConversation, submitSwagConversationAction, uploadSwagConversationArtwork,
+} from '../src/modules/mcp/swagWorkflow.js';
+import { png } from './fixtures/swagArtwork.js';
+import { makeTenant, makeUser } from './helpers.js';
+import { clearTestDb, connectTestDb, disconnectTestDb } from './setup.js';
+
+const SETUP = 'collections_open_swag_setup';
+const CATEGORIES = 'collections_open_swag_step';
+const PICKER = 'collections_open_swag_products';
+const ARTWORK = 'collections_open_swag_artwork';
+const CUSTOMIZE = 'collections_open_swag_customize';
+const REVIEW = 'collections_open_swag_review';
+const ACTION = 'collections_swag_card_action';
+const STORE = 'collections_swag_store_artwork';
+const tools = new Map();
+const resources = new Map();
+const windows = [];
+const category = 'Phase Three Apparel';
+let tenant;
+let user;
+let ctx;
+let product;
+
+function caller(tenantId, userId, scopes = ['shops:publish', 'shops:write']) {
+  return { authInfo: { scopes, extra: { tenantId, userId } } };
+}
+
+function tool(name, args = {}, context = ctx) {
+  const { spec, run } = tools.get(name);
+  return run(spec.inputSchema.parse(args), context);
+}
+
+function cardAction(widget, action, input, context = ctx) {
+  return tool(ACTION, { reference: widget.reference, cardId: widget.card.id, revision: widget.card.revision, action, input }, context);
+}
+
+function nextArgs(state) {
+  return { reference: state.reference, cardReference: state.nextCard.reference };
+}
+
+function submission(state, action, input) {
+  return { reference: state.reference, cardId: state.card.id, revision: state.card.revision, action, input };
+}
+
+function action(state, name, input) {
+  return submitSwagConversationAction(ctx, submission(state, name, input));
+}
+
+function claim(state) {
+  return openSwagConversationCard(ctx, { reference: state.reference, cardReference: state.nextCard.reference });
+}
+
+async function waitFor(match) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (match()) return;
+    await new Promise(resolve => setTimeout(resolve, 15));
+  }
+  throw new Error('The card did not reach its expected state.');
+}
+
+async function mount(uri, toolResult, { failHandoff = false, alias = true } = {}) {
+  const win = new Window({ url: 'https://chatgpt.com/swag' });
+  windows.push(win);
+  const messages = [];
+  const contexts = [];
+  const calls = [];
+  let failed = false;
+  function send(prompt) {
+    messages.push(prompt);
+    if (failHandoff && !failed) {
+      failed = true;
+      return { isError: true };
+    }
+    return {};
+  }
+  const host = {
+    postMessage(data) {
+      if (!data.id) return;
+      void (async () => {
+        let result = {};
+        if (data.method === 'tools/call') {
+          const args = data.params.arguments;
+          calls.push({ name: data.params.name, args });
+          result = await tool(data.params.name, args);
+        }
+        if (data.method === 'ui/initialize') result = { hostContext: { theme: 'dark' } };
+        if (data.method === 'ui/update-model-context') contexts.push(data.params.structuredContent.swagCollection);
+        if (data.method === 'ui/message') result = send(data.params.content[0].text);
+        const event = new win.MessageEvent('message', { data: { jsonrpc: '2.0', id: data.id, result } });
+        Object.defineProperty(event, 'source', { value: host });
+        win.dispatchEvent(event);
+      })();
+    },
+  };
+  Object.defineProperty(win, 'parent', { configurable: true, value: host });
+  win.openai = {
+    toolResponseMetadata: toolResult._meta,
+    setWidgetState: state => { win.openai.widgetState = state; },
+    ...(alias && { sendFollowUpMessage: async ({ prompt }) => send(prompt) }),
+  };
+  const resource = await resources.get(uri).read();
+  win.document.write(resource.contents[0].text);
+  win.eval(win.document.querySelector('script').textContent);
+  return { win, by: id => win.document.getElementById(id), messages, contexts, calls };
+}
+
+async function stagedDraft(name = 'Phase three kit') {
+  const setup = (await tool(SETUP, { name }))._meta.swag;
+  const named = (await cardAction(setup, 'setName', { name }))._meta.swagResult;
+  const categories = (await tool(CATEGORIES, nextArgs(named)))._meta.swag;
+  const categorized = (await cardAction(categories, 'setCategories', { categories: [category] }))._meta.swagResult;
+  const products = (await tool(PICKER, nextArgs(categorized)))._meta.swag;
+  const prepared = (await cardAction(products, 'preparePicker'))._meta.swagResult;
+  return (await cardAction(prepared, 'stageSelection', {
+    ticketId: prepared.state.pickerTicketId, catalogProductIds: [String(product._id)],
+  }))._meta.swagResult;
+}
+
+beforeAll(async () => {
+  await connectTestDb();
+  registerSwagConversationTools({
+    registerTool: (name, spec, run) => tools.set(name, { spec, run }),
+    registerResource: (name, uri, spec, read) => resources.set(uri, { spec, read }),
+  }, (...scopes) => scopes, 'text/html;profile=mcp-app');
+});
+afterAll(disconnectTestDb);
+afterEach(async () => {
+  for (const win of windows.splice(0)) await win.happyDOM.abort();
+});
+beforeEach(async () => {
+  await clearTestDb();
+  tenant = await makeTenant({ slug: 'phase-three-swag' });
+  user = await makeUser(tenant, 'company_admin', 'tenant');
+  ctx = caller(tenant._id, user.user._id);
+  await Category.create({ name: category, slug: 'phase-three-apparel', status: 'active', depth: 0 });
+  product = await CatalogProduct.create({
+    sku: 'PHASE-THREE-SKU', name: 'Phase shirt', category, group: 'tee', basePriceInr: 700,
+    baseImageUrl: 'https://cdn.example.test/shirt.png',
+    physicalDimensions: { width: 20, height: 24, length: 18 },
+    printAreas: [{ key: 'front', label: 'Front', xIn: 7, yIn: 6, widthIn: 6, heightIn: 6, dpi: 300, methods: ['dtf'] }],
+    variants: [{ sku: 'PHASE-THREE-NAVY-M', color: 'Navy', size: 'M', enabled: true }],
+  });
+});
+
+describe('conversational swag Phase 3 artwork and mockups', () => {
+  it('advertises artwork, customize, and review cards without a publish opener', () => {
+    expect(tools.get(ARTWORK).spec._meta.ui.resourceUri).toBe(SWAG_ARTWORK_URI);
+    expect(tools.get(CUSTOMIZE).spec._meta.ui.resourceUri).toBe(SWAG_CUSTOMIZE_URI);
+    expect(tools.get(REVIEW).spec._meta.ui.resourceUri).toBe(SWAG_REVIEW_URI);
+    expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe(SWAG_PICKER_URI);
+    expect(tools.has(STORE)).toBe(true);
+    expect(tools.has('collections_open_swag_store')).toBe(false);
+    expect(tools.has('collections_open_swag_publish')).toBe(false);
+  });
+
+  it('hands draft confirmation to artwork without creating another draft', async () => {
+    const staged = await stagedDraft();
+    const saved = await action(staged, 'confirmDraft', { ticketId: staged.state.pickerTicketId });
+    expect(saved.card.completed).toBe(true);
+    expect(saved.nextCard.step).toBe('artwork');
+    expect(saved.card.summary).toMatchObject({ Status: 'Draft saved' });
+    expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'draft' })).toBe(1);
+    const opened = await tool(ARTWORK, nextArgs(saved));
+    expect(opened.structuredContent.reply).toBe('Upload your artwork to customize the products in this collection.');
+    expect(opened._meta.swag.state.collectionId).toBe(saved.state.collectionId);
+    expect((await tool(ARTWORK, nextArgs(saved))).isError).toBe(true);
+    await expect(action(staged, 'confirmDraft', { ticketId: staged.state.pickerTicketId }))
+      .rejects.toMatchObject({ code: 'STALE_CARD' });
+    expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(1);
+  });
+
+  it('binds the exact draft and artwork ticket, rejecting foreign tickets and publish bypasses', async () => {
+    const staged = await stagedDraft('Bound artwork');
+    const artwork = await claim(await action(staged, 'confirmDraft', { ticketId: staged.state.pickerTicketId }));
+    const collectionId = artwork.state.collectionId;
+    const loose = await prepareProductArtworkUpload({ tenantId: tenant._id, actorUserId: user.user._id, input: {} });
+    await expect(action(artwork, 'prepareArtwork', { collectionId: String((await Shop.create({
+      tenantId: tenant._id, name: 'Other', slug: 'other', status: 'live',
+    }))._id) })).rejects.toMatchObject({ code: 'SWAG_RESOURCE_MISMATCH' });
+    const assigned = await action(artwork, 'prepareArtwork', { collectionId });
+    expect(assigned.result.ticketId).toBe(assigned.state.artworkTicketId);
+    await expect(action(assigned, 'verifyArtwork', { collectionId, artworkTicketId: loose.ticketId }))
+      .rejects.toMatchObject({ code: 'SWAG_RESOURCE_MISMATCH' });
+    await expect(prepareCollectionPublish({
+      tenantId: tenant._id, actorUserId: user.user._id,
+      input: { collectionId, shopId: String((await Shop.create({
+        tenantId: tenant._id, name: 'Dest', slug: 'dest', status: 'live',
+      }))._id) },
+    })).rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
+    expect((await Collection.findOne({ _id: collectionId, tenantId: tenant._id })).status).toBe('draft');
+  });
+
+  it('uploads, customizes, and reviews mockups without publishing', async () => {
+    const staged = await stagedDraft('Artwork apply');
+    const artwork = await claim(await action(staged, 'confirmDraft', { ticketId: staged.state.pickerTicketId }));
+    const { collectionId } = artwork.state;
+    const assigned = await action(artwork, 'prepareArtwork', { collectionId });
+    const input = { collectionId, artworkTicketId: assigned.state.artworkTicketId };
+    const buffer = png(8, 8, [20, 40, 70, 255]);
+    await expect(uploadSwagConversationArtwork(ctx, { ...submission(assigned), ...input }, async () => ({
+      buffer: Buffer.from('not-png'), originalname: 'bad.png', mimetype: 'image/png',
+    }))).rejects.toBeDefined();
+    const stored = await uploadSwagConversationArtwork(ctx, { ...submission(assigned), ...input }, async () => ({
+      buffer, originalname: 'logo.png', mimetype: 'image/png',
+    }));
+    expect(stored.status).toBe('ready');
+    await CatalogProduct.updateOne({ _id: product._id }, { $set: { baseImageUrl: stored.assetUrl } });
+    const rendererReady = vi.spyOn(swagRenderer, 'rendererConfigured').mockReturnValue(true);
+    const render = vi.spyOn(swagRenderer, 'withSwagRenderer').mockImplementation(run => run({
+      version: 'test-renderer', evaluate: async () => ({ dataUrl: `data:image/png;base64,${buffer.toString('base64')}` }),
+    }));
+    try {
+      const verified = await action(assigned, 'verifyArtwork', input);
+      expect(verified.nextCard.step).toBe('customize');
+      const openedCustomize = await tool(CUSTOMIZE, nextArgs(verified));
+      expect(openedCustomize.structuredContent.reply).toMatch(/artwork|mockup/i);
+      const customize = openedCustomize._meta.swag;
+      const designed = await action(customize, 'applyArtwork', input);
+      expect(designed.state.lastError).toBe('');
+      expect(designed.nextCard.step).toBe('review');
+      const openedReview = await tool(REVIEW, nextArgs(designed));
+      expect(openedReview.structuredContent.reply).toBe('Review the saved designs before continuing.');
+      const review = openedReview._meta.swag;
+      expect(review.state.products[0].mockupStatus).toBe('completed');
+      const confirmed = await action(review, 'reviewMockups', { collectionId });
+      expect(confirmed.card.completed).toBe(true);
+      expect(confirmed.nextCard.step).toBe('store');
+      const draft = await Collection.findOne({ _id: collectionId, tenantId: tenant._id });
+      expect(draft.status).toBe('draft');
+      expect(draft.productRefs[0].mockupUrl).toBeTruthy();
+      expect(draft.shopId).toBeNull();
+      expect(tools.has('collections_open_swag_store')).toBe(false);
+    } finally {
+      rendererReady.mockRestore();
+      render.mockRestore();
+    }
+  });
+
+  it('recovers expired artwork without recreating the draft and rejects stale customize cards', async () => {
+    const staged = await stagedDraft('Expired during customize');
+    const artwork = await claim(await action(staged, 'confirmDraft', { ticketId: staged.state.pickerTicketId }));
+    const { collectionId } = artwork.state;
+    const assigned = await action(artwork, 'prepareArtwork', { collectionId });
+    const ticketId = assigned.state.artworkTicketId;
+    await McpShopAssetTicket.updateOne({ tenantId: tenant._id, ticketId }, {
+      $set: { status: 'ready', assetUrl: 'https://example.test/test-artwork.png' },
+    });
+    const customize = await claim(await action(assigned, 'verifyArtwork', { collectionId, artworkTicketId: ticketId }));
+    await McpShopAssetTicket.updateOne({ tenantId: tenant._id, ticketId }, { $set: { expiresAt: new Date(0) } });
+    expect((await readSwagConversation(ctx, customize)).state.artwork.status).toBe('expired');
+    const recovery = await action(customize, 'recoverArtwork', { collectionId, artworkTicketId: ticketId });
+    expect(recovery.state).toMatchObject({ collectionId, artworkTicketId: '' });
+    expect(recovery.nextCard.step).toBe('artwork');
+    expect(await Collection.countDocuments({ tenantId: tenant._id, _id: collectionId })).toBe(1);
+    await expect(action(customize, 'recoverArtwork', { collectionId, artworkTicketId: ticketId }))
+      .rejects.toMatchObject({ code: 'STALE_CARD' });
+  });
+
+  it('isolates simultaneous workflows and cross-tenant artwork tickets', async () => {
+    const first = await stagedDraft('First kit');
+    const second = await stagedDraft('Second kit');
+    const firstSaved = await action(first, 'confirmDraft', { ticketId: first.state.pickerTicketId });
+    const secondSaved = await action(second, 'confirmDraft', { ticketId: second.state.pickerTicketId });
+    expect(firstSaved.state.collectionId).not.toBe(secondSaved.state.collectionId);
+    const firstArtwork = await claim(firstSaved);
+    const secondArtwork = await claim(secondSaved);
+    const prepared = await action(firstArtwork, 'prepareArtwork', { collectionId: firstArtwork.state.collectionId });
+    await expect(action(secondArtwork, 'verifyArtwork', {
+      collectionId: secondArtwork.state.collectionId, artworkTicketId: prepared.state.artworkTicketId,
+    })).rejects.toMatchObject({ code: 'SWAG_RESOURCE_MISMATCH' });
+    const outsider = await makeTenant({ slug: 'phase-three-other' });
+    const outsiderAdmin = await makeUser(outsider, 'company_admin', 'tenant');
+    expect((await tool(ARTWORK, nextArgs(firstSaved), caller(outsider._id, outsiderAdmin.user._id))).isError).toBe(true);
+  });
+
+  it('keeps legacy discovery and conversational cards independent, with no unintended publication', async () => {
+    await continueSwagWorkflowForCaller(ctx, { name: 'Legacy collection' });
+    const staged = await stagedDraft('Conversational only');
+    const saved = await action(staged, 'confirmDraft', { ticketId: staged.state.pickerTicketId });
+    expect((await Collection.findOne({ _id: saved.state.collectionId, tenantId: tenant._id })).status).toBe('draft');
+    expect(await McpSwagWorkflow.countDocuments({ tenantId: tenant._id, 'conversation.draftId': { $exists: true } })).toBe(1);
+    expect(createHash('sha256').update(String(saved.state.collectionId)).digest('hex')).toHaveLength(64);
+  });
+});
