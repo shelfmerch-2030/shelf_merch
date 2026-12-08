@@ -76,7 +76,7 @@ describe('collection product picker', () => {
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('do not repeat the product list');
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('collections_prepare_product_picker');
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('no Select control');
-    expect(collectionPickerToolMeta()['openai/outputTemplate']).toBe('ui://shelfmerch/collection-product-picker-v8.html');
+    expect(collectionPickerToolMeta()['openai/outputTemplate']).toBe('ui://shelfmerch/collection-product-picker-v9.html');
     expect(collectionPickerAppToolMeta().ui.visibility).toEqual(['app']);
     expect(collectionPickerAppResourceMeta()['openai/ui'].availableDisplayModes).toEqual(['inline']);
     expect(collectionPickerAppResourceMeta()['openai/ui'].preferredDisplayMode).toBe('inline');
@@ -451,13 +451,16 @@ describe('collection product picker', () => {
       }
       throw new Error(`picker app did not update: ${view.document.body.textContent}`);
     };
-    await ready(() => view.document.getElementById('progress')?.textContent === '4 of 4');
+    await ready(() => view.document.getElementById('progress')?.textContent === '4 products');
+    expect(view.document.querySelector('.picker-header h1').textContent).toBe('Select products');
+    const reviewButton = view.document.getElementById('review-button');
+    expect(reviewButton.disabled).toBe(true);
     expect(calls.find((call) => call.method === 'ui/initialize')?.params.appCapabilities.availableDisplayModes).toEqual(['inline']);
     expect(calls.some((call) => call.method === 'ui/request-display-mode')).toBe(false);
     expect(view.document.body.textContent).not.toContain('pickerToken');
     const names = new Set();
     const list = view.document.getElementById('list');
-    for (const top of [0, 96, 192, 288, 384]) {
+    for (const top of [0, 114, 228, 342, 456]) {
       list.scrollTop = top;
       list.dispatchEvent(new view.Event('scroll'));
       for (const node of view.document.querySelectorAll('.name')) names.add(node.textContent);
@@ -474,10 +477,14 @@ describe('collection product picker', () => {
     expect(mug.querySelector('.category').textContent).toBe('Drinkware');
     polo.querySelector('button.select').click();
     const poloAction = () => view.document.querySelector('article.card button.select');
-    expect(poloAction().textContent).toBe('Remove');
+    expect(poloAction().textContent).toBe('Selected');
+    expect(poloAction().getAttribute('aria-pressed')).toBe('true');
+    expect(poloAction().closest('.product-row').dataset.selected).toBe('true');
+    expect(reviewButton.disabled).toBe(false);
     poloAction().click();
     expect(view.document.getElementById('count').textContent).toBe('0 selected');
     expect(poloAction().textContent).toBe('Select');
+    expect(reviewButton.disabled).toBe(true);
     poloAction().click();
     mug.querySelector('button.select').click();
     expect(view.document.getElementById('count').textContent).toBe('2 selected');

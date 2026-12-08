@@ -3,7 +3,7 @@ import { CHAT_UPLOADS } from './chatFileUpload.js';
 import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadWidgetHeader, uploadCardStyles, uploadResourceDomains } from './chatFileUploadApp.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v8.html';
+export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v9.html';
 export const COLLECTION_PICKER_LEGACY_URIS = [
   'ui://shelfmerch/collection-product-picker-v1.html',
   'ui://shelfmerch/collection-product-picker-v2.html',
@@ -12,10 +12,11 @@ export const COLLECTION_PICKER_LEGACY_URIS = [
   'ui://shelfmerch/collection-product-picker-v5.html',
   'ui://shelfmerch/collection-product-picker-v6.html',
   'ui://shelfmerch/collection-product-picker-v7.html',
+  'ui://shelfmerch/collection-product-picker-v8.html',
 ];
 
 export const COLLECTION_PICKER_APP_MIME = CATALOG_PRODUCT_CARD_MIME;
-const PICKER_HEIGHT = 480;
+const PICKER_HEIGHT = 500;
 
 /** Model-visible prepare tool. ChatGPT renders this resource instead of sending the user to the browser page. */
 export function collectionPickerToolMeta() {
@@ -50,7 +51,7 @@ export function collectionPickerAppResourceMeta() {
 }
 
 const PICKER_APP_SOURCE = String.raw`
-const ROW_HEIGHT = 96;
+const ROW_HEIGHT = 114;
 const PICKER_HEIGHT = ${PICKER_HEIGHT};
 const LOAD_CAP = 500;
 const pending = new Map();
@@ -200,7 +201,8 @@ function setStatus(message) {
 
 function progressText() {
   const total = Number(pagination.total) || products.length;
-  document.getElementById('progress').textContent = products.length + ' of ' + total;
+  const visibleTotal = products.length < total ? products.length + ' of ' + total : total;
+  document.getElementById('progress').textContent = visibleTotal + (total === 1 ? ' product' : ' products');
 }
 
 function persist() {
@@ -254,6 +256,7 @@ function appendProducts(items) {
       name: typeof item.name === 'string' ? item.name : '',
       category: typeof item.category === 'string' ? item.category : '',
       subcategory: typeof item.subcategory === 'string' ? item.subcategory : '',
+      description: typeof item.description === 'string' ? item.description.trim() : '',
       sellingPriceInr: Math.round(Number(item.sellingPriceInr) || 0),
       primaryImageUrl: httpsImage(item.primaryImageUrl),
     });
@@ -329,13 +332,14 @@ function visibleRange() {
 
 function productCard(product) {
   const article = document.createElement('article');
-  article.className = 'card';
+  article.className = 'card product-row';
   article.style.height = ROW_HEIGHT + 'px';
   const media = document.createElement('div');
   media.className = 'media';
   if (product.primaryImageUrl) {
     const image = document.createElement('img');
     image.alt = '';
+    image.loading = 'lazy';
     image.src = product.primaryImageUrl;
     media.append(image);
   } else {
@@ -351,9 +355,8 @@ function productCard(product) {
   name.textContent = product.name;
   const category = document.createElement('p');
   category.className = 'category';
-  category.textContent = product.subcategory
-    ? product.category + ' · ' + product.subcategory
-    : product.category;
+  category.textContent = [product.category, product.subcategory].filter((entry, index, entries) =>
+    entry && (index === 0 || entry.toLowerCase() !== entries[0].toLowerCase())).join(' · ');
   const price = document.createElement('p');
   price.className = 'price';
   price.textContent = priceLabel(product.sellingPriceInr);
@@ -361,21 +364,32 @@ function productCard(product) {
   button.type = 'button';
   button.className = 'select';
   const chosen = selected.has(product.id);
-  button.textContent = chosen ? 'Remove' : 'Select';
-  button.setAttribute('aria-pressed', chosen ? 'true' : 'false');
-  button.addEventListener('click', () => toggle(product));
-  body.append(name, category, price);
+  article.dataset.selected = String(chosen);
+  button.textContent = chosen ? 'Selected' : 'Select';
+  button.setAttribute('aria-label', (chosen ? 'Selected: ' : 'Select ') + product.name);
+  button.setAttribute('aria-pressed', String(chosen));
+  button.addEventListener('click', () => toggle(product, button));
+  body.append(name, price, category);
+  if (product.description) {
+    const description = document.createElement('p');
+    description.className = 'product-description';
+    description.textContent = product.description;
+    body.append(description);
+  }
   article.append(media, body, button);
   return article;
 }
 
-function toggle(product) {
+function toggle(product, control) {
   if (selected.has(product.id)) selected.delete(product.id);
   else if (selected.size >= productLimit) {
     setStatus('A draft can include ' + productLimit + ' products. Remove one to choose another. Every match stays in the list.');
     return;
   } else selected.set(product.id, product);
+  const list = document.getElementById('list');
+  const index = control === document.activeElement ? [...list.querySelectorAll('.product-row .select')].indexOf(control) : -1;
   paint(true);
+  if (index >= 0) list.querySelectorAll('.product-row .select')[index]?.focus({ preventScroll: true });
   persist();
 }
 
@@ -684,7 +698,6 @@ export function collectionPickerAppHtml() {
   #count, #progress, #status, .shop { margin: 0; color: var(--color-text-secondary, #5c6370); }
   input, select, .more, #review-button, #back, #confirm, #fallback, #continue-artwork { border: 1px solid var(--color-border-primary, #d5dbe8); background: var(--color-background-primary, #fff); color: inherit; border-radius: 999px; padding: 7px 12px; }
   input { flex: 1 1 160px; min-width: 0; }
-  #confirm { background: #3D5FD9; color: #fff; border-color: #3D5FD9; }
   #confirm:disabled, .select:disabled, .more:disabled { opacity: 0.55; }
   #list { flex: 1 1 auto; min-height: 0; overflow: auto; }
   #review { overflow: auto; }
@@ -709,27 +722,56 @@ export function collectionPickerAppHtml() {
   #artwork { overflow: auto; }
   ${uploadCardStyles}
   ${mcpCardStyles}
-  .app.sm-card { padding: var(--sm-padding); gap: 12px; }
-  .app > header { padding-bottom: 12px; border-bottom: 1px solid var(--sm-border); }
-  .app .card { padding-block: 12px; border-color: var(--sm-border); }
-  .app :is(input,select,.select,.more,#back) { background: var(--sm-field); border-color: var(--sm-border); }
+  :root:not([data-theme]) { color-scheme: dark; }
+  .app.sm-card { padding: var(--sm-padding); gap: 10px; }
+  .app.sm-card:not(.showing-upload) { --sm-card: light-dark(#fff, #111); --sm-field: light-dark(#fafafa, #191919); }
+  .picker-header { display: grid; gap: 7px; padding-bottom: 10px; border-bottom: 1px solid var(--sm-border); }
+  .picker-meta { display: flex; align-items: baseline; gap: 7px; font-size: 13px; }
+  .picker-meta #count { font-weight: 600; }
+  .picker-header #name { flex: 0 1 auto; max-width: 100%; padding: 4px 0; border: 1px solid transparent; background: transparent; }
+  .picker-header #name:is(:hover, :focus) { border-bottom-color: var(--sm-border); }
+  #shop-slot, #shop-slot select { max-width: 100%; }
+  #list { scrollbar-width: thin; scrollbar-gutter: stable; }
+  .app .card { border-color: var(--sm-border); }
+  .app :is(select,.more,#back) { background: var(--sm-field); border-color: var(--sm-border); }
   .app :is(#count,#progress,#status,.category,.shop) { color: var(--sm-muted); }
+  .product-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; align-items: center; gap: 13px; padding: 9px 10px 9px 7px; }
+  .product-row[data-selected="true"] { background: light-dark(#edf6f0, #19231d); border-radius: 10px; box-shadow: inset 2px 0 var(--sm-success); }
+  .product-row .media { width: 84px; height: 84px; border-radius: 11px; background: var(--sm-field); }
+  .product-row .body { display: grid; gap: 2px; }
+  .product-row .name { font-size: 15px; line-height: 1.2; font-weight: 650; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .product-row .price { color: var(--sm-success); font-size: 14px; font-weight: 650; }
+  .product-row :is(.category, .product-description) { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .product-row .product-description { color: var(--sm-muted); }
+  .product-row :is(.price, .category):empty { display: none; }
+  .product-row .select { border-color: var(--sm-border); background: transparent; padding-inline: 12px; font-size: 12px; font-weight: 600; }
+  .product-row .select:hover { background: var(--sm-field); }
+  .product-row .select[aria-pressed="true"] { color: var(--sm-success); border-color: currentColor; }
+  .product-row .select[aria-pressed="true"]::before { content: '✓'; margin-inline-end: 4px; }
+  #review-button { min-height: 40px; }
+  #review-button:disabled { background: var(--sm-field); color: var(--sm-muted); border-color: var(--sm-border); opacity: 1; }
+  #status:empty { display: none; }
+  @media (max-width: 380px) {
+    .product-row { grid-template-columns: 58px minmax(0, 1fr); grid-template-rows: 1fr auto; gap: 3px 9px; padding: 7px 7px 7px 4px; }
+    .product-row .media { grid-row: 1 / 3; width: 58px; height: 70px; }
+    .product-row .select { grid-column: 2; justify-self: start; min-height: 25px; padding-block: 2px; }
+    .product-row .product-description { display: none; }
+  }
   #artwork.upload-card { padding: 0; }
 </style>
 </head>
 <body class="sm-widget">
 <p id="message">Loading ShelfMerch products…</p>
 <div id="picker" class="app sm-card" hidden>
-  <header>
-    <h1>ShelfMerch products</h1>
-    <p id="count">0 selected</p>
-    <p id="progress"></p>
+  <header class="picker-header">
+    <h1 class="sm-title">Select products</h1>
+    <div class="fields">
+      <input id="name" type="text" maxlength="160" placeholder="Collection name" aria-label="Collection name">
+      <div id="shop-slot"></div>
+    </div>
+    <div class="picker-meta" aria-live="polite"><span id="progress"></span><span aria-hidden="true">·</span><span id="count">0 selected</span></div>
   </header>
-  <div class="fields">
-    <input id="name" type="text" maxlength="160" placeholder="Collection name" aria-label="Collection name">
-    <div id="shop-slot"></div>
-  </div>
-  <div id="list"></div>
+  <div id="list" role="region" aria-label="Products" tabindex="0"></div>
   <div id="review" hidden></div>
   <p id="done" hidden></p>
   <section id="artwork" class="upload-card" aria-labelledby="artwork-title" hidden>
@@ -738,7 +780,7 @@ export function collectionPickerAppHtml() {
   </section>
   <p id="status" aria-live="polite"></p>
   <div class="actions">
-    <button id="review-button" class="sm-primary" type="button">Review selection</button>
+    <button id="review-button" class="sm-primary" type="button" disabled>Review selection</button>
     <button id="back" type="button" hidden>Back</button>
     <button id="confirm" class="sm-primary" type="button" hidden>Confirm and save draft</button>
     <button id="continue-artwork" type="button" hidden>Continue to artwork</button>
