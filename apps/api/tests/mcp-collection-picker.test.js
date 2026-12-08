@@ -76,7 +76,7 @@ describe('collection product picker', () => {
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('do not repeat the product list');
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('collections_prepare_product_picker');
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('no Select control');
-    expect(collectionPickerToolMeta()['openai/outputTemplate']).toBe('ui://shelfmerch/collection-product-picker-v7.html');
+    expect(collectionPickerToolMeta()['openai/outputTemplate']).toBe('ui://shelfmerch/collection-product-picker-v8.html');
     expect(collectionPickerAppToolMeta().ui.visibility).toEqual(['app']);
     expect(collectionPickerAppResourceMeta()['openai/ui'].availableDisplayModes).toEqual(['inline']);
     expect(collectionPickerAppResourceMeta()['openai/ui'].preferredDisplayMode).toBe('inline');

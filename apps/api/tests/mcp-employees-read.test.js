@@ -284,18 +284,18 @@ function expectRedacted(payload, { allowEmail = false } = {}) {
 }
 
 describe('employee read tools', () => {
-  it('advertises the v7 Send Points widget and serves the current script at the legacy URIs', async () => {
+  it('advertises the current Send Points widget and serves the same script at legacy URIs', async () => {
     const { tenant, admin, password } = await seedDirectory();
     admin.token = await login(`admin-${tenant.slug}@test.io`, password);
     const token = await issueOauth(tenant, admin, 'catalog:read employees:read campaigns:draft');
     const uriFor = version => `ui://shelfmerch/points-setup-v${version}.html`;
     const tools = rpcBody(await mcpRequest(token, 'tools/list')).result.tools;
     const setup = tools.find(tool => tool.name === 'campaigns_open_points_setup');
-    expect(setup._meta.ui.resourceUri).toBe(uriFor(7));
-    expect(setup._meta['openai/outputTemplate']).toBe(uriFor(7));
+    expect(setup._meta.ui.resourceUri).toBe(uriFor(18));
+    expect(setup._meta['openai/outputTemplate']).toBe(uriFor(18));
     expect(setup._meta['openai/widgetAccessible']).toBe(true);
     const resources = rpcBody(await mcpRequest(token, 'resources/list')).result.resources;
-    const uris = [7, 6, 5, 4, 3, 2, 1].map(uriFor);
+    const uris = [18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(uriFor);
     expect(resources.map(resource => resource.uri)).toEqual(expect.arrayContaining(uris));
     const html = [];
     for (const uri of uris) {
@@ -304,6 +304,7 @@ describe('employee read tools', () => {
       const [widget] = rpcBody(read).result.contents;
       expect(widget).toMatchObject({ uri, mimeType: 'text/html;profile=mcp-app' });
       expect(widget.text).toContain('[ShelfMerch] Spreadsheet transfer');
+      expect(widget.text).toContain('font-family: var(--sm-font);');
       html.push(widget.text);
     }
     expect(new Set(html).size).toBe(1);

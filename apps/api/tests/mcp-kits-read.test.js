@@ -292,10 +292,10 @@ describe('kit catalog card', () => {
   });
   it('registers a versioned kit card without changing the product card', () => {
     const meta = kitCatalogCardToolMeta();
-    expect(KIT_CATALOG_CARD_URI).toBe('ui://shelfmerch/catalog-kit-card-v6.html');
+    expect(KIT_CATALOG_CARD_URI).toBe('ui://shelfmerch/catalog-kit-card-v7.html');
     expect(meta.ui.resourceUri).toBe(KIT_CATALOG_CARD_URI);
     expect(meta['openai/outputTemplate']).toBe(KIT_CATALOG_CARD_URI);
-    expect(CATALOG_PRODUCT_CARD_URI).toBe('ui://shelfmerch/catalog-product-card-v8.html');
+    expect(CATALOG_PRODUCT_CARD_URI).toBe('ui://shelfmerch/catalog-product-card-v9.html');
     expect(CATALOG_PRODUCT_CARD_URI).not.toBe(KIT_CATALOG_CARD_URI);
     const html = kitCatalogCardHtml();
     expect(html).toContain('View details');

@@ -60,12 +60,34 @@ function mountDirect(callTool, fetch) {
 
 const result = setupResult => ({ content: [], _meta: { setupResult } });
 
+it('uses the host font for card text and form controls', async () => {
+  const view = mount(setup('font-test'));
+  try {
+    const { window } = view;
+    const style = window.document.documentElement.style;
+    const emit = (source, data) => window.dispatchEvent(new window.MessageEvent('message', { source,
+      data: { jsonrpc: '2.0', ...data } }));
+    const context = { styles: { variables: { '--font-sans': '"Host UI", sans-serif' }, css: { fonts: '@font-face{font-family:"Host UI";src:local("Arial")}' } } };
+    emit(window, { result: { hostContext: context } });
+    expect(style.getPropertyValue('--font-sans')).toBe('');
+    emit(window.parent, { result: { hostContext: context } });
+    expect(style.getPropertyValue('--font-sans')).toBe('"Host UI", sans-serif');
+    expect(window.document.head.textContent).toContain(context.styles.css.fonts);
+    emit(window.parent, { method: 'ui/notifications/host-context-changed',
+      params: { styles: { variables: { '--font-sans': '"Updated UI", sans-serif' } } } });
+    expect(style.getPropertyValue('--font-sans')).toBe('"Updated UI", sans-serif');
+    expect(view.resource.text).toContain('font-family: var(--sm-font);');
+    expect(view.resource.text).toContain('font-family: inherit;');
+    expect(window.document.getElementById('__mcp-host-fonts')?.textContent).toContain(context.styles.css.fonts);
+  } finally { await view.window.happyDOM.abort(); }
+});
+
 it('uploads the native file to private S3 then displays the verified preview without saving employees', async () => {
   const callTool = vi.fn().mockResolvedValueOnce(result(directGrant)).mockResolvedValueOnce(result(review));
   const fetch = vi.fn(async () => ({ ok: true }));
   const view = mountDirect(callTool, fetch);
   try {
-    expect(view.resource.uri).toMatch(/points-setup-v15\.html$/);
+    expect(view.resource.uri).toMatch(/points-setup-v18\.html$/);
     expect(view.resource._meta.ui.csp.connectDomains).toEqual([directOrigin]);
     expect(callTool).not.toHaveBeenCalled();
     await Promise.resolve();

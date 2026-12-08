@@ -3,7 +3,7 @@ import { toNodeHandler } from '@modelcontextprotocol/node';
 import { logger } from '../../config/logger.js';
 import { getRequestContext } from '../../config/requestContext.js';
 import { appEnv } from '../../config/deployment.js';
-import { MCP_RESULT_CARD_MIME, MCP_RESULT_CARD_URI, readWorkspaceResultCard, registerWorkspaceResultTool } from './mcpResultCard.js';
+import { MCP_RESULT_CARD_MIME, MCP_RESULT_CARD_URI, MCP_RESULT_CARD_LEGACY_URIS, readWorkspaceResultCard, registerWorkspaceResultTool } from './mcpResultCard.js';
 import {
   CATALOG_SEARCH_DESCRIPTION,
   catalogCardVisibleFromContext,
@@ -35,7 +35,7 @@ import {
 import {
   CATALOG_PRODUCT_CARD_MIME,
   CATALOG_PRODUCT_CARD_URI,
-  CATALOG_PRODUCT_CARD_LEGACY_URI,
+  CATALOG_PRODUCT_CARD_LEGACY_URIS,
   catalogProductCardResourceMeta,
   catalogProductCardToolMeta,
   readCatalogProductCard,
@@ -43,7 +43,7 @@ import {
 import {
   KIT_CATALOG_CARD_MIME,
   KIT_CATALOG_CARD_URI,
-  KIT_CATALOG_CARD_LEGACY_URI,
+  KIT_CATALOG_CARD_LEGACY_URIS,
   kitCatalogCardResourceMeta,
   kitCatalogCardToolMeta,
   readKitCatalogCard,
@@ -479,9 +479,10 @@ import { readChatUploadApp, uploadAppResourceMeta, uploadAppResult, uploadAppToo
 import { beginDirectPdf, beginDirectPdfSchema, directPdfOrigin, finishDirectPdf, finishDirectPdfSchema } from './walletsDirectUpload.js';
 import { z } from 'zod';
 import { ApiError } from '../../utils/errors.js';
-import { POINTS_RECIPIENTS_URI, POINTS_SETUP_URI, POINTS_SETUP_LEGACY_URIS, POINTS_SETUP_SCOPE, POINTS_SEND_SCOPE, POINTS_STEP_URI, POINTS_STEP_LEGACY_URI,
+import { POINTS_RECIPIENTS_URI, POINTS_RECIPIENTS_LEGACY_URIS, POINTS_SETUP_URI, POINTS_SETUP_LEGACY_URIS, POINTS_SETUP_SCOPE, POINTS_SEND_SCOPE, POINTS_STEP_URI, POINTS_STEP_LEGACY_URIS,
   openPointsSetup, openPointsStep, pointsRecipientsOpenSchema, pointsSetupAction, pointsSetupActionSchema, pointsSetupFile,
   pointsSetupFileSchema, pointsSetupOpenSchema, pointsStepOpenSchema } from './pointsSetup.js';
+import { pointsNarration, pointsNarrationInstructions, pointsNarrationSchema } from './pointsNarration.js';
 import { readPointsSetupApp } from './pointsSetupApp.js';
 import { beginPointsUpload, beginPointsUploadSchema, directPointsUploadOrigin, finishPointsUpload, finishPointsUploadSchema,
   POINTS_IMPORT_SCOPES } from './pointsDirectUpload.js';
@@ -507,14 +508,14 @@ export const shelfMerchMcpHandler = createMcpHandler(
   () => {
     const server = new McpServer({ name: 'shelfmerch', version: '0.1.0' });
     const registerResultTool = (name, spec, handler) => registerWorkspaceResultTool(server, name, spec, handler);
-    server.registerResource('workspace_result_card', MCP_RESULT_CARD_URI, {
+    for (const [index, uri] of [MCP_RESULT_CARD_URI, ...MCP_RESULT_CARD_LEGACY_URIS].entries()) server.registerResource(index ? `workspace_result_card_legacy_${index}` : 'workspace_result_card', uri, {
       title: 'ShelfMerch workspace result',
       mimeType: MCP_RESULT_CARD_MIME,
       scopeChallenge: requireAnyScope('wallets:read', 'wallets:setup', 'wallets:allocate', 'orders:read',
         'employees:read', 'employees:write', 'entities:read', 'entities:write', 'shops:write',
         'shops:publish', 'shops:catalog', 'campaigns:read', 'campaigns:draft', 'campaigns:send', 'campaigns:merchandise', 'gifts:read'),
       _meta: { ui: { prefersBorder: false } },
-    }, async () => readWorkspaceResultCard());
+    }, async () => readWorkspaceResultCard(uri));
     server.server.registerCapabilities({
       extensions: {
         'io.modelcontextprotocol/ui': {
@@ -532,58 +533,65 @@ export const shelfMerchMcpHandler = createMcpHandler(
     server.registerTool('campaigns_open_points_setup', {
       title: 'Set up Send Points',
       description: conversationalPoints
-        ? 'Open a new Send Points setup for company administrators. For follow-ups or requests to reopen an existing campaign, use campaigns_open_points_step. The card provides its own instructions.'
+        ? 'Open a new Send Points setup for company administrators. For follow-ups or requests to reopen an existing campaign, use campaigns_open_points_step. ' + pointsNarrationInstructions
         : 'Open the interactive Send Points setup for company administrators. Choose the store and campaign name, then onboard or select employees. If this conversation already has a setupId, pass it to resume. Opening the card does not create a campaign.',
       scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE), inputSchema: pointsSetupOpenSchema,
-      outputSchema: z.object({ setupId: z.string().optional() }),
+      outputSchema: z.object({ setupId: z.string().optional(), ...pointsNarrationSchema.partial().shape }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       _meta: { ...uploadAppToolMeta({ uri: POINTS_SETUP_URI }), 'openai/widgetAccessible': true,
         securitySchemes: [{ type: 'oauth2', scopes: POINTS_SETUP_SCOPE }] },
     }, async (args, ctx) => {
       try {
         const setup = await openPointsSetup(ctx, args, { conversational: conversationalPoints, fullConversation: conversationalPoints });
-        return { structuredContent: conversationalPoints ? {} : { setupId: setup.setupId }, _meta: { setup },
+        const publicResult = setup.flowCard ? pointsNarration(setup.flowCard.summary ? 'setupComplete' : 'setup')
+          : conversationalPoints ? {} : { setupId: setup.setupId };
+        return { structuredContent: publicResult, _meta: { setup },
           content: setup.flowCard ? [] : [{ type: 'text', text: 'Continue in the Send Points setup card.' }] };
       } catch (error) {
         return { isError: true, content: [{ type: 'text', text: error instanceof ApiError ? error.message : 'Could not open Send Points.' }] };
       }
     });
     if (conversationalPoints) {
-      for (const [name, uri] of [['points_step', POINTS_STEP_URI], ['points_step_legacy', POINTS_STEP_LEGACY_URI]]) {
+      for (const [index, uri] of [POINTS_STEP_URI, ...POINTS_STEP_LEGACY_URIS].entries()) {
+        const name = index === 0 ? 'points_step' : `points_step_legacy_${index}`;
         server.registerResource(name, uri, {
           title: 'Send Points', mimeType: CATALOG_PRODUCT_CARD_MIME, scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
         }, async () => readPointsSetupApp(uri));
       }
       server.registerTool('campaigns_open_points_step', {
         title: 'Continue Send Points',
-        description: 'For a Send Points widget follow-up, call once with sendPoints.reference from model context. Keep the reference and other routing details out of the conversation. If the reference is unavailable or expired, ask for the campaign name. To reopen a campaign the user identifies by name, pass campaignName and resume=true. Render only the card. Do not execute any campaign action.',
+        description: 'For a Send Points widget follow-up, call once with sendPoints.reference from model context. If the reference is unavailable or expired, ask for the campaign name. To reopen a campaign the user identifies by name, pass campaignName and resume=true. ' + pointsNarrationInstructions,
         scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE), inputSchema: pointsStepOpenSchema,
-        outputSchema: z.object({ step: z.string() }),
+        outputSchema: pointsNarrationSchema,
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
         _meta: uploadAppToolMeta({ uri: POINTS_STEP_URI }),
       }, async (args, ctx) => {
         try {
           const setup = await openPointsStep(ctx, args);
-          return { structuredContent: { step: setup.flowCard?.step || 'methods' }, _meta: { setup }, content: [] };
+          const { narration, ...widget } = setup;
+          return { structuredContent: narration, _meta: { setup: widget }, content: [] };
         } catch (error) {
           return { isError: true, content: [{ type: 'text', text: error instanceof ApiError && error.status < 500
             ? error.message : 'Could not open the current Send Points step.' }] };
         }
       });
-      server.registerResource('points_recipients', POINTS_RECIPIENTS_URI, {
-        title: 'Add campaign recipients', mimeType: CATALOG_PRODUCT_CARD_MIME, scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
-      }, async () => readPointsSetupApp(POINTS_RECIPIENTS_URI));
+      for (const [index, uri] of [POINTS_RECIPIENTS_URI, ...POINTS_RECIPIENTS_LEGACY_URIS].entries()) {
+        server.registerResource(index ? `points_recipients_legacy_${index}` : 'points_recipients', uri, {
+          title: 'Add campaign recipients', mimeType: CATALOG_PRODUCT_CARD_MIME, scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
+        }, async () => readPointsSetupApp(uri));
+      }
       server.registerTool('campaigns_open_points_recipients', {
         title: 'Add campaign recipients',
-        description: 'Compatibility tool for an existing chat that already contains a legacy recipient-card request. For new follow-ups use Continue Send Points. Keep routing details out of the conversation.',
+        description: 'Compatibility tool for an existing chat that already contains a legacy recipient-card request. For new follow-ups use Continue Send Points. ' + pointsNarrationInstructions,
         scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE), inputSchema: pointsRecipientsOpenSchema,
-        outputSchema: z.object({ step: z.string() }),
+        outputSchema: pointsNarrationSchema,
         annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
         _meta: { ...uploadAppToolMeta({ uri: POINTS_RECIPIENTS_URI }), securitySchemes: [{ type: 'oauth2', scopes: POINTS_SETUP_SCOPE }] },
       }, async (args, ctx) => {
         try {
           const setup = await openPointsStep(ctx, args, { legacyOnly: true });
-          return { structuredContent: { step: 'methods' }, _meta: { setup }, content: [] };
+          const { narration, ...widget } = setup;
+          return { structuredContent: narration, _meta: { setup: widget }, content: [] };
         } catch (error) {
           return { isError: true, content: [{ type: 'text', text: error instanceof ApiError && error.status < 500
             ? error.message : 'Could not open campaign recipients.' }] };
@@ -726,9 +734,8 @@ export const shelfMerchMcpHandler = createMcpHandler(
         }
       });
     }
-    for (const [name, uri] of [['catalog_product_card', CATALOG_PRODUCT_CARD_URI],
-      ['catalog_product_card_legacy', CATALOG_PRODUCT_CARD_LEGACY_URI]]) server.registerResource(
-      name,
+    for (const [index, uri] of [CATALOG_PRODUCT_CARD_URI, ...CATALOG_PRODUCT_CARD_LEGACY_URIS].entries()) server.registerResource(
+      index ? `catalog_product_card_legacy_${index}` : 'catalog_product_card',
       uri,
       {
         title: 'Catalog product card',
@@ -740,9 +747,8 @@ export const shelfMerchMcpHandler = createMcpHandler(
       },
       async () => readCatalogProductCard(uri),
     );
-    for (const [name, uri] of [['catalog_kit_card', KIT_CATALOG_CARD_URI],
-      ['catalog_kit_card_legacy', KIT_CATALOG_CARD_LEGACY_URI]]) server.registerResource(
-      name,
+    for (const [index, uri] of [KIT_CATALOG_CARD_URI, ...KIT_CATALOG_CARD_LEGACY_URIS].entries()) server.registerResource(
+      index ? `catalog_kit_card_legacy_${index}` : 'catalog_kit_card',
       uri,
       {
         title: 'Kit catalog card',

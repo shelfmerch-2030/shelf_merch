@@ -1,6 +1,9 @@
-import { mcpCardStyles } from './mcpCardStyles.js';
+import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const MCP_RESULT_CARD_URI = 'ui://shelfmerch/workspace-result-v1.html';
+export const MCP_RESULT_CARD_URI = 'ui://shelfmerch/workspace-result-v3.html';
+export const MCP_RESULT_CARD_LEGACY_URIS = [
+  'ui://shelfmerch/workspace-result-v1.html', 'ui://shelfmerch/workspace-result-v2.html',
+];
 export const MCP_RESULT_CARD_MIME = 'text/html;profile=mcp-app';
 
 // Checkout, upload, and in-card steps own their presentation and must not open a second card.
@@ -163,9 +166,9 @@ function startWorkspaceResultCard() {
   } }, '*');
 }
 
-export function readWorkspaceResultCard() {
+export function readWorkspaceResultCard(uri = MCP_RESULT_CARD_URI) {
   return { contents: [{
-    uri: MCP_RESULT_CARD_URI,
+    uri,
     mimeType: MCP_RESULT_CARD_MIME,
     _meta: { ui: { prefersBorder: false } },
     text: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -174,6 +177,6 @@ export function readWorkspaceResultCard() {
 .result-section .sm-status{text-transform:capitalize}
 .result-card p{margin:0}
 </style><body class="sm-widget"><main class="sm-card result-card" aria-labelledby="result-title" hidden></main>
-<script>(${startWorkspaceResultCard.toString()})();</script></body></html>`,
+<script>${mcpCardTypographyScript}(${startWorkspaceResultCard.toString()})();</script></body></html>`,
   }] };
 }

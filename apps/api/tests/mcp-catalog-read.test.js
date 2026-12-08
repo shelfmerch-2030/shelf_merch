@@ -174,7 +174,7 @@ describe('catalog read tools', () => {
     expect(productTool.description).toContain('primaryImageUrl');
     expect(productTool.description).toContain('web search');
     expect(productTool.description).toContain('inspiration');
-    expect(CATALOG_PRODUCT_CARD_URI).toBe('ui://shelfmerch/catalog-product-card-v8.html');
+    expect(CATALOG_PRODUCT_CARD_URI).toBe('ui://shelfmerch/catalog-product-card-v9.html');
     expect(productTool._meta.ui.resourceUri).toBe(CATALOG_PRODUCT_CARD_URI);
     expect(productTool._meta['openai/outputTemplate']).toBe(CATALOG_PRODUCT_CARD_URI);
     const searchTool = listed.result.tools.find((entry) => entry.name === 'catalog_search');

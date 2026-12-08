@@ -1,10 +1,10 @@
 import { POINTS_SETUP_URI, POINTS_STEP_URI } from './pointsSetup.js';
 import { directPointsUploadOrigin } from './pointsDirectUpload.js';
-import { mcpCardStyles } from './mcpCardStyles.js';
+import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 const pointsSetupStyles = `
 :root{color-scheme:dark;--sm-card:light-dark(#fafafa,#101010);--sm-field:light-dark(#fff,#101010);--sm-border:light-dark(#d8d8d8,#343434);--sm-success:light-dark(#08713b,#00c95e);--sm-padding:14px}
-body.sm-widget{box-sizing:border-box;padding:8px;font-size:13px}
+body.sm-widget{box-sizing:border-box;padding:8px}
 [hidden]{display:none!important}
 .sm-card{border-radius:14px}
 .card-heading{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--sm-border);padding-bottom:14px;margin-bottom:16px}
@@ -1230,7 +1230,7 @@ export function readPointsSetupApp(uri = POINTS_SETUP_URI) {
   return { contents: [{ uri, mimeType: 'text/html;profile=mcp-app',
     _meta: { ui: { prefersBorder: false, ...(directOrigin && { csp: { connectDomains: [directOrigin] } }) },
       ...([POINTS_SETUP_URI, POINTS_STEP_URI].includes(uri) && { 'openai/widgetDescription':
-        'This card shows the current Send Points step or its completed summary. The card provides the instructions and actions. Avoid narrating or repeating the instructions in chat.' }) },
+        'The card contains the Send Points controls. Use the verified completion and next action from the tool result for a short conversational reply. Avoid repeating the form instructions.' }) },
     text: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 ${mcpCardStyles}
@@ -1315,7 +1315,7 @@ ${pointsSetupStyles}
   <header class="card-heading">${icons.select}<h2 class="sm-title" id="card-complete-title"></h2></header>
   <div id="card-complete-details"></div>
 </section>
-<p role="status" id="status"></p><script>(${startPointsSetup.toString()})(${JSON.stringify(directOrigin)}, ${JSON.stringify(icons)});</script>
+<p role="status" id="status"></p><script>${mcpCardTypographyScript}(${startPointsSetup.toString()})(${JSON.stringify(directOrigin)}, ${JSON.stringify(icons)});</script>
 </body></html>`,
   }] };
 }

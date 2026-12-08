@@ -3,7 +3,7 @@ import { storageImageOrigins } from '../../services/storage.service.js';
 import { directPdfOrigin } from './walletsDirectUpload.js';
 import { appEnv } from '../../config/deployment.js';
 import { env } from '../../config/env.js';
-import { mcpCardStyles } from './mcpCardStyles.js';
+import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 import { WALLET_DOCUMENT_TYPES } from './mcpWalletDocumentTicket.model.js';
 
 export function uploadResourceDomains() {
@@ -919,7 +919,7 @@ export function startUpload(config, embedded) {
   function applyTheme(theme, variables) {
     if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
     for (const name of ['--color-background-primary', '--color-background-secondary',
-      '--color-text-primary', '--color-text-secondary', '--color-border-primary']) {
+      '--color-text-primary', '--color-text-secondary', '--color-border-primary', '--font-sans', '--font-mono']) {
       if (typeof variables?.[name] === 'string') document.documentElement.style.setProperty(name, variables[name]);
     }
   }
@@ -1120,6 +1120,6 @@ ${showOrigin ? '<details class="pdf-upload-diagnostic"><summary>Upload diagnosti
       (widget.directOrigin || 'Unavailable for this API process') + '</details>' : ''}
 ${uploadWidgetControls(config)}
 </main>
-<script>${originDiagnostic}${script}</script></body></html>`,
+<script>${mcpCardTypographyScript}${originDiagnostic}${script}</script></body></html>`,
   }] };
 }

@@ -20,11 +20,18 @@ import { parseContactImportPreview } from '../imports/imports.service.js';
 import { SPREADSHEET_TYPES } from '../../middleware/upload.middleware.js';
 import { activePointsCard, advancePointsCard, claimPointsCard, newPointsConversation, newPointsReference, POINTS_METHOD_LABELS,
   POINTS_METHODS, pointsCardStatus, requirePointsCard } from './pointsConversation.js';
+import { pointsNarration } from './pointsNarration.js';
 
-export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v15.html';
-export const POINTS_RECIPIENTS_URI = 'ui://shelfmerch/points-recipients-v1.html';
-export const POINTS_STEP_URI = 'ui://shelfmerch/points-step-v2.html';
-export const POINTS_STEP_LEGACY_URI = 'ui://shelfmerch/points-step-v1.html';
+export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v18.html';
+export const POINTS_RECIPIENTS_URI = 'ui://shelfmerch/points-recipients-v3.html';
+export const POINTS_RECIPIENTS_LEGACY_URIS = [
+  'ui://shelfmerch/points-recipients-v1.html', 'ui://shelfmerch/points-recipients-v2.html',
+];
+export const POINTS_STEP_URI = 'ui://shelfmerch/points-step-v5.html';
+export const POINTS_STEP_LEGACY_URIS = [
+  'ui://shelfmerch/points-step-v1.html', 'ui://shelfmerch/points-step-v2.html',
+  'ui://shelfmerch/points-step-v3.html', 'ui://shelfmerch/points-step-v4.html',
+];
 export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v1.html',
   'ui://shelfmerch/points-setup-v2.html',
@@ -40,6 +47,9 @@ export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v12.html',
   'ui://shelfmerch/points-setup-v13.html',
   'ui://shelfmerch/points-setup-v14.html',
+  'ui://shelfmerch/points-setup-v15.html',
+  'ui://shelfmerch/points-setup-v16.html',
+  'ui://shelfmerch/points-setup-v17.html',
 ];
 export const POINTS_SETUP_SCOPE = ['campaigns:draft', 'employees:read'];
 export const POINTS_SEND_SCOPE = ['wallets:allocate', 'campaigns:send'];
@@ -182,12 +192,14 @@ export async function openPointsStep(ctx, args, { legacyOnly = false } = {}) {
     const setup = await pointsSetupSnapshot(actor, row);
     row.setupCompletion.recipientsOpened = true;
     await saveOpenedStep(row);
-    return { ...setup, card: 'recipients', recipientsEditKey: row.setupCompletion.recipientsEditKey };
+    return { ...setup, card: 'recipients', recipientsEditKey: row.setupCompletion.recipientsEditKey,
+      narration: pointsNarration('methods', { legacySetupCompleted: !resume }) };
   }
   const current = activePointsCard(row);
   if (args.reference && current?.reference !== args.reference) {
     throw new ApiError(409, 'This Send Points step is no longer available.', 'STALE_CARD');
   }
+  const previous = resume ? undefined : row.conversation?.cards.at(-2);
   const flowCard = claimPointsCard(row, { ...args, resume });
   const setup = flowCard.step === 'success' ? { ...state(row), receipt: row.conversation.receipt } : await pointsSetupSnapshot(actor, row);
   if (flowCard.step === 'recipientReview') {
@@ -196,7 +208,7 @@ export async function openPointsStep(ctx, args, { legacyOnly = false } = {}) {
       .map(item => ({ name: item.name, department: item.department }));
   }
   await saveOpenedStep(row);
-  return { ...setup, flowCard };
+  return { ...setup, flowCard, narration: pointsNarration(flowCard.step, { previous, receipt: setup.receipt }) };
 }
 
 async function resolvePointsHandoff(actor, args) {
@@ -386,9 +398,10 @@ export async function pointsSetupAction(ctx, args, { prepareSend = prepareSendPo
     return { ...status, state: state(row), sendStarted: row.sendStarted, page };
   }
   const current = requirePointsCard(row, args.cardId, args.action);
-  async function markDirectoryReady() {
-    if (!current || current.directoryReady) return;
+  async function markDirectoryReady(facts) {
+    if (!current || (current.directoryReady && !facts)) return;
     current.directoryReady = true;
+    Object.assign(current, facts);
     row.markModified('conversation');
     await row.save();
   }
@@ -431,14 +444,14 @@ export async function pointsSetupAction(ctx, args, { prepareSend = prepareSendPo
   if (['hris', 'connectHris', 'checkHris', 'cancelHris', 'syncHris'].includes(args.action)) {
     if (args.action !== 'hris') requireScope(ctx, ['employees:write']);
     const result = await hrisAction(actor, row, args);
-    if (result.page) await markDirectoryReady();
+    if (result.page) await markDirectoryReady(args.provider === 'zoho-people' ? { zohoPeopleSyncCompleted: true } : undefined);
     return result;
   }
   if (args.action === 'reviewEmployees' || args.action === 'saveEmployees') {
     requireScope(ctx, ['employees:write']);
     if (args.action === 'reviewEmployees') return reviewPointsEmployees(actor, row, rows.parse(args.rows));
     const result = await saveEmployees(actor, row, args.confirmationId);
-    await markDirectoryReady();
+    await markDirectoryReady({ employeesAddedInLastBatch: result.added });
     return { ...state(row), result, page: await directory(actor, { limit: 25 }) };
   }
   if (args.action === 'configure') {

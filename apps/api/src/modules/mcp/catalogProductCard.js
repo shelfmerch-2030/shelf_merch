@@ -1,8 +1,8 @@
-import { mcpCardStyles, mcpCatalogLayout } from './mcpCardStyles.js';
+import { mcpCardStyles, mcpCardTypographyScript, mcpCatalogLayout } from './mcpCardStyles.js';
 import { env } from '../../config/env.js';
 
-export const CATALOG_PRODUCT_CARD_URI = 'ui://shelfmerch/catalog-product-card-v8.html';
-export const CATALOG_PRODUCT_CARD_LEGACY_URI = 'ui://shelfmerch/catalog-product-card-v7.html';
+export const CATALOG_PRODUCT_CARD_URI = 'ui://shelfmerch/catalog-product-card-v9.html';
+export const CATALOG_PRODUCT_CARD_LEGACY_URIS = ['ui://shelfmerch/catalog-product-card-v7.html', 'ui://shelfmerch/catalog-product-card-v8.html'];
 
 export const CATALOG_PRODUCT_CARD_MIME = 'text/html;profile=mcp-app';
 
@@ -600,7 +600,7 @@ export function catalogProductCardHtml() {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Catalog product</title>
 <style>
-  body { margin: 0; font: 13px/1.35 "Segoe UI", system-ui, sans-serif; color: var(--color-text-primary, #1c1d24); background: var(--color-background-primary, #fff); overflow-x: hidden; }
+  body { margin: 0; color: var(--color-text-primary, #1c1d24); background: var(--color-background-primary, #fff); overflow-x: hidden; }
   #message { padding: 12px; }
   button, input, a { font: inherit; }
   button { cursor: pointer; }
@@ -670,7 +670,7 @@ ${mcpCatalogLayout}
 <body class="sm-widget sm-catalog">
 <p id="message" aria-live="polite">Waiting for catalog product</p>
 <div id="cards" hidden></div>
-<script>${script}</script>
+<script>${mcpCardTypographyScript}${script}</script>
 </body>
 </html>`;
 }

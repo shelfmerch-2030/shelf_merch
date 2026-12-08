@@ -2,8 +2,12 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { Window } from 'happy-dom';
 import { Campaign } from '../src/modules/campaigns/campaign.model.js';
 import { Contact } from '../src/modules/contacts/contact.model.js';
+import { env } from '../src/config/env.js';
+import { ZohoIntegration } from '../src/modules/integrations/zoho/zohoIntegration.model.js';
+import * as zohoSync from '../src/modules/integrations/zoho/zohoSync.service.js';
 import { openPointsSetup, openPointsStep, POINTS_STEP_URI, pointsSetupAction, pointsSetupFile } from '../src/modules/mcp/pointsSetup.js';
 import { readPointsSetupApp } from '../src/modules/mcp/pointsSetupApp.js';
+import { pointsNarration } from '../src/modules/mcp/pointsNarration.js';
 import { clearTestDb, connectTestDb, disconnectTestDb } from './setup.js';
 import { makeShop, makeTenant, makeUser } from './helpers.js';
 
@@ -32,6 +36,7 @@ it.each(['spreadsheet', 'manual', 'hrms'])('keeps %s operations on their own car
   const chosen = await f.run(methods.flowCard, 'chooseMethod', { method });
   const active = await f.open(chosen.nextCard);
   expect(active.flowCard.step).toBe(method);
+  expect(active.narration.completed).toEqual({ action: 'method_selected', method });
   if (method !== 'hrms') {
     const preview = method === 'manual'
       ? await f.run(active.flowCard, 'reviewEmployees', { rows: [{ name: 'New employee', email: 'new@example.test' }] })
@@ -49,8 +54,49 @@ it.each(['spreadsheet', 'manual', 'hrms'])('keeps %s operations on their own car
   const completed = await f.run(active.flowCard, 'reviewRecipients');
   const review = await f.open(completed.nextCard);
   expect(review.recipientReview).toEqual([{ name: 'Ada Doe', department: 'Finance' }]);
+  expect(review.narration.completed).toMatchObject({ action: 'recipients_selected', method, recipientCount: 1 });
+  if (method !== 'hrms') expect(review.narration.completed.employeesAddedInLastBatch).toBe(1);
+  else expect(review.narration.completed).not.toHaveProperty('zohoPeopleSyncCompleted');
+  expect(JSON.stringify(review.narration)).not.toMatch(/Ada Doe|ada@example|setupId|tenantId|confirmationId/);
   await expect(f.run(active.flowCard, 'selection', { ids: [] })).rejects.toMatchObject({ code: 'STALE_CARD' });
   expect(await f.run(active.flowCard, 'cardStatus')).toMatchObject({ flowCard: { summary: [['Recipients', 1]] } });
+});
+
+it('acknowledges Zoho sync only after the local sync stub succeeds on retry', async () => {
+  const f = await fixture();
+  const settings = { ZOHO_CLIENT_ID: 'test', ZOHO_CLIENT_SECRET: 'test', ZOHO_REDIRECT_URI: 'https://widget.example.test',
+    TOKEN_ENCRYPTION_KEY: 'test', MERGE_API_KEY: '' };
+  const before = Object.fromEntries(Object.keys(settings).map(key => [key, env[key]]));
+  Object.assign(env, settings);
+  const sync = vi.spyOn(zohoSync, 'syncZohoEmployees').mockRejectedValueOnce(new Error('Sync unavailable')).mockResolvedValueOnce({});
+  try {
+    await ZohoIntegration.create({ tenantId: f.tenant._id, connectedByUserId: f.ctx.authInfo.extra.userId,
+      status: 'connected', zohoOrganizationId: 'test-org', encryptedAccessToken: 'mock', encryptedRefreshToken: 'mock' });
+    const methods = await f.open((await f.run(f.start.flowCard, 'configure', f.setupArgs)).nextCard);
+    const hrms = await f.open((await f.run(methods.flowCard, 'chooseMethod', { method: 'hrms' })).nextCard);
+    await expect(f.run(hrms.flowCard, 'syncHris', { provider: 'zoho-people' })).rejects.toThrow('Sync unavailable');
+    expect(await f.run(hrms.flowCard, 'cardStatus')).toMatchObject({ flowCard: { step: 'hrms', summary: undefined } });
+    await f.run(hrms.flowCard, 'syncHris', { provider: 'zoho-people' });
+    await f.run(hrms.flowCard, 'selection', { ids: [String(f.employee._id)] });
+    const review = await f.open((await f.run(hrms.flowCard, 'reviewRecipients')).nextCard);
+    expect(review.narration.completed).toEqual({ action: 'recipients_selected', method: 'hrms', recipientCount: 1,
+      zohoPeopleSyncCompleted: true });
+    expect(sync).toHaveBeenCalledTimes(2);
+  } finally {
+    sync.mockRestore();
+    Object.assign(env, before);
+  }
+});
+
+it('uses next-step guidance for new and reopened cards without inventing completion facts', () => {
+  expect(pointsNarration('setup')).toEqual({ step: 'setup', nextAction: 'choose_a_swag_store_and_name_the_campaign' });
+  expect(pointsNarration('campaignReview')).not.toHaveProperty('completed');
+  expect(pointsNarration('campaignReview', { previous: { step: 'rewards', summary: [['Points per recipient', 500]] } }).completed)
+    .toEqual({ action: 'rewards_prepared', rewardPerRecipient: 500, rewardUnit: 'points' });
+  expect(pointsNarration('rewards', { previous: { step: 'campaignReview', summary: [['Status', 'Returned to rewards']] } }))
+    .not.toHaveProperty('completed');
+  expect(pointsNarration('success', { receipt: { outcome: 'in_progress' } })).not.toHaveProperty('completed');
+  expect(pointsNarration('setupComplete')).toMatchObject({ nextAction: 'none', completed: { action: 'setup_saved' } });
 });
 
 it('claims one new card, supports explicit reopen, and locks the replaced instance', async () => {
@@ -60,6 +106,7 @@ it('claims one new card, supports explicit reopen, and locks the replaced instan
   expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
   expect(results.find(result => result.status === 'rejected').reason.code).toMatch(/STALE_CARD|CARD_ALREADY_OPEN/);
   const reopened = await openPointsStep(f.ctx, { campaignName: f.setupArgs.name, resume: true });
+  expect(reopened.narration).not.toHaveProperty('completed');
   expect(reopened.flowCard.id).not.toBe(nextCard.id);
   await expect(f.run(nextCard, 'chooseMethod', { method: 'existing' })).rejects.toMatchObject({ code: 'STALE_CARD' });
   expect(await f.run(nextCard, 'cardStatus')).toMatchObject({ flowCard: { summary: [['Status', 'Continued in a newer card']] } });
@@ -172,6 +219,7 @@ it.each(['ChatGPT bridge', 'MCP bridge'])('uses the %s for separate cards and re
     setup.by('configure-continue').click();
     setup.by('configure-continue').click();
     const methods = await next(setup, 'onboarding', 'methods');
+    expect(methods.data.narration).toMatchObject({ completed: { action: 'setup_saved' }, nextAction: 'choose_how_to_add_recipients' });
     methods.by('options').querySelector('button').click();
     const selection = await next(methods, 'recipients', 'existing');
     const checkbox = selection.by('employees').querySelector('input');
@@ -183,6 +231,7 @@ it.each(['ChatGPT bridge', 'MCP bridge'])('uses the %s for separate cards and re
     expect(followUp).toHaveBeenCalledTimes(2);
     selection.by('allocation-next').click();
     const selected = await next(selection, 'recipient-review', 'recipientReview');
+    expect(selected.data.narration.completed).toMatchObject({ action: 'recipients_selected', method: 'existing', recipientCount: 1 });
     const stale = mount(selection.data);
     await vi.waitFor(() => expect(stale.by('card-complete').hidden).toBe(false));
     stale.by('allocation-next').click();
@@ -190,11 +239,15 @@ it.each(['ChatGPT bridge', 'MCP bridge'])('uses the %s for separate cards and re
     expect(selected.by('recipient-review-list').textContent).toContain('Ada Doe');
     selected.by('recipient-review-continue').click();
     const rewards = await next(selected, 'allocation', 'rewards');
+    expect(rewards.data.narration).toMatchObject({ completed: { action: 'recipients_reviewed', recipientCount: 1 },
+      nextAction: 'choose_the_budget_and_reward_per_recipient' });
     rewards.by('wallet').value = walletId;
     rewards.by('amount').value = '300';
     rewards.by('amount').dispatchEvent(new rewards.window.Event('input', { bubbles: true }));
     rewards.by('review-next').click();
     const review = await next(rewards, 'review', 'campaignReview');
+    expect(review.data.narration).toMatchObject({ completed: { action: 'rewards_prepared', rewardPerRecipient: 300, rewardUnit: 'INR Credits' },
+      nextAction: 'review_the_campaign_and_confirm_only_if_ready' });
     expect(prepareSend).toHaveBeenCalledOnce();
     expect(executeSend).not.toHaveBeenCalled();
     const confirm = review.by('send-preview').querySelector('.sm-primary');
@@ -202,8 +255,10 @@ it.each(['ChatGPT bridge', 'MCP bridge'])('uses the %s for separate cards and re
     confirm.click();
     await vi.waitFor(() => expect(review.by('send-preview').querySelector('.send-recovery')).toBeTruthy());
     expect(executeSend).toHaveBeenCalledOnce();
+    expect(followUp).toHaveBeenCalledTimes(5);
     review.by('send-preview').querySelector('.send-recovery').click();
     const success = await next(review, 'review', 'success');
+    expect(success.data.narration).toEqual({ step: 'success', nextAction: 'none', completed: { action: 'send_completed', recipientCount: 1 } });
     expect(success.by('send-preview').textContent).toContain('Points sent successfully');
     expect(success.by('send-preview').textContent).toContain('example-campaign');
     expect(executeSend).toHaveBeenCalledTimes(2);

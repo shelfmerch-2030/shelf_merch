@@ -1,9 +1,9 @@
-import { mcpCardStyles, mcpCatalogLayout } from './mcpCardStyles.js';
+import { mcpCardStyles, mcpCardTypographyScript, mcpCatalogLayout } from './mcpCardStyles.js';
 import { catalogProductCardResourceDomains } from './catalogProductCard.js';
 import { kitImageResourceOrigins } from './kitsRead.js';
 
-export const KIT_CATALOG_CARD_URI = 'ui://shelfmerch/catalog-kit-card-v6.html';
-export const KIT_CATALOG_CARD_LEGACY_URI = 'ui://shelfmerch/catalog-kit-card-v5.html';
+export const KIT_CATALOG_CARD_URI = 'ui://shelfmerch/catalog-kit-card-v7.html';
+export const KIT_CATALOG_CARD_LEGACY_URIS = ['ui://shelfmerch/catalog-kit-card-v5.html', 'ui://shelfmerch/catalog-kit-card-v6.html'];
 export const KIT_CATALOG_CARD_MIME = 'text/html;profile=mcp-app';
 const KIT_PAGE = 6;
 
@@ -39,7 +39,7 @@ function kitCatalogCardHtml() {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kit catalog</title>
 <style>
-  body { margin: 0; font: 13px/1.35 "Segoe UI", system-ui, sans-serif; color: var(--color-text-primary, #1c1d24); background: var(--color-background-primary, #fff); overflow-x: hidden; }
+  body { margin: 0; color: var(--color-text-primary, #1c1d24); background: var(--color-background-primary, #fff); overflow-x: hidden; }
   #message { padding: 12px; }
   button, input, a { font: inherit; }
   button { cursor: pointer; }
@@ -110,6 +110,7 @@ ${mcpCatalogLayout}
 <p id="message" aria-live="polite">Waiting for kits.</p>
 <div id="cards" hidden></div>
 <script>
+${mcpCardTypographyScript}
 const PAGE = ${KIT_PAGE};
 const message = document.getElementById('message');
 const cards = document.getElementById('cards');

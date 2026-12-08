@@ -1,9 +1,9 @@
 import { CATALOG_PRODUCT_CARD_MIME, officialCatalogImageUrl, rupeeLabel } from './catalogProductCard.js';
 import { CHAT_UPLOADS } from './chatFileUpload.js';
 import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadWidgetHeader, uploadCardStyles, uploadResourceDomains } from './chatFileUploadApp.js';
-import { mcpCardStyles } from './mcpCardStyles.js';
+import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v7.html';
+export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v8.html';
 export const COLLECTION_PICKER_LEGACY_URIS = [
   'ui://shelfmerch/collection-product-picker-v1.html',
   'ui://shelfmerch/collection-product-picker-v2.html',
@@ -11,6 +11,7 @@ export const COLLECTION_PICKER_LEGACY_URIS = [
   'ui://shelfmerch/collection-product-picker-v4.html',
   'ui://shelfmerch/collection-product-picker-v5.html',
   'ui://shelfmerch/collection-product-picker-v6.html',
+  'ui://shelfmerch/collection-product-picker-v7.html',
 ];
 
 export const COLLECTION_PICKER_APP_MIME = CATALOG_PRODUCT_CARD_MIME;
@@ -671,7 +672,7 @@ export function collectionPickerAppHtml() {
 <title>ShelfMerch product picker</title>
 <style>
   html, body { height: 100%; }
-  body { margin: 0; font: 14px/1.4 "Segoe UI", system-ui, sans-serif; color: var(--color-text-primary, #1c1d24); background: var(--color-background-primary, #fff); }
+  body { margin: 0; color: var(--color-text-primary, #1c1d24); background: var(--color-background-primary, #fff); }
   button, input, select { font: inherit; }
   button { cursor: pointer; }
   button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #3D5FD9; outline-offset: 2px; }
@@ -744,7 +745,7 @@ export function collectionPickerAppHtml() {
     <button id="fallback" type="button" hidden>Open in browser</button>
   </div>
 </div>
-<script>${script}</script>
+<script>${mcpCardTypographyScript}${script}</script>
 </body>
 </html>`;
 }

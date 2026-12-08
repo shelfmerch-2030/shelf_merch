@@ -10,10 +10,23 @@ export const mcpCardStyles = `
   --sm-action-text: light-dark(#fff, #171717);
   --sm-success: light-dark(#08713b, #5ce49a);
   --sm-padding: clamp(14px, 3vw, 20px);
+  --sm-font: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
-body.sm-widget { margin: 0; color: var(--sm-text); background: transparent; font: 14px/1.5 system-ui, sans-serif; }
+body.sm-widget {
+  margin: 0;
+  color: var(--sm-text);
+  background: transparent;
+  font-family: var(--sm-font);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+.sm-widget :is(button, input, select, textarea, h1, h2, h3, h4, p, small, strong, label, summary, a, dt, dd, li, span) {
+  font-family: inherit;
+}
 .sm-card, .sm-catalog #cards { box-sizing: border-box; min-width: 0; color: var(--sm-text); background: var(--sm-card); border: 1px solid var(--sm-border); border-radius: 16px; padding: var(--sm-padding); }
 .sm-title { margin: 0; font-size: 18px; line-height: 1.3; font-weight: 650; overflow-wrap: anywhere; }
 .sm-value { display: block; margin: 0; font-size: clamp(21px, 5vw, 26px); font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; }
@@ -29,6 +42,36 @@ body.sm-widget { margin: 0; color: var(--sm-text); background: transparent; font
 .sm-status { display: inline-block; width: fit-content; border-radius: 999px; padding: 2px 9px; background: var(--sm-field); color: var(--sm-text); font-size: 13px; font-weight: 600; }
 .sm-status[data-tone="approved"] { color: var(--sm-success); background: light-dark(#e5f4eb, #19372a); }
 `;
+
+function installMcpCardTypography() {
+  function applyHostStyles(styles) {
+    const variables = styles?.variables;
+    if (variables && typeof variables === 'object') {
+      for (const [key, value] of Object.entries(variables)) {
+        if (typeof key === 'string' && key.startsWith('--') && typeof value === 'string') {
+          document.documentElement.style.setProperty(key, value);
+        }
+      }
+    }
+    if (typeof styles?.css?.fonts === 'string') {
+      let fontStyle = document.getElementById('__mcp-host-fonts');
+      if (!fontStyle) {
+        fontStyle = document.createElement('style');
+        fontStyle.id = '__mcp-host-fonts';
+        document.head.append(fontStyle);
+      }
+      fontStyle.textContent = styles.css.fonts;
+    }
+  }
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || event.data?.jsonrpc !== '2.0') return;
+    const { method, params, result } = event.data;
+    const context = method === 'ui/notifications/host-context-changed' ? params : result?.hostContext;
+    if (context?.styles) applyHostStyles(context.styles);
+  });
+}
+
+export const mcpCardTypographyScript = `(${installMcpCardTypography.toString()})();`;
 
 export const mcpCatalogLayout = `
 .sm-catalog #cards:not([hidden]) { padding: var(--sm-padding); }
