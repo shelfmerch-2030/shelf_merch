@@ -3,7 +3,7 @@ import { CHAT_UPLOADS } from './chatFileUpload.js';
 import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadWidgetHeader, uploadCardStyles, uploadResourceDomains } from './chatFileUploadApp.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v9.html';
+export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v10.html';
 export const COLLECTION_PICKER_LEGACY_URIS = [
   'ui://shelfmerch/collection-product-picker-v1.html',
   'ui://shelfmerch/collection-product-picker-v2.html',
@@ -13,6 +13,7 @@ export const COLLECTION_PICKER_LEGACY_URIS = [
   'ui://shelfmerch/collection-product-picker-v6.html',
   'ui://shelfmerch/collection-product-picker-v7.html',
   'ui://shelfmerch/collection-product-picker-v8.html',
+  'ui://shelfmerch/collection-product-picker-v9.html',
 ];
 
 export const COLLECTION_PICKER_APP_MIME = CATALOG_PRODUCT_CARD_MIME;
@@ -364,7 +365,6 @@ function productCard(product) {
   button.type = 'button';
   button.className = 'select';
   const chosen = selected.has(product.id);
-  article.dataset.selected = String(chosen);
   button.textContent = chosen ? 'Selected' : 'Select';
   button.setAttribute('aria-label', (chosen ? 'Selected: ' : 'Select ') + product.name);
   button.setAttribute('aria-pressed', String(chosen));
@@ -724,7 +724,7 @@ export function collectionPickerAppHtml() {
   ${mcpCardStyles}
   :root:not([data-theme]) { color-scheme: dark; }
   .app.sm-card { padding: var(--sm-padding); gap: 10px; }
-  .app.sm-card:not(.showing-upload) { --sm-card: light-dark(#fff, #111); --sm-field: light-dark(#fafafa, #191919); }
+  .app.sm-card:not(.showing-upload) { background: transparent; border: 0; border-radius: 0; padding-inline: 0; }
   .picker-header { display: grid; gap: 7px; padding-bottom: 10px; border-bottom: 1px solid var(--sm-border); }
   .picker-meta { display: flex; align-items: baseline; gap: 7px; font-size: 13px; }
   .picker-meta #count { font-weight: 600; }
@@ -736,7 +736,6 @@ export function collectionPickerAppHtml() {
   .app :is(select,.more,#back) { background: var(--sm-field); border-color: var(--sm-border); }
   .app :is(#count,#progress,#status,.category,.shop) { color: var(--sm-muted); }
   .product-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; align-items: center; gap: 13px; padding: 9px 10px 9px 7px; }
-  .product-row[data-selected="true"] { background: light-dark(#edf6f0, #19231d); border-radius: 10px; box-shadow: inset 2px 0 var(--sm-success); }
   .product-row .media { width: 84px; height: 84px; border-radius: 11px; background: var(--sm-field); }
   .product-row .body { display: grid; gap: 2px; }
   .product-row .name { font-size: 15px; line-height: 1.2; font-weight: 650; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }

@@ -76,7 +76,7 @@ describe('collection product picker', () => {
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('do not repeat the product list');
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('collections_prepare_product_picker');
     expect(CATALOG_SEARCH_DESCRIPTION).toContain('no Select control');
-    expect(collectionPickerToolMeta()['openai/outputTemplate']).toBe('ui://shelfmerch/collection-product-picker-v9.html');
+    expect(collectionPickerToolMeta()['openai/outputTemplate']).toBe('ui://shelfmerch/collection-product-picker-v10.html');
     expect(collectionPickerAppToolMeta().ui.visibility).toEqual(['app']);
     expect(collectionPickerAppResourceMeta()['openai/ui'].availableDisplayModes).toEqual(['inline']);
     expect(collectionPickerAppResourceMeta()['openai/ui'].preferredDisplayMode).toBe('inline');
@@ -479,7 +479,6 @@ describe('collection product picker', () => {
     const poloAction = () => view.document.querySelector('article.card button.select');
     expect(poloAction().textContent).toBe('Selected');
     expect(poloAction().getAttribute('aria-pressed')).toBe('true');
-    expect(poloAction().closest('.product-row').dataset.selected).toBe('true');
     expect(reviewButton.disabled).toBe(false);
     poloAction().click();
     expect(view.document.getElementById('count').textContent).toBe('0 selected');
