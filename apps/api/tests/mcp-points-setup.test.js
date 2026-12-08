@@ -97,9 +97,11 @@ describe('MCP Send Points employee onboarding', () => {
       expect(by('configure-continue').disabled).toBe(true);
       expect(by('onboarding').hidden).toBe(true);
       expect(followUp.mock.calls.length + postMessage.mock.calls.length).toBe(1);
-      expect(JSON.stringify((usesBridge ? followUp : postMessage).mock.calls)).toContain('campaigns_open_points_recipients');
+      const visible = JSON.stringify((usesBridge ? followUp : postMessage).mock.calls);
+      expect(visible).toContain('Continue to recipient selection.');
+      expect(visible).not.toMatch(/campaigns_open_points|setupId|[a-f0-9]{24}/);
       if (transport === 'rejected bridge') {
-        await vi.waitFor(() => expect(by('status').textContent).toContain('Setup saved. Ask ChatGPT'));
+        await vi.waitFor(() => expect(by('status').textContent).toContain('Step saved. Ask ChatGPT'));
       }
 
       const refreshed = mount(original);

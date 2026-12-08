@@ -18,9 +18,13 @@ import { listBalancesForCaller } from './walletsRead.js';
 import { downloadChatFileBytes, chatUploadInput } from './chatFileUpload.js';
 import { parseContactImportPreview } from '../imports/imports.service.js';
 import { SPREADSHEET_TYPES } from '../../middleware/upload.middleware.js';
+import { activePointsCard, advancePointsCard, claimPointsCard, newPointsConversation, newPointsReference, POINTS_METHOD_LABELS,
+  POINTS_METHODS, pointsCardStatus, requirePointsCard } from './pointsConversation.js';
 
-export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v13.html';
+export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v15.html';
 export const POINTS_RECIPIENTS_URI = 'ui://shelfmerch/points-recipients-v1.html';
+export const POINTS_STEP_URI = 'ui://shelfmerch/points-step-v2.html';
+export const POINTS_STEP_LEGACY_URI = 'ui://shelfmerch/points-step-v1.html';
 export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v1.html',
   'ui://shelfmerch/points-setup-v2.html',
@@ -34,6 +38,8 @@ export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v10.html',
   'ui://shelfmerch/points-setup-v11.html',
   'ui://shelfmerch/points-setup-v12.html',
+  'ui://shelfmerch/points-setup-v13.html',
+  'ui://shelfmerch/points-setup-v14.html',
 ];
 export const POINTS_SETUP_SCOPE = ['campaigns:draft', 'employees:read'];
 export const POINTS_SEND_SCOPE = ['wallets:allocate', 'campaigns:send'];
@@ -55,10 +61,17 @@ const rows = z.array(z.object({
 })).min(1).max(100);
 export const pointsSetupOpenSchema = z.object({ setupId: id.optional() }).strict();
 export const pointsRecipientsOpenSchema = z.object({ setupId: id }).strict();
+export const pointsCardId = z.string().regex(/^[a-f0-9]{32}$/).optional();
+export const pointsStepOpenSchema = z.object({ setupId: id.optional(), cardId: pointsCardId,
+  reference: z.string().regex(/^sp_[a-f0-9]{32}$/).optional(), campaignName: z.string().trim().min(1).max(160).optional(),
+  resume: z.boolean().optional() }).strict();
 export const pointsSetupActionSchema = z.object({
   setupId: id,
   action: z.enum(['directory', 'configure', 'setupStatus', 'selection', 'reviewEmployees', 'saveEmployees', 'reviewSend', 'send', 'wallets',
-    'hris', 'connectHris', 'checkHris', 'cancelHris', 'syncHris']),
+    'hris', 'connectHris', 'checkHris', 'cancelHris', 'syncHris', 'cardStatus', 'chooseMethod', 'reviewRecipients', 'setRewards',
+    'changeMethod', 'backToRecipients', 'backToRewards']),
+  cardId: pointsCardId,
+  method: z.enum(POINTS_METHODS).optional(),
   page: z.number().int().min(1).max(10000).optional(),
   query: z.string().trim().max(80).optional(),
   department: z.string().trim().max(120).optional(),
@@ -74,7 +87,7 @@ export const pointsSetupActionSchema = z.object({
   amount: z.number().positive().optional(),
   provider: z.string().regex(/^[a-z-]+$/).max(32).optional(),
 }).strict();
-export const pointsSetupFileSchema = z.object({ setupId: id, file: chatUploadInput.shape.file }).strict();
+export const pointsSetupFileSchema = z.object({ setupId: id, cardId: pointsCardId, file: chatUploadInput.shape.file }).strict();
 
 function requireScope(ctx, scopes) {
   const granted = (ctx?.http?.authInfo ?? ctx?.authInfo)?.scopes || [];
@@ -118,26 +131,100 @@ function dashboardUrl(path) {
   return new URL(path, origin);
 }
 
-export async function openPointsSetup(ctx, { setupId } = {}, { conversational = false, recipients = false } = {}) {
-  const actor = await pointsSetupActor(ctx);
-  const row = setupId ? await loadPointsSetup(actor, setupId) : await McpPointsSetup.create({
-    tenantId: actor.tenantId, userId: actor.actorUserId, conversational, expiresAt: new Date(Date.now() + 86400000),
-  });
-  if (recipients && (!row.conversational || !row.setupCompletion)) {
-    throw new ApiError(409, 'Complete Send Points setup before opening recipients.', 'SETUP_INCOMPLETE');
-  }
-  if (row.conversational && !recipients && row.setupCompletion) {
-    return { ...state(row), card: 'setup', completion: setupCompletion(row) };
-  }
+async function pointsSetupSnapshot(actor, row) {
   const { shops } = await listShops({ ...actor, input: { status: 'live' } });
   const page = await directory(actor, { limit: 25 });
   return { ...state(row), shops: shops.sort((a, b) => Number(b.currencyMode === 'points') - Number(a.currencyMode === 'points')),
     page, contactsUrl: dashboardUrl('/app/contacts').href,
     sendReview: row.sendReview ? { preview: row.sendReview.preview, confirmationId: row.sendReview.confirmationId } : null,
     amount: row.sendReview?.input.pointsPerRecipient ?? row.sendReview?.input.creditsPerRecipient ?? null,
-    walletId: row.sendReview?.input.walletId ?? null,
-    sendStarted: row.sendStarted,
+    walletId: row.sendReview?.input.walletId ?? null, sendStarted: row.sendStarted };
+}
+
+export async function openPointsSetup(ctx, { setupId } = {}, { conversational = false, recipients = false, fullConversation = false } = {}) {
+  const actor = await pointsSetupActor(ctx);
+  const row = setupId ? await loadPointsSetup(actor, setupId) : await McpPointsSetup.create({
+    tenantId: actor.tenantId, userId: actor.actorUserId, conversational, expiresAt: new Date(Date.now() + 86400000),
+    ...(fullConversation && { conversation: newPointsConversation() }),
+  });
+  if (recipients && (row.conversation || !row.conversational || !row.setupCompletion)) {
+    throw new ApiError(409, 'Complete Send Points setup before opening recipients.', 'SETUP_INCOMPLETE');
+  }
+  if (row.conversation) {
+    const current = activePointsCard(row);
+    if (setupId && current.step === 'setup') {
+      advancePointsCard(row, 'setup', [['Status', 'Continued in a newer card']]);
+      activePointsCard(row).opened = true;
+      await row.save();
+    }
+    const latestSetup = row.conversation.cards.findLast(card => card.step === 'setup');
+    const { flowCard } = pointsCardStatus(row, latestSetup.id);
+    return { ...(flowCard.summary ? state(row) : await pointsSetupSnapshot(actor, row)), flowCard };
+  }
+  if (row.conversational && !recipients && row.setupCompletion) {
+    return { ...state(row), card: 'setup', completion: setupCompletion(row) };
+  }
+  return { ...await pointsSetupSnapshot(actor, row),
     ...(row.conversational && (recipients ? { card: 'recipients', recipientsEditKey: row.setupCompletion.recipientsEditKey } : { card: 'setup' })) };
+}
+
+export async function openPointsStep(ctx, args, { legacyOnly = false } = {}) {
+  const actor = await pointsSetupActor(ctx);
+  const row = legacyOnly ? await loadPointsSetup(actor, args.setupId) : await resolvePointsHandoff(actor, args);
+  if (legacyOnly && (row.conversation || !row.setupCompletion)) {
+    throw new ApiError(409, 'This recipients card is unavailable. Reopen the campaign by name.', 'STALE_CARD');
+  }
+  const resume = !args.reference && !args.setupId && args.resume;
+  if (!row.conversation && row.setupCompletion) {
+    if (row.setupCompletion.recipientsOpened && !resume) {
+      throw new ApiError(409, 'The recipients card is already open.', 'CARD_ALREADY_OPEN');
+    }
+    const setup = await pointsSetupSnapshot(actor, row);
+    row.setupCompletion.recipientsOpened = true;
+    await saveOpenedStep(row);
+    return { ...setup, card: 'recipients', recipientsEditKey: row.setupCompletion.recipientsEditKey };
+  }
+  const current = activePointsCard(row);
+  if (args.reference && current?.reference !== args.reference) {
+    throw new ApiError(409, 'This Send Points step is no longer available.', 'STALE_CARD');
+  }
+  const flowCard = claimPointsCard(row, { ...args, resume });
+  const setup = flowCard.step === 'success' ? { ...state(row), receipt: row.conversation.receipt } : await pointsSetupSnapshot(actor, row);
+  if (flowCard.step === 'recipientReview') {
+    const ids = new Set(row.recipientIds);
+    setup.recipientReview = (await listContactsForUser(actor)).filter(item => ids.has(String(item._id)))
+      .map(item => ({ name: item.name, department: item.department }));
+  }
+  await saveOpenedStep(row);
+  return { ...setup, flowCard };
+}
+
+async function resolvePointsHandoff(actor, args) {
+  const { reference, campaignName, setupId, cardId, resume } = args;
+  const scope = { tenantId: actor.tenantId, userId: actor.actorUserId, expiresAt: { $gt: new Date() } };
+  if (reference) {
+    const row = await McpPointsSetup.findOne({ ...scope, $or: [{ 'conversation.cards.reference': reference }, { 'setupCompletion.reference': reference }] });
+    if (row) return row;
+    throw new NotFoundError('This Send Points handoff is unavailable. Reopen the campaign by name.');
+  }
+  if (setupId && cardId) return loadPointsSetup(actor, setupId);
+  if (resume && campaignName) {
+    const matches = await McpPointsSetup.find({ ...scope, name: campaignName, $or: [
+      { 'conversation.cards.1': { $exists: true } }, { 'setupCompletion.name': { $exists: true } },
+    ] }).limit(2);
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) throw new ApiError(409, 'More than one active Send Points setup has that name.', 'AMBIGUOUS_SETUP');
+    throw new NotFoundError('No active Send Points setup matches that campaign name.');
+  }
+  throw new ApiError(422, 'Which Send Points campaign would you like to reopen? Use its campaign name.', 'CAMPAIGN_NAME_REQUIRED');
+}
+
+async function saveOpenedStep(row) {
+  try { await row.save(); }
+  catch (error) {
+    if (error.name === 'VersionError') throw new ApiError(409, 'This Send Points step changed. Open the latest step.', 'STALE_CARD');
+    throw error;
+  }
 }
 
 export async function reviewPointsEmployees(actor, row, input, source = 'manual', upload) {
@@ -193,6 +280,7 @@ export async function reviewPointsSpreadsheet(actor, row, bytes, filename, uploa
 export async function pointsSetupFile(ctx, args, download = downloadChatFileBytes) {
   const actor = await pointsSetupActor(ctx, [...POINTS_SETUP_SCOPE, 'employees:write']);
   const row = await loadPointsSetup(actor, args.setupId);
+  requirePointsCard(row, args.cardId, 'import');
   const mime = String(args.file.mime_type || '').split(';')[0].trim().toLowerCase();
   const filename = args.file.file_name || '';
   const extension = filename.toLowerCase().match(/\.[a-z]+$/)?.[0];
@@ -286,27 +374,75 @@ async function saveEmployees(actor, row, confirmationId) {
   });
 }
 
-export async function pointsSetupAction(ctx, args) {
+export async function pointsSetupAction(ctx, args, { prepareSend = prepareSendPoints, executeSend = executeSendPoints } = {}) {
   const actor = await pointsSetupActor(ctx);
   const row = await loadPointsSetup(actor, args.setupId);
   if (args.action === 'setupStatus') return { completion: setupCompletion(row) };
-  if (args.action === 'directory') return { ...state(row), page: await directory(actor, { ...args, limit: 25 }) };
+  if (args.action === 'cardStatus') {
+    const status = pointsCardStatus(row, args.cardId);
+    if (status.flowCard.summary) return status;
+    const current = activePointsCard(row);
+    const page = current.directoryReady || current.step === 'existing' ? await directory(actor, { limit: 25 }) : undefined;
+    return { ...status, state: state(row), sendStarted: row.sendStarted, page };
+  }
+  const current = requirePointsCard(row, args.cardId, args.action);
+  async function markDirectoryReady() {
+    if (!current || current.directoryReady) return;
+    current.directoryReady = true;
+    row.markModified('conversation');
+    await row.save();
+  }
+  async function advance(step, summary) {
+    const transition = advancePointsCard(row, step, summary);
+    try { await row.save(); }
+    catch (error) {
+      if (error.name === 'VersionError') throw new ApiError(409, 'The Send Points step changed. Check the latest card.', 'STALE_CARD');
+      throw error;
+    }
+    return transition;
+  }
+  if (current) {
+    if (args.action === 'chooseMethod') {
+      if (!POINTS_METHODS.includes(args.method)) throw new ApiError(422, 'Choose a recipient method.', 'VALIDATION');
+      return advance(args.method, [['Method', POINTS_METHOD_LABELS[args.method]]]);
+    }
+    if (args.action === 'reviewRecipients' || args.action === 'setRewards') {
+      if (!row.recipientIds.length) throw new ApiError(422, 'Select at least one recipient.', 'VALIDATION');
+      return advance(args.action === 'reviewRecipients' ? 'recipientReview' : 'rewards', [['Recipients', row.recipientIds.length]]);
+    }
+    if (args.action === 'changeMethod') return advance('methods', [['Status', 'Changed recipient method']]);
+    if (args.action === 'backToRecipients') return advance('recipientReview', [['Status', 'Returned to recipient review']]);
+    if (args.action === 'backToRewards') {
+      if (row.sendStarted) throw new ApiError(409, 'Check the submitted campaign before changing its rewards.', 'SEND_POINTS_IN_PROGRESS');
+      return advance('rewards', [['Status', 'Returned to rewards']]);
+    }
+  } else if (['chooseMethod', 'reviewRecipients', 'setRewards', 'changeMethod', 'backToRecipients', 'backToRewards'].includes(args.action)) {
+    throw new ApiError(409, 'This setup does not use conversational steps.', 'STALE_CARD');
+  }
+  if (args.action === 'directory') {
+    const page = await directory(actor, { ...args, limit: 25 });
+    await markDirectoryReady();
+    return { ...state(row), page };
+  }
   if (args.action === 'wallets') {
     requireScope(ctx, ['wallets:read']);
     return { wallets: (await listBalancesForCaller(ctx)).items };
   }
   if (['hris', 'connectHris', 'checkHris', 'cancelHris', 'syncHris'].includes(args.action)) {
     if (args.action !== 'hris') requireScope(ctx, ['employees:write']);
-    return hrisAction(actor, row, args);
+    const result = await hrisAction(actor, row, args);
+    if (result.page) await markDirectoryReady();
+    return result;
   }
   if (args.action === 'reviewEmployees' || args.action === 'saveEmployees') {
     requireScope(ctx, ['employees:write']);
     if (args.action === 'reviewEmployees') return reviewPointsEmployees(actor, row, rows.parse(args.rows));
     const result = await saveEmployees(actor, row, args.confirmationId);
+    await markDirectoryReady();
     return { ...state(row), result, page: await directory(actor, { limit: 25 }) };
   }
   if (args.action === 'configure') {
-    if (row.conversational && row.setupCompletion && args.recipientsEditKey !== row.setupCompletion.recipientsEditKey) {
+    if (!current && row.conversational && row.setupCompletion && args.recipientsEditKey !== row.setupCompletion.recipientsEditKey) {
       throw new ApiError(409, 'This setup step is already complete.', 'SETUP_COMPLETED');
     }
     if (row.sendStarted) throw new ApiError(409, 'This campaign has already started. Reopen its confirmation to check the outcome.');
@@ -319,9 +455,13 @@ export async function pointsSetupAction(ctx, args) {
     row.name = args.name;
     row.shopId = shop.id;
     row.currency = shop.currencyMode;
-    if (row.conversational && !row.setupCompletion) {
+    if (current?.step === 'setup') {
+      return advance('methods', [['Campaign', row.name], ['Store', shop.name],
+        ['Rewards', row.currency === 'points' ? 'Points' : 'INR Credits']]);
+    }
+    if (!current && row.conversational && !row.setupCompletion) {
       row.setupCompletion = { name: row.name, storeName: shop.name, currency: row.currency,
-        recipientsEditKey: randomBytes(16).toString('hex') };
+        recipientsEditKey: randomBytes(16).toString('hex'), reference: newPointsReference() };
       row.sendReview = null;
       try { await row.save(); }
       catch (error) {
@@ -330,7 +470,7 @@ export async function pointsSetupAction(ctx, args) {
         }
         throw error;
       }
-      return { ...state(row), completion: setupCompletion(row) };
+      return { ...state(row), completion: setupCompletion(row), reference: row.setupCompletion.reference };
     }
   }
   if (args.action === 'selection') {
@@ -362,7 +502,10 @@ export async function pointsSetupAction(ctx, args) {
         row.sendStarted = true;
         await row.save();
       }
-      return executeSendPoints({ ...actor, ...review });
+      const outcome = await executeSend({ ...actor, ...review });
+      if (!current || outcome?.outcome !== 'completed') return outcome;
+      row.conversation.receipt = outcome;
+      return advance('success', [['Status', 'Campaign sent'], ['Campaign', row.name], ['Recipients', outcome.recipientCount]]);
     }
     if (row.sendStarted) throw new ApiError(409, 'This campaign has already started. Reopen its confirmation to check the outcome.');
     const input = {
@@ -370,9 +513,11 @@ export async function pointsSetupAction(ctx, args) {
       recipients: row.recipientIds.map(contactId => ({ contactId })),
       ...(row.currency === 'points' ? { pointsPerRecipient: args.amount } : { creditsPerRecipient: args.amount }),
     };
-    const approval = await prepareSendPoints({ ...actor, input });
+    const approval = await prepareSend({ ...actor, input });
     row.sendReview = { input, preview: approval.preview, confirmationId: approval.confirmationId, expiresAt: approval.expiresAt,
       idempotencyKey: randomBytes(16).toString('hex') };
+    if (current) return advance('campaignReview', [['Wallet', approval.preview.fundingName],
+      [row.currency === 'points' ? 'Points per recipient' : 'INR Credits per recipient', args.amount]]);
     await row.save();
     return approval;
   }

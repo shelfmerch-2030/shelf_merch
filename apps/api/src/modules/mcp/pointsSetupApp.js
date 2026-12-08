@@ -1,4 +1,4 @@
-import { POINTS_SETUP_URI } from './pointsSetup.js';
+import { POINTS_SETUP_URI, POINTS_STEP_URI } from './pointsSetup.js';
 import { directPointsUploadOrigin } from './pointsDirectUpload.js';
 import { mcpCardStyles } from './mcpCardStyles.js';
 
@@ -200,13 +200,13 @@ function startPointsSetup(directOrigin, icons) {
       error.code = result.structuredContent?.code;
       throw error;
     }
-    const payload = args.action === 'configure' ? result?.structuredContent : result?._meta?.setupResult;
+    const payload = result?._meta?.setupResult ?? (args.action === 'configure' ? result?.structuredContent : undefined);
     if (!payload) throw new Error('ChatGPT did not return the ShelfMerch response. Reopen the setup to check your progress.');
     return payload;
   }
   async function action(action, args = {}) {
     try {
-      return await tool('campaigns_points_setup_action', { setupId: setup.setupId, action, ...args });
+      return await tool('campaigns_points_setup_action', { ...setupBinding(), action, ...args });
     } catch (error) {
       if ((action === 'reviewSend' || action === 'send') &&
           ([error?.status, error?.statusCode, error?.code].some(value => [401, 403, 'FORBIDDEN', 'insufficient_scope'].includes(value)) ||
@@ -216,13 +216,24 @@ function startPointsSetup(directOrigin, icons) {
       throw error;
     }
   }
+  function setupBinding() {
+    return { setupId: setup.setupId, ...(setup.flowCard && { cardId: setup.flowCard.id }) };
+  }
   function safe(fn) {
     return async () => {
-      if (busy) return;
+      if (busy || setup?.flowCard?.summary) return;
       busy = true;
       by('status').textContent = '';
       try { await fn(); }
-      catch (error) { by('status').textContent = error.message; }
+      catch (error) {
+        by('status').textContent = error.message;
+        if (setup?.flowCard && error.code === 'STALE_CARD') {
+          try {
+            const { flowCard } = await action('cardStatus');
+            if (flowCard.summary) showFlowCompletion(flowCard);
+          } catch { /* Keep the current status if the setup is unavailable. */ }
+        }
+      }
       finally {
         by('status').classList.remove('send-processing');
         busy = false;
@@ -351,7 +362,7 @@ function startPointsSetup(directOrigin, icons) {
     const envelope = unwrap(result);
     const data = envelope?._meta?.setup ?? envelope?.setup;
     const outputId = envelope?.structuredContent?.setupId ?? toolOutput?.setupId;
-    if (setup?.card === 'setup') return;
+    if (setup?.card === 'setup' || setup?.flowCard) return;
     if (!data?.setupId || (outputId && outputId !== data.setupId) ||
         data.setupId === setup?.setupId || replacedSetupIds.has(data.setupId)) return;
     // Outside Step 1, require the host to corroborate a replacement setup
@@ -363,6 +374,17 @@ function startPointsSetup(directOrigin, icons) {
     }
     if (setup) replacedSetupIds.add(setup.setupId);
     setup = data;
+    const savedCard = bridge?.widgetState?.sendPointsCompletedCard;
+    const completedCard = data.flowCard?.summary ? data.flowCard
+      : data.flowCard && savedCard?.id === data.flowCard.id && savedCard.summary ? savedCard : null;
+    if (completedCard) {
+      showFlowCompletion(completedCard);
+      return;
+    }
+    if (data.flowCard?.step === 'success') {
+      renderSendReceipt(data.receipt);
+      return;
+    }
     if (data.card === 'setup' && data.completion) {
       showCompletedSetup(data.completion);
       return;
@@ -403,9 +425,11 @@ function startPointsSetup(directOrigin, icons) {
     }
     by('no-stores').hidden = !!data.shops.length;
     by('configure-continue').disabled = !data.shops.length;
-    by('setup-form').hidden = data.card === 'setup';
+    by('setup-form').hidden = data.card === 'setup' || Boolean(data.flowCard);
     by('store').onchange();
-    if (data.card === 'setup') {
+    if (data.flowCard) {
+      void safe(restoreFlowCard)();
+    } else if (data.card === 'setup') {
       screen('configuration');
       void safe(restoreSetupCard)();
     } else if (data.sendReview?.preview) {
@@ -413,6 +437,74 @@ function startPointsSetup(directOrigin, icons) {
       displaySendReview(data.sendReview);
     } else if (data.name && data.shopId) onboarding();
     else screen('configuration');
+  }
+  const flowTitles = {
+    setup: 'Send Points setup complete', methods: 'Recipient method selected', existing: 'Employee selection complete',
+    spreadsheet: 'Spreadsheet selection complete', manual: 'Manual selection complete', hrms: 'HRMS selection complete',
+    recipientReview: 'Recipients reviewed', rewards: 'Rewards step complete', campaignReview: 'Campaign review complete',
+  };
+  function showFlowCompletion(flowCard) {
+    setup.flowCard = flowCard;
+    try { bridge?.setWidgetState?.({ ...bridge.widgetState, sendPointsCompletedCard: flowCard }); } catch { /* Server locks the step. */ }
+    for (const control of document.querySelectorAll('button, input, select')) control.disabled = true;
+    by('card-complete-title').textContent = flowTitles[flowCard.step] || 'Send Points step complete';
+    by('card-complete-details').replaceChildren(summaryRows(flowCard.summary));
+    by('status').textContent = '';
+    screen('card-complete');
+  }
+  async function restoreFlowCard() {
+    by('status').textContent = 'Checking this Send Points step…';
+    const { flowCard, state, page: currentPage, sendStarted } = await action('cardStatus');
+    by('status').textContent = '';
+    if (flowCard.summary) return showFlowCompletion(flowCard);
+    Object.assign(setup, state, { sendStarted });
+    selected = new Set(setup.recipientIds);
+    if (currentPage) page = setup.page = currentPage;
+    const step = flowCard.step;
+    if (step === 'setup') {
+      by('setup-form').hidden = false;
+      screen('configuration');
+    } else if (step === 'methods') onboarding();
+    else if (step === 'existing' || flowCard.directoryReady) showDirectory(page);
+    else if (step === 'spreadsheet') screen('import');
+    else if (step === 'manual') { addRow(); screen('manual'); }
+    else if (step === 'hrms') { screen('hrms'); await showHris(); }
+    else if (step === 'recipientReview') {
+      const names = setup.recipientReview;
+      by('recipient-review-count').textContent = names.length + (names.length === 1 ? ' recipient' : ' recipients');
+      by('recipient-review-list').replaceChildren(...names.map(person => line(person.name + (person.department ? ' · ' + person.department : ''))));
+      by('recipient-review-continue').disabled = names.length === 0;
+      screen('recipient-review');
+    } else if (step === 'rewards') {
+      by('amount').value = setup.amount ?? '';
+      await showAllocation();
+    } else if (step === 'campaignReview') displaySendReview(setup.sendReview);
+  }
+  async function handoff(transition) {
+    showFlowCompletion(transition.flowCard);
+    await requestPointsFollowUp(transition.nextCard);
+  }
+  const followUpMessages = {
+    methods: 'Continue to recipient selection.', existing: 'Select existing employees.', spreadsheet: 'Continue to spreadsheet upload.',
+    manual: 'Continue to manual employee entry.', hrms: 'Continue to HRMS setup.', recipientReview: 'Review my selected recipients.',
+    rewards: 'Continue to rewards.', campaignReview: 'Review my Send Points campaign.', success: 'Show my Send Points receipt.',
+  };
+  async function requestPointsFollowUp({ reference, step }) {
+    const prompt = followUpMessages[step] || 'Continue my Send Points campaign.';
+    try {
+      if (reference) {
+        await withTimeout(rpc('ui/update-model-context', { structuredContent: { sendPoints: { reference, step } } }), 2500).catch(() => {});
+      }
+      const response = typeof bridge?.sendFollowUpMessage === 'function'
+        ? await withTimeout(bridge.sendFollowUpMessage({ prompt, scrollToBottom: true }), 8000)
+        : await withTimeout(rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }), 8000);
+      if (response?.isError) throw new Error('Host rejected follow-up.');
+    } catch {
+      by('status').textContent = 'Step saved. Ask ChatGPT to reopen the current Send Points step.';
+    }
+  }
+  async function completeFlow(actionName, args) {
+    await handoff(await action(actionName, args));
   }
   function showCompletedSetup(completion) {
     setup.completion = completion;
@@ -440,18 +532,6 @@ function startPointsSetup(directOrigin, icons) {
       by('status').textContent = '';
     }
   }
-  async function openRecipientsInChat() {
-    const prompt = 'Continue my Send Points setup. Open the Add campaign recipients card using campaigns_open_points_recipients with setupId ' +
-      setup.setupId + '. Show the card once.';
-    try {
-      const response = typeof bridge?.sendFollowUpMessage === 'function'
-        ? await withTimeout(bridge.sendFollowUpMessage({ prompt, scrollToBottom: true }), 8000)
-        : await withTimeout(rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }), 8000);
-      if (response?.isError) throw new Error('Host rejected follow-up.');
-    } catch {
-      by('status').textContent = 'Setup saved. Ask ChatGPT to open the recipients card for this Send Points setup.';
-    }
-  }
   const selectedStore = () => by('store').querySelector('input:checked');
   by('store').onchange = () => {
     by('currency-note').hidden = selectedStore()?.dataset.currency !== 'inr';
@@ -460,6 +540,7 @@ function startPointsSetup(directOrigin, icons) {
   };
   by('edit-setup').onclick = () => {
     by('store').onchange();
+    by('setup-form').hidden = false;
     screen('configuration');
   };
   by('setup-form').onsubmit = event => {
@@ -489,13 +570,18 @@ function startPointsSetup(directOrigin, icons) {
           : 'This setup is no longer available. Start a new setup in your connected workspace.';
         return;
       }
+      if (setup.flowCard?.step === 'setup') {
+        await handoff(setup);
+        return;
+      }
       if (setup.card === 'setup') {
         showCompletedSetup(setup.completion);
-        await openRecipientsInChat();
+        await requestPointsFollowUp({ reference: setup.reference, step: 'methods' });
         return;
       }
       selected = new Set(setup.recipientIds);
-      onboarding();
+      if (setup.flowCard && setup.flowCard.step !== 'methods') showDirectory(page);
+      else onboarding();
     })();
   };
   by('restart-setup').onclick = safe(async () => {
@@ -506,18 +592,24 @@ function startPointsSetup(directOrigin, icons) {
       // A host without widget tool access still supports opening a new card from chat.
     }
     if (result?.isError || !result?._meta?.setup?.setupId ||
-        result.structuredContent?.setupId !== result._meta.setup.setupId) {
+        (result.structuredContent?.setupId && result.structuredContent.setupId !== result._meta.setup.setupId)) {
       throw new Error('Could not open a new setup here. Ask ChatGPT to open a new Send Points setup.');
     }
     boot(result);
   });
   by('options').append(
     option('Select Existing Employees', 'Search and select from your employee directory.', 'people', () => {
+      if (setup.flowCard) return completeFlow('chooseMethod', { method: 'existing' });
       showDirectory(page ?? setup.page);
     }),
-    option('Upload Excel / CSV', 'Upload CSV, XLSX or XLS to add employees in bulk.', 'file', () => screen('import')),
-    option('Import from HRMS', 'Connect your HR platform and sync your employee directory.', 'sync', async () => { screen('hrms'); await showHris(); }),
+    option('Upload Excel / CSV', 'Upload CSV, XLSX or XLS to add employees in bulk.', 'file', () => setup.flowCard
+      ? completeFlow('chooseMethod', { method: 'spreadsheet' }) : screen('import')),
+    option('Import from HRMS', 'Connect your HR platform and sync your employee directory.', 'sync', async () => {
+      if (setup.flowCard) return completeFlow('chooseMethod', { method: 'hrms' });
+      screen('hrms'); await showHris();
+    }),
     option('Add Employees Manually', 'Add one or multiple employees.', 'add', () => {
+      if (setup.flowCard) return completeFlow('chooseMethod', { method: 'manual' });
       if (!by('entries').children.length) addRow();
       by('manual-review').replaceChildren();
       screen('manual');
@@ -548,10 +640,12 @@ function startPointsSetup(directOrigin, icons) {
     selected = new Set((await action('selection', { ids: [] })).recipientIds);
     showDirectory(page);
   });
-  by('add-employees').onclick = onboarding;
+  const changeFlowMethod = safe(() => completeFlow('changeMethod'));
+  const changeMethod = () => setup.flowCard ? changeFlowMethod() : onboarding();
+  by('add-employees').onclick = changeMethod;
   for (const item of document.querySelectorAll('[data-onboarding-back]')) {
     item.textContent = 'Change selection method';
-    item.onclick = onboarding;
+    item.onclick = changeMethod;
   }
   async function showAllocation() {
     const { wallets } = await action('wallets');
@@ -572,10 +666,13 @@ function startPointsSetup(directOrigin, icons) {
   function updateAllocationButton() {
     by('review-next').disabled = !by('allocation-form').checkValidity();
   }
-  by('allocation-next').onclick = safe(showAllocation);
+  by('allocation-next').onclick = safe(() => setup.flowCard ? completeFlow('reviewRecipients') : showAllocation());
+  by('recipient-review-continue').onclick = safe(() => completeFlow('setRewards'));
+  by('recipient-review-back').onclick = changeMethod;
   by('allocation-form').oninput = updateAllocationButton;
-  by('review-back').onclick = safe(showAllocation);
-  by('recipient-back').onclick = () => showDirectory(page);
+  by('review-back').onclick = safe(() => setup.flowCard ? completeFlow('backToRewards') : showAllocation());
+  const backToFlowRecipients = safe(() => completeFlow('backToRecipients'));
+  by('recipient-back').onclick = () => setup.flowCard ? backToFlowRecipients() : showDirectory(page);
   by('allocation-form').onsubmit = event => {
     event.preventDefault();
     if (!event.currentTarget.reportValidity()) return;
@@ -585,10 +682,11 @@ function startPointsSetup(directOrigin, icons) {
       next.textContent = 'Preparing review…';
       try {
         const review = await action('reviewSend', { walletId: by('wallet').value, amount: Number(by('amount').value) });
-        displaySendReview(review);
+        if (setup.flowCard) await handoff(review);
+        else displaySendReview(review);
       } finally {
         next.textContent = 'Review campaign';
-        updateAllocationButton();
+        if (!setup.flowCard?.summary) updateAllocationButton();
       }
     })();
   };
@@ -655,8 +753,14 @@ function startPointsSetup(directOrigin, icons) {
       feedback.textContent = message;
       confirm.hidden = true;
     }
-    const confirm = button('Confirm and send', async () => {
-      if (submittedConfirmations.has(review.confirmationId)) return;
+    function recoveryAction() {
+      if (!setup.flowCard || details.querySelector('.send-recovery')) return;
+      const retry = button('Check or retry confirmed send', async () => { retry.remove(); await submit(true); });
+      retry.className = 'send-recovery text-action';
+      details.append(retry);
+    }
+    async function submit(retry = false) {
+      if (!retry && submittedConfirmations.has(review.confirmationId)) return;
       submittedConfirmations.add(review.confirmationId);
       sending();
       feedback.classList.add('send-processing');
@@ -666,53 +770,37 @@ function startPointsSetup(directOrigin, icons) {
         try { bridge?.setWidgetState?.({ submittedConfirmation: review.confirmationId }); } catch { /* Keep the local guard. */ }
         outcome = await action('send', { confirmationId: review.confirmationId });
       } catch (error) {
+        if (error?.code === 'STALE_CARD') throw error;
         if (['IDEMPOTENT_REPLAY_IN_FLIGHT', 'SEND_POINTS_IN_PROGRESS'].includes(error?.code) ||
             /operation is already in progress|send is already running/i.test(error?.message || '')) {
           feedback.textContent = 'Your campaign is already processing. Check campaign status before trying again.';
+          recoveryAction();
         } else if (error?.code === 'CONFIRMATION_EXPIRED' || error?.code === 'CONFIRMATION_INVALID') {
           sendStatus('This confirmation is no longer valid. Open a fresh campaign review.');
           by('review-back').hidden = false;
         } else {
           sendStatus(uncertain);
+          recoveryAction();
         }
+        return;
+      }
+      if (setup.flowCard && outcome?.nextCard) {
+        await handoff(outcome);
         return;
       }
       if (outcome?.outcome === 'in_progress') {
         feedback.textContent = 'Your campaign is already processing. Check campaign status before trying again.';
+        recoveryAction();
         return;
       }
       if (outcome?.outcome !== 'completed') {
         sendStatus(uncertain);
+        recoveryAction();
         return;
       }
-      const name = outcome.campaignName || outcome.name;
-      const reference = outcome.campaignId || outcome.id || outcome.confirmationId;
-      const points = outcome.currencyMode === 'points';
-      by('review-title').textContent = 'Send complete';
-      by('review-icon').innerHTML = icons.select;
-      const heading = line('Points sent successfully');
-      heading.className = 'positive-balance';
-      details.replaceChildren(heading, summaryRows([
-        ['Campaign', name],
-        ['Recipients', Number.isFinite(outcome.recipientCount) ? (outcome.recipientCount === 1 ? '1 employee' : outcome.recipientCount + ' recipients') : null],
-        ['Per recipient', Number.isFinite(outcome.creditsPerRecipient) ? (points ? outcome.creditsPerRecipient * 2 : outcome.creditsPerRecipient) + (points ? ' Points' : ' INR Credits') : null],
-        ['Total allocation', money(outcome.totalBudget)], ['Wallet', outcome.fundingName],
-      ]));
-      if (reference) {
-        const ref = document.createElement('div');
-        ref.className = 'receipt-reference sm-section';
-        const caption = document.createElement('small');
-        caption.textContent = 'Campaign reference';
-        ref.append(caption, line(reference));
-        details.append(ref);
-      }
-      void rpc('ui/update-model-context', { structuredContent: {
-        outcome: outcome.outcome, campaignId: outcome.campaignId || outcome.id, confirmationId: outcome.confirmationId,
-        campaignName: name, recipientCount: outcome.recipientCount, creditsPerRecipient: outcome.creditsPerRecipient,
-        currencyMode: outcome.currencyMode, totalBudget: outcome.totalBudget, fundingName: outcome.fundingName,
-        invitationStatus: outcome.invitationStatus,
-      } }).catch(() => {});
-    });
+      renderSendReceipt(outcome);
+    }
+    const confirm = button('Confirm and send', () => submit());
     confirm.className = 'sm-primary';
     by('review-title').textContent = 'Review campaign';
     by('review-icon').innerHTML = icons.review;
@@ -721,8 +809,41 @@ function startPointsSetup(directOrigin, icons) {
     if (setup.sendStarted || bridge?.widgetState?.submittedConfirmation === review.confirmationId) {
       sending();
       sendStatus(uncertain);
+      recoveryAction();
     }
     screen('review');
+  }
+  function renderSendReceipt(outcome) {
+    const name = outcome.campaignName || outcome.name;
+    const reference = outcome.campaignId || outcome.id;
+    const points = outcome.currencyMode === 'points';
+    const details = by('send-preview');
+    by('review-title').textContent = 'Send complete';
+    by('review-icon').innerHTML = icons.select;
+    by('review-back').hidden = true;
+    const heading = line('Points sent successfully');
+    heading.className = 'positive-balance';
+    details.replaceChildren(heading, summaryRows([
+      ['Campaign', name],
+      ['Recipients', Number.isFinite(outcome.recipientCount) ? (outcome.recipientCount === 1 ? '1 employee' : outcome.recipientCount + ' recipients') : null],
+      ['Per recipient', Number.isFinite(outcome.creditsPerRecipient) ? (points ? outcome.creditsPerRecipient * 2 : outcome.creditsPerRecipient) + (points ? ' Points' : ' INR Credits') : null],
+      ['Total allocation', Number.isFinite(outcome.totalBudget) ? inr.format(outcome.totalBudget) : null], ['Wallet', outcome.fundingName],
+    ]));
+    if (reference) {
+      const ref = document.createElement('div');
+      ref.className = 'receipt-reference sm-section';
+      const caption = document.createElement('small');
+      caption.textContent = 'Campaign reference';
+      ref.append(caption, line(reference));
+      details.append(ref);
+    }
+    screen('review');
+    void rpc('ui/update-model-context', { structuredContent: {
+      outcome: outcome.outcome, campaignId: reference,
+      campaignName: name, recipientCount: outcome.recipientCount, creditsPerRecipient: outcome.creditsPerRecipient,
+      currencyMode: outcome.currencyMode, totalBudget: outcome.totalBudget, fundingName: outcome.fundingName,
+      invitationStatus: outcome.invitationStatus,
+    } }).catch(() => {});
   }
 
   const template = 'First Name,Last Name,Email,Phone,Role,Department,Employee Code,Address,City,State,PIN Code,Country\n';
@@ -773,7 +894,7 @@ function startPointsSetup(directOrigin, icons) {
   };
   async function uploadSpreadsheet(file) {
     const grant = await tool('campaigns_points_setup_begin_upload', {
-      setupId: setup.setupId, name: file.name, size: file.size,
+      ...setupBinding(), name: file.name, size: file.size,
     });
     const url = new URL(grant.url);
     if (url.origin !== directOrigin || url.username || url.password) throw new Error('Invalid upload destination.');
@@ -832,7 +953,7 @@ function startPointsSetup(directOrigin, icons) {
       resetSpreadsheet();
       (by('spreadsheet').hidden ? by('spreadsheet-library') : by('spreadsheet')).focus();
     });
-    const back = button('Change selection method', onboarding);
+    const back = button('Change selection method', () => setup.flowCard ? completeFlow('changeMethod') : onboarding());
     replace.className = back.className = 'text-action';
     footer.append(replace, back);
     output.append(footer);
@@ -865,7 +986,8 @@ function startPointsSetup(directOrigin, icons) {
         if (directOrigin && file) {
           if (pendingSpreadsheet?.file !== file) {
             try { await uploadSpreadsheet(file); }
-            catch {
+            catch (error) {
+              if (error.code === 'STALE_CARD') throw error;
               by('contacts-link').hidden = false;
               if (!canFallback) throw new Error('ShelfMerch could not upload the spreadsheet. Try again or use ShelfMerch Contacts.');
               by('status').textContent = 'Uploading through ChatGPT…';
@@ -875,9 +997,10 @@ function startPointsSetup(directOrigin, icons) {
             by('status').textContent = 'Checking uploaded spreadsheet…';
             let review;
             try {
-              review = await tool('campaigns_points_setup_finish_upload', { setupId: setup.setupId,
+              review = await tool('campaigns_points_setup_finish_upload', { ...setupBinding(),
                 uploadId: pendingSpreadsheet.uploadId });
             } catch (error) {
+              if (error.code === 'STALE_CARD') throw error;
               if (['UPLOAD_EXPIRED', 'NOT_FOUND', 'REVIEW_SUPERSEDED', 'INVALID_FILE'].includes(error.code)) pendingSpreadsheet = undefined;
               const message = {
                 UPLOAD_EXPIRED: 'The spreadsheet upload expired. Upload the file again.',
@@ -931,9 +1054,10 @@ function startPointsSetup(directOrigin, icons) {
     }
     if (!downloadUrl) transferFailed('getFileDownloadUrl', 'missing_download_url');
     try {
-      return await tool('campaigns_points_setup_import', { setupId: setup.setupId,
+      return await tool('campaigns_points_setup_import', { ...setupBinding(),
         file: { download_url: downloadUrl, file_id: fileId, file_name: name, mime_type: type || undefined } });
     } catch (error) {
+      if (error.code === 'STALE_CARD') throw error;
       if (error.code === 'INVALID_FILE') throw new Error('Check the spreadsheet format and include name and work email headers. Use up to 1,000 rows per file.');
       if (!['FILE_HOST_NOT_ALLOWED', 'FILE_LINK_EXPIRED', 'FILE_DOWNLOAD_FAILED'].includes(error.code)) {
         throw new Error('ShelfMerch could not review this spreadsheet. Try again.');
@@ -1104,7 +1228,9 @@ export function readPointsSetupApp(uri = POINTS_SETUP_URI) {
   const directOrigin = directPointsUploadOrigin();
   const heading = (icon, title) => `<header class="card-heading">${icons[icon]}<h2 class="sm-title">${title}</h2></header>`;
   return { contents: [{ uri, mimeType: 'text/html;profile=mcp-app',
-    _meta: { ui: { prefersBorder: false, ...(directOrigin && { csp: { connectDomains: [directOrigin] } }) } },
+    _meta: { ui: { prefersBorder: false, ...(directOrigin && { csp: { connectDomains: [directOrigin] } }) },
+      ...([POINTS_SETUP_URI, POINTS_STEP_URI].includes(uri) && { 'openai/widgetDescription':
+        'This card shows the current Send Points step or its completed summary. The card provides the instructions and actions. Avoid narrating or repeating the instructions in chat.' }) },
     text: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 ${mcpCardStyles}
@@ -1174,9 +1300,20 @@ ${pointsSetupStyles}
   </form>
   <button class="text-action" id="recipient-back">Back to recipients</button>
 </section>
+<section id="recipient-review" class="sm-card" hidden>
+  ${heading('people', 'Review recipients')}
+  <p id="recipient-review-count"></p>
+  <details class="review-people sm-section"><summary>View selected employees</summary><div id="recipient-review-list"></div></details>
+  <div class="sm-section"><button class="sm-primary" id="recipient-review-continue">Continue to rewards →</button></div>
+  <button class="text-action" id="recipient-review-back">Change selection method</button>
+</section>
 <section id="review" class="sm-card" hidden aria-labelledby="review-title">
   <header class="card-heading"><span id="review-icon" aria-hidden="true"></span><h2 id="review-title" class="sm-title"></h2></header>
   <div id="send-preview"></div><button class="text-action" id="review-back">Back to rewards</button>
+</section>
+<section id="card-complete" class="sm-card" hidden aria-labelledby="card-complete-title">
+  <header class="card-heading">${icons.select}<h2 class="sm-title" id="card-complete-title"></h2></header>
+  <div id="card-complete-details"></div>
 </section>
 <p role="status" id="status"></p><script>(${startPointsSetup.toString()})(${JSON.stringify(directOrigin)}, ${JSON.stringify(icons)});</script>
 </body></html>`,

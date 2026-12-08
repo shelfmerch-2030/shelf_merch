@@ -4,7 +4,8 @@ import { appEnv } from '../../config/deployment.js';
 import { env } from '../../config/env.js';
 import { readTemporaryS3Upload, signTemporaryS3Upload, temporaryS3UploadOrigin } from '../../services/storage.service.js';
 import { ApiError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
-import { loadPointsSetup, POINTS_SETUP_SCOPE, POINTS_SPREADSHEET_MAX_BYTES, pointsSetupActor, reviewPointsSpreadsheet } from './pointsSetup.js';
+import { loadPointsSetup, POINTS_SETUP_SCOPE, POINTS_SPREADSHEET_MAX_BYTES, pointsCardId, pointsSetupActor, reviewPointsSpreadsheet } from './pointsSetup.js';
+import { requirePointsCard } from './pointsConversation.js';
 
 export const POINTS_IMPORT_SCOPES = [...POINTS_SETUP_SCOPE, 'employees:write'];
 const setupId = z.string().regex(/^[a-f0-9]{24}$/i);
@@ -14,10 +15,10 @@ const mimes = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
 export const beginPointsUploadSchema = z.object({
-  setupId, size: z.number().int().positive().max(POINTS_SPREADSHEET_MAX_BYTES),
+  setupId, cardId: pointsCardId, size: z.number().int().positive().max(POINTS_SPREADSHEET_MAX_BYTES),
   name: z.string().max(200).regex(/^[^/\\\x00-\x1f]+\.(csv|xlsx|xls)$/i),
 }).strict();
-export const finishPointsUploadSchema = z.object({ setupId, uploadId: z.string().regex(/^[a-f0-9]{32}$/) }).strict();
+export const finishPointsUploadSchema = z.object({ setupId, cardId: pointsCardId, uploadId: z.string().regex(/^[a-f0-9]{32}$/) }).strict();
 
 export function directPointsUploadOrigin() {
   return appEnv() === 'staging' && env.MCP_S3_POINTS_IMPORT_ENABLED === 'true' ? temporaryS3UploadOrigin() : null;
@@ -32,6 +33,7 @@ export async function beginPointsUpload(ctx, args, sign = signTemporaryS3Upload)
   const input = beginPointsUploadSchema.parse(args);
   const actor = await uploadActor(ctx);
   const row = await loadPointsSetup(actor, input.setupId);
+  requirePointsCard(row, input.cardId, 'import');
   const expiresIn = Math.min(90, Math.floor((row.expiresAt.getTime() - Date.now()) / 1000));
   if (expiresIn <= 0) throw new NotFoundError('This campaign setup is unavailable or expired.');
   const id = randomBytes(16).toString('hex');
@@ -59,6 +61,7 @@ export async function finishPointsUpload(ctx, args, read = readTemporaryS3Upload
   const input = finishPointsUploadSchema.parse(args);
   const actor = await uploadActor(ctx);
   const row = await loadPointsSetup(actor, input.setupId);
+  requirePointsCard(row, input.cardId, 'import');
   const upload = currentUpload(row, input.uploadId);
   if (upload.review) return upload.review;
   const { key, size, mime, name } = upload;
@@ -74,7 +77,9 @@ export async function finishPointsUpload(ctx, args, read = readTemporaryS3Upload
     return await reviewPointsSpreadsheet(actor, row, bytes, name, upload);
   } catch (error) {
     if (error.name !== 'VersionError') throw error;
-    const latest = currentUpload(await loadPointsSetup(actor, input.setupId), input.uploadId);
+    const refreshed = await loadPointsSetup(actor, input.setupId);
+    requirePointsCard(refreshed, input.cardId, 'import');
+    const latest = currentUpload(refreshed, input.uploadId);
     if (latest.review) return latest.review;
     throw new ApiError(409, 'The setup changed during verification. Try verifying again.', 'UPLOAD_RETRY');
   }
