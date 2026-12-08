@@ -613,7 +613,12 @@ function requireCaller(ctx) {
 // validation, funding resolution, name claim and save service.
 export async function planNewPointsDraft({ tenantId, actor, input }) {
   const requested = parseDraft(input);
-  if (requested.campaignId) throw new ApiError(409, 'Use the existing campaign workflow', 'CAMPAIGN_ALREADY_EXISTS');
+  if (requested.campaignId) {
+    throw new ApiError(409, 'That campaign already exists. Continue with its existing workflow instead of creating another.', 'CAMPAIGN_ALREADY_EXISTS', {
+      canContinue: true,
+      recoveryActions: ['continue_existing_campaign'],
+    });
+  }
   assertDraftWriter(actor);
   await assertDraftTarget(tenantId, actor.user, requested);
   return { ...requested, logicalKey: nameKey(requested) };
@@ -625,7 +630,12 @@ export async function saveReservedPointsDraft({ tenantId, actor, input, campaign
   catch (error) {
     if (!duplicateKey(error)) throw error;
     const claim = await McpPointsDraftClaim.findOne({ tenantId, logicalKey: nameKey(input) });
-    if (String(claim?.campaignId) !== String(campaignId)) throw new ApiError(409, 'A campaign already owns this name; use its existing workflow', 'CAMPAIGN_ALREADY_EXISTS');
+    if (String(claim?.campaignId) !== String(campaignId)) {
+      throw new ApiError(409, 'A campaign with this name already exists. Continue with the existing campaign or choose a different name.', 'CAMPAIGN_ALREADY_EXISTS', {
+        canContinue: true,
+        recoveryActions: ['continue_existing_campaign', 'choose_different_name'],
+      });
+    }
   }
   const entityId = await spendEntityId(tenantId, actor, input);
   return savePointsDraft({ tenantId, userId: actor.user.userId, user: actor.user, reservedCampaignId: campaignId,
@@ -681,6 +691,7 @@ const DRAFT_ERRORS = {
   VALIDATION: 'Campaign draft details are not valid.',
   CAMPAIGN_LOCKED: 'Only an incomplete campaign can be saved as a draft.',
   INVALID_CAMPAIGN_TYPE: 'Only points campaigns can be saved as a draft.',
+  CAMPAIGN_ALREADY_EXISTS: 'A campaign with this name already exists. Continue with the existing campaign or choose a different name.',
   CONFIRMATION_STALE: 'This preview is out of date. Prepare the draft again.',
   CONFIRMATION_EXPIRED: 'This confirmation has expired. Prepare the draft again.',
   CONFIRMATION_REUSED: 'This confirmation was already used.',
@@ -694,5 +705,9 @@ const DRAFT_ERRORS = {
 };
 
 export function pointsDraftError(error, fallback) {
+  if (error?.code === 'CAMPAIGN_ALREADY_EXISTS' && error.message
+    && !/RuntimeException|INVALID_ARGUMENT/i.test(error.message)) {
+    return error.message;
+  }
   return DRAFT_ERRORS[error?.code] || fallback;
 }

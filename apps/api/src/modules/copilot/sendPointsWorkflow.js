@@ -14,6 +14,7 @@ import * as ledger from '../../services/ledger.service.js';
 import { visibleFunds } from '../mcp/walletVisibility.js';
 import { pointsPresentation } from '../mcp/pointsPresentation.js';
 import { employeeReaderFromContext } from '../mcp/employeesRead.js';
+import { campaignAlreadyExistsError } from '../mcp/pointsSetupErrors.js';
 import { campaignsPreparePointsDraftInputSchema, planNewPointsDraft, saveReservedPointsDraft } from '../mcp/campaignsDraftWrite.js';
 import { captureDraftProof, proveDraft } from '../mcp/pointsDraftRecovery.js';
 import { McpWriteConfirmation } from '../mcp/mcpWriteConfirmation.model.js';
@@ -94,7 +95,7 @@ async function planSend(tenantId, actor, request, approved = null, ownCampaignId
   const existing = await Campaign.find({ tenantId, type: 'points',
     ...(actor.user.scopeType === 'entity' ? { entityId: { $in: actor.user.assignedEntityIds } } : {}) }).select('name status');
   const conflict = existing.find(row => String(row._id) !== String(ownCampaignId || '') && normalizedName(row.name) === normalizedName(request.name));
-  if (conflict) throw new ApiError(409, `Campaign "${conflict.name}" already exists (${conflict.status}); use its existing campaign workflow`, 'CAMPAIGN_ALREADY_EXISTS');
+  if (conflict) throw campaignAlreadyExistsError(conflict);
   const schedule = { mode: draft.schedule?.mode || 'now', sendAt: draft.schedule?.sendAt ? new Date(draft.schedule.sendAt).toISOString() : null,
     timezone: draft.schedule?.timezone || 'Asia/Kolkata' };
   const resources = { recipients: sorted(draft.resolvedRecipients),

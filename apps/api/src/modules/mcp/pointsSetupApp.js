@@ -110,6 +110,9 @@ button.text-action:hover:not(:disabled){border-color:transparent;color:var(--sm-
 @media(prefers-reduced-motion:reduce){.send-processing::before{animation:none}}
 .receipt-reference p{font-weight:600;margin:3px 0 0}
 #status{margin:8px var(--sm-padding) 0}
+#name-recovery{display:grid;gap:8px;margin:10px var(--sm-padding) 0;padding:12px;border:1px solid var(--sm-border);border-radius:12px}
+#name-recovery[hidden]{display:none!important}
+#name-recovery input{width:100%}
 @media(max-width:410px){#search-form{grid-template-columns:1fr auto}#search-form input:first-child{grid-column:1 / -1}}
 `;
 
@@ -196,11 +199,17 @@ function startPointsSetup(directOrigin, icons) {
   async function tool(name, args) {
     const result = await callTool(name, args);
     if (result?.isError) {
+      const details = result.structuredContent || {};
       const error = new Error(result.content?.[0]?.text || 'ShelfMerch could not complete this step.');
-      error.code = result.structuredContent?.code;
+      error.code = details.code;
+      error.campaignName = details.campaignName;
+      error.campaignStatus = details.campaignStatus;
+      error.canContinue = details.canContinue === true;
+      error.recoveryActions = Array.isArray(details.recoveryActions) ? details.recoveryActions : [];
       throw error;
     }
-    const payload = result?._meta?.setupResult ?? (args.action === 'configure' ? result?.structuredContent : undefined);
+    const payload = result?._meta?.setupResult ?? (args.action === 'configure' || args.action === 'renameCampaign'
+      ? result?.structuredContent : undefined);
     if (!payload) throw new Error('ChatGPT did not return the ShelfMerch response. Reopen the setup to check your progress.');
     return payload;
   }
@@ -219,14 +228,43 @@ function startPointsSetup(directOrigin, icons) {
   function setupBinding() {
     return { setupId: setup.setupId, ...(setup.flowCard && { cardId: setup.flowCard.id }) };
   }
+  function clearNameRecovery() {
+    by('name-recovery')?.replaceChildren();
+    if (by('name-recovery')) by('name-recovery').hidden = true;
+  }
+  function showNameRecovery(error) {
+    const host = by('name-recovery');
+    if (!host || !error?.recoveryActions?.includes('choose_different_name')) return;
+    host.hidden = false;
+    host.replaceChildren();
+    const hint = line('Enter a different campaign name, then retry the review.');
+    const field = document.createElement('input');
+    field.type = 'text';
+    field.maxLength = 160;
+    field.value = setup.name || '';
+    field.setAttribute('aria-label', 'New campaign name');
+    const save = button('Use this name', async () => {
+      const name = field.value.trim();
+      if (!name) throw new Error('Enter a campaign name.');
+      const next = await action('renameCampaign', { name });
+      Object.assign(setup, next);
+      by('name').value = setup.name || name;
+      clearNameRecovery();
+      by('status').textContent = 'Campaign name updated. Review the campaign again when you are ready.';
+    });
+    save.className = 'sm-primary';
+    host.append(hint, field, save);
+  }
   function safe(fn) {
     return async () => {
       if (busy || setup?.flowCard?.summary) return;
       busy = true;
       by('status').textContent = '';
+      clearNameRecovery();
       try { await fn(); }
       catch (error) {
         by('status').textContent = error.message;
+        if (error.code === 'CAMPAIGN_ALREADY_EXISTS') showNameRecovery(error);
         if (setup?.flowCard && error.code === 'STALE_CARD') {
           try {
             const { flowCard } = await action('cardStatus');
@@ -1230,7 +1268,7 @@ export function readPointsSetupApp(uri = POINTS_SETUP_URI) {
   return { contents: [{ uri, mimeType: 'text/html;profile=mcp-app',
     _meta: { ui: { prefersBorder: false, ...(directOrigin && { csp: { connectDomains: [directOrigin] } }) },
       ...([POINTS_SETUP_URI, POINTS_STEP_URI].includes(uri) && { 'openai/widgetDescription':
-        'The card contains the Send Points controls. Use the verified completion and next action from the tool result for a short conversational reply. Avoid repeating the form instructions.' }) },
+        'The interactive Send Points card is already shown above. Reply with one or two short sentences matching the tool result reply field for this current card. Use only confirmed values from the tool result. Do not repeat form instructions or invent earlier-step narration.' }) },
     text: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 ${mcpCardStyles}
@@ -1315,6 +1353,7 @@ ${pointsSetupStyles}
   <header class="card-heading">${icons.select}<h2 class="sm-title" id="card-complete-title"></h2></header>
   <div id="card-complete-details"></div>
 </section>
+<div id="name-recovery" hidden></div>
 <p role="status" id="status"></p><script>${mcpCardTypographyScript}(${startPointsSetup.toString()})(${JSON.stringify(directOrigin)}, ${JSON.stringify(icons)});</script>
 </body></html>`,
   }] };

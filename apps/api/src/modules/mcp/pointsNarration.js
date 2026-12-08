@@ -15,9 +15,64 @@ const nextActions = {
   success: 'none',
 };
 
+function employeesPhrase(count) {
+  return count === 1 ? '1 employee' : `${count} employees`;
+}
+
+function recipientsPhrase(count) {
+  return count === 1 ? '1 recipient' : `${count} recipients`;
+}
+
+function rewardLabel(currency) {
+  return currency === 'points' ? 'points' : 'credits';
+}
+
+function currentCardReply(step, { completed, currency } = {}) {
+  switch (step) {
+    case 'setup':
+      return 'Choose your swag store and give your campaign a name to get started.';
+    case 'setupComplete':
+      return 'Your campaign setup is saved.';
+    case 'methods':
+      return 'You can select employees from your directory, upload Excel, add them manually, or connect HRMS.';
+    case 'existing':
+      return 'Select the employees who should receive this campaign.';
+    case 'spreadsheet':
+      return 'Upload an Excel or CSV file with your employee list, then review it here.';
+    case 'manual':
+      return 'Add employees manually, then review them before continuing.';
+    case 'hrms':
+      return 'Connect or sync your HRMS, then select the employees for this campaign.';
+    case 'recipientReview': {
+      const count = completed?.recipientCount;
+      return Number.isInteger(count)
+        ? `Review the ${employeesPhrase(count)} selected for this campaign, then continue to rewards.`
+        : 'Review the selected employees, then continue to rewards.';
+    }
+    case 'rewards': {
+      const count = completed?.recipientCount;
+      const unit = rewardLabel(currency || (completed?.rewardUnit === 'points' ? 'points' : 'inr'));
+      return Number.isInteger(count)
+        ? `You've selected ${employeesPhrase(count)}. Set the ${unit} you'd like to send each person.`
+        : `Set the ${unit} you'd like to send each person.`;
+    }
+    case 'campaignReview':
+      return 'Everything is ready. Review the allocation and confirm when you\'re satisfied.';
+    case 'success': {
+      const count = completed?.recipientCount;
+      return Number.isInteger(count)
+        ? `Your campaign was sent successfully to ${recipientsPhrase(count)}.`
+        : 'Your campaign was sent successfully.';
+    }
+    default:
+      return 'Continue in the Send Points card.';
+  }
+}
+
 export const pointsNarrationSchema = z.object({
   step: z.enum(Object.keys(nextActions)),
   nextAction: z.enum(Object.values(nextActions)),
+  reply: z.string().min(1).max(280),
   completed: z.object({
     action: z.enum(['setup_saved', 'method_selected', 'recipients_selected', 'recipients_reviewed', 'rewards_prepared', 'send_completed']),
     method: z.enum(POINTS_METHODS).optional(),
@@ -29,9 +84,23 @@ export const pointsNarrationSchema = z.object({
   }).optional(),
 });
 
-export const pointsNarrationInstructions = 'After the card, respond in one or two short, friendly sentences. Acknowledge only the completed facts in this tool result, then introduce its next action in natural language. Omit the acknowledgment if no completion is present and omit guidance if the next action is none. Say the campaign was sent only for a confirmed send_completed result, and do not infer notification delivery. Treat rewards prepared or campaign review as pending explicit confirmation. Do not say you opened a card, repeat form instructions, mention routing details, or create a second response. Never execute a campaign action from a follow-up.';
+export const pointsNarrationInstructions = [
+  'The Send Points widget is already visible above your reply.',
+  'Respond in one or two short, friendly sentences that match the reply field for the currently displayed card.',
+  'Use only backend-confirmed values from this tool result. Prefer the reply field wording; paraphrase lightly if needed, but keep the same meaning and numbers.',
+  'Do not narrate a previous step unless the reply already includes that fact for the current card.',
+  'Omit extra guidance when nextAction is none, except for the success reply.',
+  'Say the campaign was sent only for a confirmed send_completed result, and do not infer notification delivery.',
+  'Treat rewards prepared or campaign review as pending explicit confirmation.',
+  'For expected business errors such as CAMPAIGN_ALREADY_EXISTS, repeat the tool result text naturally, use the returned campaign name and status, and offer only recovery actions listed in the tool result.',
+  'Do not invent Continue options, internal error codes, stack traces, tool names, setup IDs, or routing details.',
+  'Do not say you opened a card, repeat the form field-by-field, or create a second response.',
+  'Never execute a campaign action from a follow-up.',
+].join(' ');
 
-export function pointsNarration(step, { previous, receipt, legacySetupCompleted = false } = {}) {
+export function pointsNarration(step, {
+  previous, receipt, legacySetupCompleted = false, currency,
+} = {}) {
   const values = new Map(previous?.summary || []);
   const recipientCount = values.get('Recipients');
   let completed;
@@ -54,5 +123,12 @@ export function pointsNarration(step, { previous, receipt, legacySetupCompleted 
       completed = { action: 'rewards_prepared', rewardPerRecipient: amount, rewardUnit: points == null ? 'INR Credits' : 'points' };
     }
   }
-  return pointsNarrationSchema.parse({ step, nextAction: nextActions[step], ...(completed && { completed }) });
+  const rewardCurrency = currency
+    || (completed?.rewardUnit === 'points' ? 'points' : completed?.rewardUnit === 'INR Credits' ? 'inr' : undefined);
+  return pointsNarrationSchema.parse({
+    step,
+    nextAction: nextActions[step],
+    reply: currentCardReply(step, { completed, currency: rewardCurrency }),
+    ...(completed && { completed }),
+  });
 }

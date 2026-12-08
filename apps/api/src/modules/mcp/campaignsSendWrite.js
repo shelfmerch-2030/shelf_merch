@@ -757,6 +757,7 @@ const WRITE_ERRORS = {
   SCHEDULE_UNSUPPORTED: 'Only campaigns that send now are supported.',
   INSUFFICIENT_FUNDS: 'The wallet does not have enough available budget.',
   INSUFFICIENT_ENTITY_BUDGET: 'The department does not have enough remaining budget.',
+  CAMPAIGN_ALREADY_EXISTS: 'A campaign with this name already exists. Choose a different name or continue with the existing campaign workflow.',
   LAUNCH_IN_PROGRESS: 'This campaign launch is already in progress.',
   CONFIRMATION_STALE: 'This preview is out of date. Prepare it again.',
   CONFIRMATION_EXPIRED: 'This confirmation has expired. Prepare it again.',
@@ -771,5 +772,9 @@ const WRITE_ERRORS = {
 };
 
 export function campaignSendError(error, fallback) {
+  if (error?.code === 'CAMPAIGN_ALREADY_EXISTS' && error.message
+    && !/RuntimeException|INVALID_ARGUMENT/i.test(error.message)) {
+    return error.message;
+  }
   return WRITE_ERRORS[error?.code] || fallback;
 }

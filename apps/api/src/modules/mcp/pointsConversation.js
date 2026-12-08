@@ -7,13 +7,15 @@ export const POINTS_METHOD_LABELS = {
 };
 const methods = new Set(POINTS_METHODS);
 const actions = {
-  setup: ['configure'], methods: ['chooseMethod', 'configure'],
-  existing: [], spreadsheet: ['import', 'saveEmployees'], manual: ['reviewEmployees', 'saveEmployees'],
-  hrms: ['hris', 'connectHris', 'checkHris', 'cancelHris', 'syncHris'],
-  recipientReview: ['setRewards', 'changeMethod'], rewards: ['wallets', 'reviewSend', 'backToRecipients'],
-  campaignReview: ['send', 'backToRewards'], success: [],
+  setup: ['configure', 'renameCampaign'], methods: ['chooseMethod', 'configure', 'renameCampaign'],
+  existing: ['renameCampaign'], spreadsheet: ['import', 'saveEmployees', 'renameCampaign'],
+  manual: ['reviewEmployees', 'saveEmployees', 'renameCampaign'],
+  hrms: ['hris', 'connectHris', 'checkHris', 'cancelHris', 'syncHris', 'renameCampaign'],
+  recipientReview: ['setRewards', 'changeMethod', 'renameCampaign'],
+  rewards: ['wallets', 'reviewSend', 'backToRecipients', 'renameCampaign'],
+  campaignReview: ['send', 'backToRewards', 'renameCampaign'], success: [],
 };
-const methodActions = ['directory', 'selection', 'configure', 'reviewRecipients', 'changeMethod'];
+const methodActions = ['directory', 'selection', 'configure', 'renameCampaign', 'reviewRecipients', 'changeMethod'];
 
 function card(step, opened = false) {
   return { id: randomBytes(16).toString('hex'), reference: newPointsReference(), step, opened };

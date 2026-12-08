@@ -483,6 +483,7 @@ import { POINTS_RECIPIENTS_URI, POINTS_RECIPIENTS_LEGACY_URIS, POINTS_SETUP_URI,
   openPointsSetup, openPointsStep, pointsRecipientsOpenSchema, pointsSetupAction, pointsSetupActionSchema, pointsSetupFile,
   pointsSetupFileSchema, pointsSetupOpenSchema, pointsStepOpenSchema } from './pointsSetup.js';
 import { pointsNarration, pointsNarrationInstructions, pointsNarrationSchema } from './pointsNarration.js';
+import { pointsSetupErrorPayload } from './pointsSetupErrors.js';
 import { readPointsSetupApp } from './pointsSetupApp.js';
 import { beginPointsUpload, beginPointsUploadSchema, directPointsUploadOrigin, finishPointsUpload, finishPointsUploadSchema,
   POINTS_IMPORT_SCOPES } from './pointsDirectUpload.js';
@@ -543,7 +544,8 @@ export const shelfMerchMcpHandler = createMcpHandler(
     }, async (args, ctx) => {
       try {
         const setup = await openPointsSetup(ctx, args, { conversational: conversationalPoints, fullConversation: conversationalPoints });
-        const publicResult = setup.flowCard ? pointsNarration(setup.flowCard.summary ? 'setupComplete' : 'setup')
+        const publicResult = setup.flowCard
+          ? pointsNarration(setup.flowCard.summary ? 'setupComplete' : 'setup', { currency: setup.currency })
           : conversationalPoints ? {} : { setupId: setup.setupId };
         return { structuredContent: publicResult, _meta: { setup },
           content: setup.flowCard ? [] : [{ type: 'text', text: 'Continue in the Send Points setup card.' }] };
@@ -617,9 +619,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         return { _meta: { setupResult: result }, content: [] };
       }
       catch (error) {
-        const code = error instanceof ApiError && error.code ? error.code : 'POINTS_SETUP_ACTION_FAILED';
-        return { isError: true, structuredContent: { code }, content: [{ type: 'text', text: error instanceof ApiError && error.status < 500
-          ? error.message : 'ShelfMerch could not complete this step. Try reopening the setup.' }] };
+        return pointsSetupErrorPayload(error);
       }
     });
     const importScopes = POINTS_IMPORT_SCOPES;

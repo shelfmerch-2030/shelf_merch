@@ -21,16 +21,19 @@ import { SPREADSHEET_TYPES } from '../../middleware/upload.middleware.js';
 import { activePointsCard, advancePointsCard, claimPointsCard, newPointsConversation, newPointsReference, POINTS_METHOD_LABELS,
   POINTS_METHODS, pointsCardStatus, requirePointsCard } from './pointsConversation.js';
 import { pointsNarration } from './pointsNarration.js';
+import { assertUniquePointsCampaignName } from './pointsSetupErrors.js';
 
-export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v18.html';
-export const POINTS_RECIPIENTS_URI = 'ui://shelfmerch/points-recipients-v3.html';
+export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v20.html';
+export const POINTS_RECIPIENTS_URI = 'ui://shelfmerch/points-recipients-v5.html';
 export const POINTS_RECIPIENTS_LEGACY_URIS = [
   'ui://shelfmerch/points-recipients-v1.html', 'ui://shelfmerch/points-recipients-v2.html',
+  'ui://shelfmerch/points-recipients-v3.html', 'ui://shelfmerch/points-recipients-v4.html',
 ];
-export const POINTS_STEP_URI = 'ui://shelfmerch/points-step-v5.html';
+export const POINTS_STEP_URI = 'ui://shelfmerch/points-step-v7.html';
 export const POINTS_STEP_LEGACY_URIS = [
   'ui://shelfmerch/points-step-v1.html', 'ui://shelfmerch/points-step-v2.html',
   'ui://shelfmerch/points-step-v3.html', 'ui://shelfmerch/points-step-v4.html',
+  'ui://shelfmerch/points-step-v5.html', 'ui://shelfmerch/points-step-v6.html',
 ];
 export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v1.html',
@@ -50,6 +53,8 @@ export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v15.html',
   'ui://shelfmerch/points-setup-v16.html',
   'ui://shelfmerch/points-setup-v17.html',
+  'ui://shelfmerch/points-setup-v18.html',
+  'ui://shelfmerch/points-setup-v19.html',
 ];
 export const POINTS_SETUP_SCOPE = ['campaigns:draft', 'employees:read'];
 export const POINTS_SEND_SCOPE = ['wallets:allocate', 'campaigns:send'];
@@ -77,7 +82,7 @@ export const pointsStepOpenSchema = z.object({ setupId: id.optional(), cardId: p
   resume: z.boolean().optional() }).strict();
 export const pointsSetupActionSchema = z.object({
   setupId: id,
-  action: z.enum(['directory', 'configure', 'setupStatus', 'selection', 'reviewEmployees', 'saveEmployees', 'reviewSend', 'send', 'wallets',
+  action: z.enum(['directory', 'configure', 'renameCampaign', 'setupStatus', 'selection', 'reviewEmployees', 'saveEmployees', 'reviewSend', 'send', 'wallets',
     'hris', 'connectHris', 'checkHris', 'cancelHris', 'syncHris', 'cardStatus', 'chooseMethod', 'reviewRecipients', 'setRewards',
     'changeMethod', 'backToRecipients', 'backToRewards']),
   cardId: pointsCardId,
@@ -193,7 +198,7 @@ export async function openPointsStep(ctx, args, { legacyOnly = false } = {}) {
     row.setupCompletion.recipientsOpened = true;
     await saveOpenedStep(row);
     return { ...setup, card: 'recipients', recipientsEditKey: row.setupCompletion.recipientsEditKey,
-      narration: pointsNarration('methods', { legacySetupCompleted: !resume }) };
+      narration: pointsNarration('methods', { legacySetupCompleted: !resume, currency: row.currency || setup.currency }) };
   }
   const current = activePointsCard(row);
   if (args.reference && current?.reference !== args.reference) {
@@ -208,7 +213,9 @@ export async function openPointsStep(ctx, args, { legacyOnly = false } = {}) {
       .map(item => ({ name: item.name, department: item.department }));
   }
   await saveOpenedStep(row);
-  return { ...setup, flowCard, narration: pointsNarration(flowCard.step, { previous, receipt: setup.receipt }) };
+  return { ...setup, flowCard, narration: pointsNarration(flowCard.step, {
+    previous, receipt: setup.receipt, currency: row.currency || setup.currency,
+  }) };
 }
 
 async function resolvePointsHandoff(actor, args) {
@@ -454,6 +461,17 @@ export async function pointsSetupAction(ctx, args, { prepareSend = prepareSendPo
     await markDirectoryReady({ employeesAddedInLastBatch: result.added });
     return { ...state(row), result, page: await directory(actor, { limit: 25 }) };
   }
+  if (args.action === 'renameCampaign') {
+    if (row.sendStarted) throw new ApiError(409, 'This campaign has already started. Reopen its confirmation to check the outcome.');
+    if (!args.name) throw new ApiError(422, 'Enter a campaign name.', 'VALIDATION');
+    await assertUniquePointsCampaignName(actor.tenantId, args.name, {
+      assignedEntityIds: actor.user.scopeType === 'entity' ? actor.user.assignedEntityIds : undefined,
+    });
+    row.name = args.name;
+    row.sendReview = null;
+    await row.save();
+    return state(row);
+  }
   if (args.action === 'configure') {
     if (!current && row.conversational && row.setupCompletion && args.recipientsEditKey !== row.setupCompletion.recipientsEditKey) {
       throw new ApiError(409, 'This setup step is already complete.', 'SETUP_COMPLETED');
@@ -465,6 +483,9 @@ export async function pointsSetupAction(ctx, args, { prepareSend = prepareSendPo
     if (shop.currencyMode === 'inr' && !args.acknowledgeCredits) {
       throw new ApiError(422, 'Acknowledge that this store uses INR Credits.', 'VALIDATION');
     }
+    await assertUniquePointsCampaignName(actor.tenantId, args.name, {
+      assignedEntityIds: actor.user.scopeType === 'entity' ? actor.user.assignedEntityIds : undefined,
+    });
     row.name = args.name;
     row.shopId = shop.id;
     row.currency = shop.currencyMode;

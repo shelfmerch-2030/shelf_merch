@@ -88,15 +88,40 @@ it('acknowledges Zoho sync only after the local sync stub succeeds on retry', as
   }
 });
 
-it('uses next-step guidance for new and reopened cards without inventing completion facts', () => {
-  expect(pointsNarration('setup')).toEqual({ step: 'setup', nextAction: 'choose_a_swag_store_and_name_the_campaign' });
+it('uses current-card reply guidance without inventing completion facts', () => {
+  expect(pointsNarration('setup')).toEqual({
+    step: 'setup',
+    nextAction: 'choose_a_swag_store_and_name_the_campaign',
+    reply: 'Choose your swag store and give your campaign a name to get started.',
+  });
+  expect(pointsNarration('methods')).toMatchObject({
+    reply: 'You can select employees from your directory, upload Excel, add them manually, or connect HRMS.',
+  });
   expect(pointsNarration('campaignReview')).not.toHaveProperty('completed');
+  expect(pointsNarration('campaignReview').reply)
+    .toBe('Everything is ready. Review the allocation and confirm when you\'re satisfied.');
   expect(pointsNarration('campaignReview', { previous: { step: 'rewards', summary: [['Points per recipient', 500]] } }).completed)
     .toEqual({ action: 'rewards_prepared', rewardPerRecipient: 500, rewardUnit: 'points' });
+  expect(pointsNarration('rewards', {
+    previous: { step: 'recipientReview', summary: [['Recipients', 2]] }, currency: 'inr',
+  })).toMatchObject({
+    completed: { action: 'recipients_reviewed', recipientCount: 2 },
+    reply: "You've selected 2 employees. Set the credits you'd like to send each person.",
+  });
   expect(pointsNarration('rewards', { previous: { step: 'campaignReview', summary: [['Status', 'Returned to rewards']] } }))
     .not.toHaveProperty('completed');
   expect(pointsNarration('success', { receipt: { outcome: 'in_progress' } })).not.toHaveProperty('completed');
-  expect(pointsNarration('setupComplete')).toMatchObject({ nextAction: 'none', completed: { action: 'setup_saved' } });
+  expect(pointsNarration('success', { receipt: { outcome: 'completed', recipientCount: 2 } })).toEqual({
+    step: 'success',
+    nextAction: 'none',
+    reply: 'Your campaign was sent successfully to 2 recipients.',
+    completed: { action: 'send_completed', recipientCount: 2 },
+  });
+  expect(pointsNarration('setupComplete')).toMatchObject({
+    nextAction: 'none',
+    completed: { action: 'setup_saved' },
+    reply: 'Your campaign setup is saved.',
+  });
 });
 
 it('claims one new card, supports explicit reopen, and locks the replaced instance', async () => {
@@ -219,7 +244,11 @@ it.each(['ChatGPT bridge', 'MCP bridge'])('uses the %s for separate cards and re
     setup.by('configure-continue').click();
     setup.by('configure-continue').click();
     const methods = await next(setup, 'onboarding', 'methods');
-    expect(methods.data.narration).toMatchObject({ completed: { action: 'setup_saved' }, nextAction: 'choose_how_to_add_recipients' });
+    expect(methods.data.narration).toMatchObject({
+      completed: { action: 'setup_saved' },
+      nextAction: 'choose_how_to_add_recipients',
+      reply: 'You can select employees from your directory, upload Excel, add them manually, or connect HRMS.',
+    });
     methods.by('options').querySelector('button').click();
     const selection = await next(methods, 'recipients', 'existing');
     const checkbox = selection.by('employees').querySelector('input');
@@ -239,15 +268,21 @@ it.each(['ChatGPT bridge', 'MCP bridge'])('uses the %s for separate cards and re
     expect(selected.by('recipient-review-list').textContent).toContain('Ada Doe');
     selected.by('recipient-review-continue').click();
     const rewards = await next(selected, 'allocation', 'rewards');
-    expect(rewards.data.narration).toMatchObject({ completed: { action: 'recipients_reviewed', recipientCount: 1 },
-      nextAction: 'choose_the_budget_and_reward_per_recipient' });
+    expect(rewards.data.narration).toMatchObject({
+      completed: { action: 'recipients_reviewed', recipientCount: 1 },
+      nextAction: 'choose_the_budget_and_reward_per_recipient',
+      reply: "You've selected 1 employee. Set the credits you'd like to send each person.",
+    });
     rewards.by('wallet').value = walletId;
     rewards.by('amount').value = '300';
     rewards.by('amount').dispatchEvent(new rewards.window.Event('input', { bubbles: true }));
     rewards.by('review-next').click();
     const review = await next(rewards, 'review', 'campaignReview');
-    expect(review.data.narration).toMatchObject({ completed: { action: 'rewards_prepared', rewardPerRecipient: 300, rewardUnit: 'INR Credits' },
-      nextAction: 'review_the_campaign_and_confirm_only_if_ready' });
+    expect(review.data.narration).toMatchObject({
+      completed: { action: 'rewards_prepared', rewardPerRecipient: 300, rewardUnit: 'INR Credits' },
+      nextAction: 'review_the_campaign_and_confirm_only_if_ready',
+      reply: 'Everything is ready. Review the allocation and confirm when you\'re satisfied.',
+    });
     expect(prepareSend).toHaveBeenCalledOnce();
     expect(executeSend).not.toHaveBeenCalled();
     const confirm = review.by('send-preview').querySelector('.sm-primary');
@@ -258,7 +293,12 @@ it.each(['ChatGPT bridge', 'MCP bridge'])('uses the %s for separate cards and re
     expect(followUp).toHaveBeenCalledTimes(5);
     review.by('send-preview').querySelector('.send-recovery').click();
     const success = await next(review, 'review', 'success');
-    expect(success.data.narration).toEqual({ step: 'success', nextAction: 'none', completed: { action: 'send_completed', recipientCount: 1 } });
+    expect(success.data.narration).toEqual({
+      step: 'success',
+      nextAction: 'none',
+      reply: 'Your campaign was sent successfully to 1 recipient.',
+      completed: { action: 'send_completed', recipientCount: 1 },
+    });
     expect(success.by('send-preview').textContent).toContain('Points sent successfully');
     expect(success.by('send-preview').textContent).toContain('example-campaign');
     expect(executeSend).toHaveBeenCalledTimes(2);
