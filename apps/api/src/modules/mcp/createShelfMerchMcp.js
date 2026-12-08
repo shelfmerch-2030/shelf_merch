@@ -485,6 +485,7 @@ import { POINTS_RECIPIENTS_URI, POINTS_RECIPIENTS_LEGACY_URIS, POINTS_SETUP_URI,
 import { pointsNarration, pointsNarrationInstructions, pointsNarrationSchema } from './pointsNarration.js';
 import { pointsSetupErrorPayload } from './pointsSetupErrors.js';
 import { readPointsSetupApp } from './pointsSetupApp.js';
+import { registerSwagConversationTools } from './swagConversationTools.js';
 import { beginPointsUpload, beginPointsUploadSchema, directPointsUploadOrigin, finishPointsUpload, finishPointsUploadSchema,
   POINTS_IMPORT_SCOPES } from './pointsDirectUpload.js';
 
@@ -509,6 +510,10 @@ export const shelfMerchMcpHandler = createMcpHandler(
   () => {
     const server = new McpServer({ name: 'shelfmerch', version: '0.1.0' });
     const registerResultTool = (name, spec, handler) => registerWorkspaceResultTool(server, name, spec, handler);
+    const conversationalSwag = appEnv() !== 'production';
+    const freshSwagGuidance = conversationalSwag
+      ? 'For a new Create Swag Collection request, use collections_open_swag_setup. If there is already a legacy Swag Collection in this conversation, continue using its existing tools.' : '';
+    if (conversationalSwag) registerSwagConversationTools(server, requireScopes, CATALOG_PRODUCT_CARD_MIME);
     for (const [index, uri] of [MCP_RESULT_CARD_URI, ...MCP_RESULT_CARD_LEGACY_URIS].entries()) server.registerResource(index ? `workspace_result_card_legacy_${index}` : 'workspace_result_card', uri, {
       title: 'ShelfMerch workspace result',
       mimeType: MCP_RESULT_CARD_MIME,
@@ -780,7 +785,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       'catalog_search',
       {
         title: 'Search catalog',
-        description: CATALOG_SEARCH_DESCRIPTION,
+        description: conversationalSwag ? CATALOG_SEARCH_DESCRIPTION.replace('A new swag collection starts with collections_get_swag_workflow. Follow its step before searching or publishing.', freshSwagGuidance) : CATALOG_SEARCH_DESCRIPTION,
         inputSchema: catalogSearchInputSchema,
         outputSchema: catalogSearchOutputSchema,
         annotations: {
@@ -890,7 +895,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       'catalog_list_categories',
       {
         title: 'List catalog categories',
-        description: CATALOG_LIST_CATEGORIES_DESCRIPTION,
+        description: conversationalSwag ? CATALOG_LIST_CATEGORIES_DESCRIPTION.replace('For a new swag collection, call collections_get_swag_workflow first. Show these categories only after that workflow asks for them.', freshSwagGuidance) : CATALOG_LIST_CATEGORIES_DESCRIPTION,
         inputSchema: catalogListCategoriesInputSchema,
         outputSchema: catalogListCategoriesOutputSchema,
         annotations: {
@@ -2082,7 +2087,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       );
     }
     const swagWorkflowTools = [
-      ['collections_get_swag_workflow', 'Read swag collection workflow', SWAG_WORKFLOW_GET_DESCRIPTION, swagWorkflowGetInputSchema, swagWorkflowOutputSchema, true, getSwagWorkflowForCaller, 'Swag workflow status failed.'],
+      ['collections_get_swag_workflow', 'Read swag collection workflow', [SWAG_WORKFLOW_GET_DESCRIPTION, freshSwagGuidance].filter(Boolean).join(' '), swagWorkflowGetInputSchema, swagWorkflowOutputSchema, true, getSwagWorkflowForCaller, 'Swag workflow status failed.'],
       ['collections_continue_swag_workflow', 'Continue swag collection workflow', SWAG_WORKFLOW_CONTINUE_DESCRIPTION, swagWorkflowContinueInputSchema, swagWorkflowOutputSchema, false, continueSwagWorkflowForCaller, 'Swag workflow update failed.'],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback] of swagWorkflowTools) {

@@ -1,4 +1,5 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { ApiError, ForbiddenError } from '../../utils/errors.js';
 import { rolesForTenantArea } from '../../middleware/tenantAccess.middleware.js';
@@ -14,14 +15,22 @@ import { McpCollectionPickerTicket } from './mcpCollectionPickerTicket.model.js'
 import { McpShopAssetTicket } from './mcpShopAssetTicket.model.js';
 import { McpSwagWorkflow } from './mcpSwagWorkflow.model.js';
 import { getProductDesignOptions } from './productDesignOptions.js';
+import { actOnSwagPicker, prepareCollectionProductPicker } from './collectionPicker.js';
+import { storeChatArtwork } from './shopsAssetUpload.js';
+import {
+  activeSwagCard, advanceSwagCard, claimSwagCard, newSwagConversation, refreshSwagHandoff, requireSwagCard,
+  requireSwagDraftAccess, swagCardStatus,
+} from './swagConversation.js';
 import {
   executeProductArtworkDesign,
+  prepareProductArtworkUpload,
   prepareProductArtworkDesign,
 } from './productArtworkWrite.js';
 import {
   executeCollectionPublish,
   prepareCollectionPublish,
   resolveShop,
+  COLLECTION_DRAFT_PRODUCT_LIMIT,
 } from './shopsCollectionWrite.js';
 
 const ROLES = new Set(rolesForTenantArea('shops', 'write'));
@@ -305,6 +314,7 @@ async function syncProducts(row) {
     tenantId: row.tenantId,
     userId: row.userId,
     deferShop: true,
+    swagWorkflowId: { $exists: false },
     createdAt: { $gte: row.createdAt },
   }).sort({ createdAt: -1 }).limit(8);
   const ticket = tickets.find((item) => sameSet(item.categories, row.categories));
@@ -440,11 +450,13 @@ async function applyDesigns(row, actorUserId, overrides) {
         tenantId: row.tenantId,
         actorUserId,
         input,
+        swagWorkflowId: row.conversation ? row._id : undefined,
       });
       await executeProductArtworkDesign({
         tenantId: row.tenantId,
         actorUserId,
         input,
+        swagWorkflowId: row.conversation ? row._id : undefined,
         confirmationId: preview.confirmationId,
         idempotencyKey: randomBytes(16).toString('hex'),
       });
@@ -478,13 +490,14 @@ export function closeSwagWorkflowPublish(workflowId) {
 }
 
 export async function assertSwagWorkflowAllowsDraft({ tenantId, userId, name }) {
-  const row = await McpSwagWorkflow.findOne({ tenantId, userId, status: 'active' });
+  const row = await McpSwagWorkflow.findOne({ tenantId, userId, status: 'active', conversation: { $exists: false } });
   if (!row?.name || normalize(row.name) !== normalize(name) || row.collectionId) return;
   throw new ApiError(409, 'Choose products in the swag collection picker before saving this draft.', 'WORKFLOW_STEP');
 }
 
 export async function assertSwagWorkflowAllowsPublish({ tenantId, userId, collectionId, shopId }) {
-  const row = await McpSwagWorkflow.findOne({ tenantId, userId, status: 'active' });
+  await requireSwagDraftAccess(tenantId, collectionId);
+  const row = await McpSwagWorkflow.findOne({ tenantId, userId, status: 'active', conversation: { $exists: false } });
   if (!row) return;
   const collection = await Collection.findOne({ _id: collectionId, tenantId }).select('name');
   const ownsCollection = row.collectionId && String(row.collectionId) === String(collectionId);
@@ -592,7 +605,7 @@ async function advance(row, actorUserId, input) {
 }
 
 async function activeWorkflow(tenantId, userId) {
-  return McpSwagWorkflow.findOne({ tenantId, userId }).sort({ updatedAt: -1 });
+  return McpSwagWorkflow.findOne({ tenantId, userId, conversation: { $exists: false } }).sort({ updatedAt: -1 });
 }
 
 export async function getSwagWorkflow({ tenantId, actorUserId }) {
@@ -614,6 +627,11 @@ export async function continueSwagWorkflow({ tenantId, actorUserId, input }) {
   const parsed = swagWorkflowContinueInputSchema.safeParse(input || {});
   if (!parsed.success) throw invalid();
   const data = parsed.data;
+  await requireSwagDraftAccess(tenantId, data.collectionId);
+  if (data.artworkTicketId) {
+    const ticket = await McpShopAssetTicket.findOne({ tenantId, userId: actorUserId, ticketId: data.artworkTicketId }).select('draftCollectionId');
+    await requireSwagDraftAccess(tenantId, ticket?.draftCollectionId);
+  }
   let row = await activeWorkflow(tenantId, actorUserId);
   if (data.collectionId && (!row || (row.collectionId && String(row.collectionId) !== data.collectionId))) {
     throw new ApiError(409, 'This card belongs to a different collection.', 'WORKFLOW_STEP');
@@ -645,6 +663,326 @@ export async function continueSwagWorkflowForCaller(ctx, args) {
     actorUserId: caller.user.userId,
     input: args,
   });
+}
+
+const namedInput = name => swagWorkflowContinueInputSchema.pick({ [name]: true }).required();
+const ticketIdInput = z.string().min(8).max(80);
+const cardInputs = {
+  setName: namedInput('name'),
+  setCategories: namedInput('categories'),
+  preparePicker: z.object({}).strict(),
+  listProducts: z.object({ ticketId: ticketIdInput, page: z.number().int().positive().optional(), query: z.string().trim().max(120).optional() }).strict(),
+  stageSelection: z.object({ ticketId: ticketIdInput, catalogProductIds: z.array(objectId).min(1).max(COLLECTION_DRAFT_PRODUCT_LIMIT) }).strict(),
+  confirmDraft: z.object({ ticketId: ticketIdInput }).strict(),
+  prepareArtwork: z.object({ collectionId: objectId }).strict(),
+  verifyArtwork: z.object({ collectionId: objectId, artworkTicketId: ticketIdInput }).strict(),
+  applyArtwork: z.object({ collectionId: objectId, artworkTicketId: ticketIdInput, designs: z.array(designOverrideSchema).max(COLLECTION_DRAFT_PRODUCT_LIMIT).optional() }).strict(),
+  recoverArtwork: z.object({ collectionId: objectId, artworkTicketId: ticketIdInput }).strict(),
+  reviewMockups: z.object({ collectionId: objectId, shopId: objectId.optional() }).strict(),
+  selectStore: z.object({ collectionId: objectId, shopId: objectId }).strict(),
+};
+const writerActions = new Set(['preparePicker', 'stageSelection', 'confirmDraft', 'prepareArtwork', 'applyArtwork']);
+const uncertainDraftErrors = new Set(['IDEMPOTENT_REPLAY_IN_FLIGHT', 'IDEMPOTENCY_RECONCILIATION_REQUIRED', 'CONFIRMATION_REUSED']);
+const CARD_OPERATION_LEASE_MS = 5 * 60 * 1000;
+
+async function conversationalActor(ctx, { artworkWrite = false } = {}) {
+  const caller = requireCaller(ctx);
+  const granted = (ctx?.http?.authInfo ?? ctx?.authInfo)?.scopes || [];
+  if (!granted.includes('shops:publish') || (artworkWrite && !granted.includes('shops:write'))) {
+    throw new ForbiddenError('The required Swag Collection permission is missing');
+  }
+  const actor = { tenantId: caller.tenantId, actorUserId: caller.user.userId };
+  assertAdmin(await loadMcpActor(actor));
+  return actor;
+}
+
+async function exactSwagWorkflow(ctx, reference, options) {
+  const actor = await conversationalActor(ctx, options);
+  const row = typeof reference === 'string' && /^sw_[a-f0-9]{48}$/.test(reference)
+    ? await McpSwagWorkflow.findOne({ tenantId: actor.tenantId, userId: actor.actorUserId,
+      'conversation.reference': reference, 'conversation.expiresAt': { $gt: new Date() },
+    }) : null;
+  if (!row) throw new ApiError(404, 'This Swag Collection workflow is invalid or expired.', 'WORKFLOW_UNAVAILABLE');
+  return row;
+}
+
+async function saveSwagCard(row) {
+  row.markModified('conversation');
+  try {
+    await row.save();
+  } catch (error) {
+    if (error?.name !== 'VersionError') throw error;
+    throw new ApiError(409, 'This Swag Collection step changed. Refresh its status.', 'STALE_CARD');
+  }
+}
+
+function conversationalState(row, cardId) {
+  const current = activeSwagCard(row);
+  const previous = row.conversation.cards.at(-2);
+  const showNext = !current.opened && (!cardId || [current.id, previous?.id].includes(cardId));
+  return {
+    reference: row.conversation.reference,
+    expiresAt: row.conversation.expiresAt,
+    card: swagCardStatus(row, cardId),
+    ...(row.conversation.operation && { processing: {
+      action: row.conversation.operation.action, retryAfter: row.conversation.operation.retryAfter,
+    } }),
+    ...(showNext && { nextCard: {
+      id: current.id, revision: current.revision, step: current.step,
+      ...(current.referenceExpiresAt > new Date() && { reference: current.reference, expiresAt: current.referenceExpiresAt }),
+    } }),
+    state: {
+      name: row.name, categories: [...row.categories], pickerTicketId: row.pickerTicketId,
+      collectionId: String(row.collectionId || ''), artworkTicketId: row.artworkTicketId,
+      shopId: String(row.destinationShopId || ''), reviewed: row.reviewed, lastError: row.lastError,
+    },
+  };
+}
+
+export const swagSetupPrefillSchema = swagWorkflowContinueInputSchema.pick({ name: true });
+
+export async function startSwagConversation(ctx, input = {}) {
+  const actor = await conversationalActor(ctx);
+  const parsed = swagSetupPrefillSchema.safeParse(input);
+  if (!parsed.success) throw invalid();
+  await ensureIndexes();
+  const row = await McpSwagWorkflow.create({ tenantId: actor.tenantId, userId: actor.actorUserId,
+    name: parsed.data.name || '',
+    conversation: newSwagConversation(new mongoose.Types.ObjectId()),
+  });
+  return conversationalState(row);
+}
+
+export async function readSwagConversation(ctx, { reference, cardId }) {
+  return readConversationState(await exactSwagWorkflow(ctx, reference), cardId);
+}
+
+export async function openSwagConversationCard(ctx, { reference, ...claim }, expectedStep) {
+  const row = await exactSwagWorkflow(ctx, reference);
+  if (expectedStep && activeSwagCard(row).step !== expectedStep) {
+    throw new ApiError(409, 'This Swag Collection step has moved on. Use the latest card.', 'STALE_CARD');
+  }
+  claimSwagCard(row, claim);
+  await saveSwagCard(row);
+  return readConversationState(row);
+}
+
+export async function renewSwagConversationHandoff(ctx, { reference, cardId }) {
+  const row = await exactSwagWorkflow(ctx, reference);
+  if (refreshSwagHandoff(row, cardId)) await saveSwagCard(row);
+  return conversationalState(row, cardId);
+}
+
+async function readConversationState(row, cardId) {
+  const result = conversationalState(row, cardId);
+  if (result.card.completed) return result;
+  const [picker, artwork, draft, categories] = await Promise.all([
+    row.pickerTicketId && McpCollectionPickerTicket.findOne({ tenantId: row.tenantId, userId: row.userId,
+      ticketId: row.pickerTicketId, swagWorkflowId: row._id }).select('status selectedProductIds expiresAt'),
+    row.artworkTicketId && exactArtworkTicket(row),
+    row.collectionId && loadCollection(row),
+    result.card.step === 'categories' && listCatalogCategories(),
+  ]);
+  return { ...result, state: { ...result.state,
+    ...(row.pickerTicketId && { picker: {
+      status: picker && picker.expiresAt > new Date() ? picker.status : 'expired',
+      selectedProductIds: picker?.selectedProductIds || [],
+    } }),
+    ...(row.artworkTicketId && { artwork: {
+      status: artwork && artwork.expiresAt > new Date() ? artwork.status : 'expired',
+    } }),
+    ...(draft && { products: presentProducts(draft) }),
+    ...(categories && { catalogCategories: [...new Set(flattenCategories(categories.categories).map(item => item.name))] }),
+  } };
+}
+
+function requireSwagResource(actual, expected) {
+  if (!actual || actual !== String(expected || '')) {
+    throw new ApiError(404, 'This resource does not belong to the current Swag Collection step.', 'SWAG_RESOURCE_MISMATCH');
+  }
+}
+
+async function managedDraft(row) {
+  const draft = await loadCollection(row);
+  if (!draft || draft.status !== 'draft' || String(draft._id) !== String(row.conversation.draftId)) {
+    throw new ApiError(409, 'The saved swag draft is no longer available.', 'WORKFLOW_STEP');
+  }
+  return draft;
+}
+
+async function checkSwagResources(row, input) {
+  if (input.ticketId) requireSwagResource(input.ticketId, row.pickerTicketId);
+  if (input.collectionId) {
+    requireSwagResource(input.collectionId, row.collectionId);
+    await managedDraft(row);
+  }
+  if (input.artworkTicketId) requireSwagResource(input.artworkTicketId, row.artworkTicketId);
+}
+
+async function beginSwagOperation(row, action, input) {
+  const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+  const existing = row.conversation.operation;
+  if (existing && (existing.action !== action || existing.fingerprint !== fingerprint || existing.retryAfter > new Date())) {
+    throw new ApiError(409, 'This Swag Collection action is still processing. Check its status before retrying.', 'CARD_BUSY');
+  }
+  row.conversation.operation = { action, fingerprint, retryAfter: new Date(Date.now() + CARD_OPERATION_LEASE_MS) };
+  await saveSwagCard(row);
+}
+
+function keepSwagOperationAlive(row) {
+  const owner = { _id: row._id, tenantId: row.tenantId, userId: row.userId, __v: row.__v,
+    'conversation.operation.action': row.conversation.operation.action };
+  const interval = setInterval(() => {
+    McpSwagWorkflow.updateOne(owner, {
+      $set: { 'conversation.operation.retryAfter': new Date(Date.now() + CARD_OPERATION_LEASE_MS) },
+    }).catch(() => {});
+  }, CARD_OPERATION_LEASE_MS / 3);
+  interval.unref();
+  return interval;
+}
+
+async function runSwagCardAction(row, action, input) {
+  const actor = { tenantId: row.tenantId, actorUserId: row.userId };
+  switch (action) {
+    case 'setName':
+      row.name = input.name;
+      advanceSwagCard(row, 'categories', { Collection: row.name });
+      break;
+    case 'setCategories':
+      await acceptCategories(row, input.categories);
+      if (!row.lastError) advanceSwagCard(row, 'products', { Categories: row.categories.join(', ') });
+      break;
+    case 'preparePicker': {
+      if (await McpCollectionPickerTicket.exists({ tenantId: row.tenantId, userId: row.userId,
+        ticketId: row.pickerTicketId, swagWorkflowId: row._id, status: { $ne: 'expired' }, expiresAt: { $gt: new Date() },
+      })) return;
+      const picker = await prepareCollectionProductPicker({ ...actor, swagWorkflowId: row._id,
+        input: { name: row.name, categories: [...row.categories], deferShop: true },
+      });
+      row.pickerTicketId = picker.ticketId;
+      break;
+    }
+    case 'stageSelection':
+      return actOnSwagPicker(row, action, input);
+    case 'confirmDraft': {
+      const committed = await Collection.findOne({ _id: row.conversation.draftId, tenantId: row.tenantId,
+        createdBy: row.userId, name: row.name, status: 'draft', shopId: null, 'shopIds.0': { $exists: false },
+      });
+      const saved = committed
+        ? { id: String(committed._id), name: committed.name, status: 'draft', published: false, productCount: committed.productRefs.length }
+        : await actOnSwagPicker(row, action, input);
+      requireSwagResource(saved.id, row.conversation.draftId);
+      row.collectionId = saved.id;
+      await managedDraft(row);
+      advanceSwagCard(row, 'artwork', { Collection: row.name, Products: String(saved.productCount), Status: 'Draft saved' });
+      return saved;
+    }
+    case 'prepareArtwork': {
+      const ticket = await exactArtworkTicket(row);
+      if (ticket?.expiresAt > new Date() && (artworkUsable(ticket) || ticket.status === 'pending')) return;
+      const upload = await prepareProductArtworkUpload({ ...actor, input: {}, draftCollectionId: row.collectionId, swagWorkflowId: row._id });
+      row.artworkTicketId = upload.ticketId;
+      break;
+    }
+    case 'verifyArtwork':
+      if (!await usableSwagArtwork(row)) {
+        throw new ApiError(409, 'The artwork upload is not ready yet.', 'ASSET_REQUIRED');
+      }
+      advanceSwagCard(row, 'customize', { Artwork: 'Verified' });
+      break;
+    case 'applyArtwork':
+      if (!await usableSwagArtwork(row)) {
+        throw new ApiError(409, 'The artwork upload is no longer available.', 'ASSET_REQUIRED');
+      }
+      await applyDesigns(row, row.userId, input.designs);
+      if (!row.lastError) advanceSwagCard(row, 'review', { Artwork: 'Mockups saved' });
+      break;
+    case 'recoverArtwork': {
+      if (await usableSwagArtwork(row)) throw new ApiError(409, 'The existing artwork is still available.', 'WORKFLOW_STEP');
+      const draft = await managedDraft(row);
+      row.lastError = '';
+      if (draft.productRefs.length && draft.productRefs.every(refDesigned)) {
+        advanceSwagCard(row, 'review', { Artwork: 'Mockups saved' });
+      } else {
+        row.artworkTicketId = '';
+        advanceSwagCard(row, 'artwork', { Artwork: 'Upload expired' });
+      }
+      break;
+    }
+    case 'reviewMockups':
+    case 'selectStore': {
+      const draft = await managedDraft(row);
+      if (!draft.productRefs.length || draft.productRefs.some(ref => !refDesigned(ref))) {
+        throw new ApiError(409, 'Finish the mockups before reviewing this collection.', 'WORKFLOW_STEP');
+      }
+      const shop = input.shopId && await resolveShop(row.tenantId, { shopId: input.shopId });
+      row.reviewed = true;
+      if (shop) row.destinationShopId = shop._id;
+      if (activeSwagCard(row).step !== 'publish') {
+        advanceSwagCard(row, shop ? 'publish' : 'store', { Collection: row.name, ...(shop && { Store: shop.name }) });
+      }
+      break;
+    }
+  }
+}
+
+function exactArtworkTicket(row) {
+  return McpShopAssetTicket.findOne({ tenantId: row.tenantId, userId: row.userId, kind: 'product_artwork',
+    draftCollectionId: row.collectionId, ticketId: row.artworkTicketId,
+  });
+}
+
+async function usableSwagArtwork(row) {
+  const ticket = await exactArtworkTicket(row);
+  return ticket?.expiresAt > new Date() && artworkUsable(ticket);
+}
+
+export async function submitSwagConversationAction(ctx, { reference, cardId, revision, action, input = {} }) {
+  const row = await exactSwagWorkflow(ctx, reference, { artworkWrite: action === 'prepareArtwork' });
+  const card = requireSwagCard(row, { cardId, revision }, action);
+  const parsed = cardInputs[action].safeParse(input);
+  if (!parsed.success) throw invalid();
+  await checkSwagResources(row, parsed.data);
+  if (action === 'listProducts' && !row.conversation.operation) return actOnSwagPicker(row, action, parsed.data);
+  const writes = writerActions.has(action);
+  if (writes) await beginSwagOperation(row, action, parsed.data);
+  else if (row.conversation.operation) throw new ApiError(409, 'This Swag Collection action is still processing.', 'CARD_BUSY');
+  const heartbeat = writes && keepSwagOperationAlive(row);
+  let result;
+  try {
+    result = await runSwagCardAction(row, action, parsed.data);
+  } catch (error) {
+    if (writes && error?.status < 500 && !(action === 'confirmDraft' && uncertainDraftErrors.has(error.code))) {
+      row.conversation.operation = undefined;
+      await saveSwagCard(row);
+    }
+    throw error;
+  } finally {
+    if (heartbeat) clearInterval(heartbeat);
+  }
+  row.conversation.operation = undefined;
+  if (activeSwagCard(row).id === card.id) card.revision += 1;
+  await saveSwagCard(row);
+  return { ...conversationalState(row, cardId), ...(result && { result }) };
+}
+
+export async function uploadSwagConversationArtwork(ctx, { reference, cardId, revision, collectionId, artworkTicketId }, loadFile) {
+  const row = await exactSwagWorkflow(ctx, reference, { artworkWrite: true });
+  requireSwagCard(row, { cardId, revision }, 'verifyArtwork');
+  const parsed = cardInputs.verifyArtwork.safeParse({ collectionId, artworkTicketId });
+  if (!parsed.success) throw invalid();
+  await checkSwagResources(row, parsed.data);
+  await beginSwagOperation(row, 'uploadArtwork', parsed.data);
+  const heartbeat = keepSwagOperationAlive(row);
+  try {
+    return await storeChatArtwork({ tenantId: row.tenantId, actorUserId: row.userId, ticketId: row.artworkTicketId,
+      swagWorkflowId: row._id, loadFile,
+    });
+  } finally {
+    clearInterval(heartbeat);
+    row.conversation.operation = undefined;
+    await saveSwagCard(row);
+  }
 }
 
 export function swagWorkflowText(output) {

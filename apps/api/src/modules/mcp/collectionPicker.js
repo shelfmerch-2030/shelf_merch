@@ -209,8 +209,8 @@ function normalizeCategories(values) {
   return categories;
 }
 
-export function pickerMongoFilter(categories) {
-  const filter = catalogSearchMongoFilter({});
+export function pickerMongoFilter(categories, query) {
+  const filter = catalogSearchMongoFilter({ query });
   const clauses = normalizeCategories(categories)
     .map((category) => categoryFilter(category))
     .filter((clause) => Object.keys(clause).length);
@@ -338,7 +338,7 @@ async function presentTicket(ticket, { pickerPageUrl = '', matchCount } = {}) {
   };
 }
 
-export async function prepareCollectionProductPicker({ tenantId, actorUserId, input }) {
+export async function prepareCollectionProductPicker({ tenantId, actorUserId, input, swagWorkflowId }) {
   await ensureIndexes();
   const actor = await loadMcpActor({ tenantId, actorUserId });
   assertAdmin(actor);
@@ -358,6 +358,7 @@ export async function prepareCollectionProductPicker({ tenantId, actorUserId, in
     ticketId,
     tokenHash: sha256(token),
     userId: actorUserId,
+    swagWorkflowId,
     categories,
     collectionName: parsed.data.name || '',
     shopId: shop?._id || null,
@@ -401,12 +402,12 @@ export async function getPickerContext({ ticketId, token }) {
   };
 }
 
-async function listProductsForTicket(ticket, page) {
+async function listProductsForTicket(ticket, page, query) {
   const { page: current, limit, skip } = getPagination(
     { page, limit: PAGE_LIMIT },
     { defaultLimit: PAGE_LIMIT, maxLimit: PAGE_LIMIT },
   );
-  const filter = pickerMongoFilter(ticket.categories);
+  const filter = pickerMongoFilter(ticket.categories, query);
   const [rows, total] = await Promise.all([
     CatalogProduct.find(filter)
       .select('name category subcategory basePriceInr primaryImageUrl')
@@ -451,7 +452,14 @@ export async function preparePickerSelection({ ticketId, token, input }) {
   return stageSelection(ticket, input);
 }
 
-async function stageSelection(ticket, input) {
+function requirePickerWorkflow(ticket, workflow) {
+  if (String(ticket.swagWorkflowId || '') !== String(workflow?._id || '')) {
+    throw new ApiError(409, 'Use the active Swag Collection card for this picker.', 'WORKFLOW_STEP');
+  }
+}
+
+async function stageSelection(ticket, input, workflow) {
+  requirePickerWorkflow(ticket, workflow);
   if (ticket.status === 'consumed') {
     throw new ApiError(409, 'This picker already saved a draft collection', 'PICKER_CONSUMED');
   }
@@ -478,6 +486,7 @@ async function stageSelection(ticket, input) {
       tenantId: ticket.tenantId,
       actorUserId: ticket.userId,
       input: draftInput,
+      managedDraftId: workflow?.conversation.draftId,
     })
     : await prepareCollectionDraft({
       tenantId: ticket.tenantId,
@@ -494,8 +503,24 @@ async function stageSelection(ticket, input) {
   ticket.confirmationId = prepared.confirmationId;
   ticket.idempotencyKey = randomBytes(16).toString('hex');
   if (shop) ticket.shopName = shop.name || ticket.shopName;
-  ticket.markModified('draftPayload');
-  await ticket.save();
+  if (workflow) {
+    const revision = workflow.conversation.cards.at(-1).revision;
+    const updated = await McpCollectionPickerTicket.updateOne({
+      _id: ticket._id, tenantId: ticket.tenantId, swagWorkflowId: workflow._id,
+      expiresAt: { $gt: new Date() }, status: { $in: ['pending', 'ready'] },
+      $or: [{ swagStageRevision: { $exists: false } }, { swagStageRevision: { $lt: revision } }],
+    }, { $set: {
+      status: 'ready', collectionName: name, selectedProductIds: catalogProductIds, draftPayload: draftInput,
+      confirmationId: prepared.confirmationId, idempotencyKey: ticket.idempotencyKey, swagStageRevision: revision,
+    } });
+    if (!updated.matchedCount && !await McpCollectionPickerTicket.exists({
+      _id: ticket._id, tenantId: ticket.tenantId, swagWorkflowId: workflow._id,
+      status: 'ready', swagStageRevision: revision, expiresAt: { $gt: new Date() },
+    })) throw new ApiError(409, 'This product selection is no longer current.', 'STALE_CARD');
+  } else {
+    ticket.markModified('draftPayload');
+    await ticket.save();
+  }
   return {
     status: 'ready',
     published: false,
@@ -513,7 +538,8 @@ export async function confirmPickerSelection({ ticketId, token }) {
   return finishPickerSelection(ticket);
 }
 
-async function finishPickerSelection(ticket) {
+async function finishPickerSelection(ticket, workflow) {
+  requirePickerWorkflow(ticket, workflow);
   if (ticket.status === 'consumed' && ticket.collectionId) {
     const saved = await Collection.findOne({ _id: ticket.collectionId, tenantId: ticket.tenantId }).lean();
     return {
@@ -535,6 +561,7 @@ async function finishPickerSelection(ticket) {
     input: ticket.draftPayload,
     confirmationId: ticket.confirmationId,
     idempotencyKey: ticket.idempotencyKey,
+    managedDraftId: workflow?.conversation.draftId,
   });
   if (saved.published || saved.status !== 'draft') {
     throw new ApiError(409, 'The collection was not left as a draft', 'CONFLICT');
@@ -572,8 +599,8 @@ export async function getCollectionProductPickerForCaller(ctx, args) {
   });
 }
 
-async function pickerPageForTicket(ticket, page) {
-  const listed = await listProductsForTicket(ticket, page);
+async function pickerPageForTicket(ticket, page, query) {
+  const listed = await listProductsForTicket(ticket, page, query);
   return {
     ...listed,
     shops: await shopsForTicket(ticket),
@@ -584,6 +611,7 @@ async function pickerPageForTicket(ticket, page) {
     shopId: ticket.shopId ? String(ticket.shopId) : '',
     shopName: ticket.shopName || '',
     status: ticket.status,
+    ...(ticket.swagWorkflowId && page === 1 && { selectedProducts: await productsByIds(ticket.selectedProductIds) }),
   };
 }
 
@@ -618,12 +646,21 @@ export async function confirmPickerDraftForCaller(ctx, args) {
 export async function requireSavedSwagPickerForCaller(ctx, args) {
   const caller = requireCaller(ctx);
   const ticket = await loadOwnedTicket(caller, args.ticketId);
+  requirePickerWorkflow(ticket);
   if (!ticket.deferShop || ticket.status !== 'consumed' || !ticket.collectionId) {
     throw new ApiError(409, 'Confirm the swag product selection before uploading artwork.', 'WORKFLOW_STEP');
   }
   const draft = await Collection.exists({ _id: ticket.collectionId, tenantId: ticket.tenantId, status: 'draft' });
   if (!draft) throw new ApiError(409, 'The saved swag draft is no longer available.', 'WORKFLOW_STEP');
   return String(ticket.collectionId);
+}
+
+export async function actOnSwagPicker(workflow, action, input) {
+  const ticket = await loadOwnedTicket({ tenantId: workflow.tenantId, user: { userId: workflow.userId } }, workflow.pickerTicketId);
+  requirePickerWorkflow(ticket, workflow);
+  if (action === 'listProducts') return pickerPageForTicket(ticket, input.page || 1, input.query);
+  if (action === 'stageSelection') return stageSelection(ticket, { catalogProductIds: input.catalogProductIds }, workflow);
+  return finishPickerSelection(ticket, workflow);
 }
 
 export async function pickerAppMetaForCaller(ctx, output) {

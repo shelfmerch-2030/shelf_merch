@@ -4,6 +4,7 @@ import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadWidgetHead
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v10.html';
+export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v1.html';
 export const COLLECTION_PICKER_LEGACY_URIS = [
   'ui://shelfmerch/collection-product-picker-v1.html',
   'ui://shelfmerch/collection-product-picker-v2.html',
@@ -72,6 +73,9 @@ let loading = false;
 let stalled = false;
 let mode = 'grid';
 let paintedKey = '';
+let swag;
+let startingSwag = false;
+let query = '';
 
 function post(message) {
   window.parent.postMessage(message, '*');
@@ -140,6 +144,21 @@ async function callServerTool(name, args) {
     : result;
 }
 
+async function swagAction(action, input) {
+  const args = { reference: swag.reference, cardId: swag.card.id, revision: swag.card.revision, action, input };
+  const name = 'collections_swag_card_action';
+  const bridge = window.openai;
+  let timeout;
+  const result = unwrap(await (typeof bridge?.callTool === 'function'
+    ? Promise.race([bridge.callTool(name, args), new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('The picker timed out. Check the saved step.')), 15_000);
+    })]).finally(() => clearTimeout(timeout)) : request('tools/call', { name, arguments: args }, 15_000)));
+  if (result.isError || !result._meta?.swagResult) throw new Error(errorText(result));
+  const body = result._meta.swagResult;
+  if (body.card) swag = body;
+  return body;
+}
+
 function applyTheme(result) {
   const theme = result?.hostContext?.theme || window.openai?.theme;
   if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
@@ -156,7 +175,9 @@ function applyTheme(result) {
 
 function reportSize() {
   const width = document.documentElement.clientWidth || 360;
-  const height = PICKER_HEIGHT;
+  const height = SWAG_MODE && mode === 'done'
+    ? Math.ceil(document.getElementById('picker').getBoundingClientRect().height) || PICKER_HEIGHT
+    : PICKER_HEIGHT;
   post({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { width, height } });
   if (window.openai && typeof window.openai.notifyIntrinsicHeight === 'function') {
     window.openai.notifyIntrinsicHeight(height);
@@ -215,18 +236,19 @@ function persist() {
     name: name ? name.value : '',
     shopId,
     mode,
+    ...(SWAG_MODE && { swagCardId: swag.card.id }),
   });
 }
 
 function restore() {
   const state = window.openai && window.openai.widgetState;
-  if (!state || typeof state !== 'object' || state.ticketId !== ticketId) return;
+  if (!state || typeof state !== 'object' || (SWAG_MODE ? state.swagCardId !== swag.card.id : state.ticketId !== ticketId)) return;
   if (Array.isArray(state.selected)) {
     selected = new Map(state.selected.filter((item) => item && item.id).map((item) => [item.id, item]));
   }
-  if (typeof state.name === 'string') document.getElementById('name').value = state.name;
-  if (typeof state.shopId === 'string') shopId = state.shopId;
-  if (state.mode === 'review' || state.mode === 'done') mode = state.mode;
+  if (!SWAG_MODE && typeof state.name === 'string') document.getElementById('name').value = state.name;
+  if (!SWAG_MODE && typeof state.shopId === 'string') shopId = state.shopId;
+  if (state.mode === 'review' || !SWAG_MODE && state.mode === 'done') mode = state.mode;
 }
 
 function showBrowserFallback(message) {
@@ -381,6 +403,7 @@ function productCard(product) {
 }
 
 function toggle(product, control) {
+  if (SWAG_MODE && (swag?.card.completed || startingSwag || mode === 'done' || mode === 'review' && loading)) return;
   if (selected.has(product.id)) selected.delete(product.id);
   else if (selected.size >= productLimit) {
     setStatus('A draft can include ' + productLimit + ' products. Remove one to choose another. Every match stays in the list.');
@@ -412,6 +435,14 @@ function reviewCard(product) {
 }
 
 function canConfirm() {
+  if (SWAG_MODE) {
+    if (!swag?.card.opened || swag.card.completed || !ticketId || startingSwag) return false;
+    if (swag.processing) {
+      if (new Date(swag.processing.retryAfter) > new Date()) return false;
+      if (swag.processing.action === 'confirmDraft') return true;
+      if (swag.processing.action !== 'stageSelection') return false;
+    }
+  }
   const name = document.getElementById('name').value.trim();
   return Boolean(name) && (shopDeferred || Boolean(shopId)) && selected.size > 0 && selected.size <= productLimit;
 }
@@ -426,9 +457,11 @@ function paint(force) {
   const confirm = document.getElementById('confirm');
   reviewButton.hidden = mode !== 'grid';
   back.hidden = mode !== 'review';
+  if (SWAG_MODE) back.disabled = loading;
   confirm.hidden = mode !== 'review';
   confirm.disabled = !canConfirm() || loading;
-  reviewButton.disabled = selected.size === 0;
+  reviewButton.disabled = selected.size === 0 || SWAG_MODE && startingSwag;
+  if (SWAG_MODE) document.getElementById('search-form').hidden = mode !== 'grid';
   if (mode === 'done') {
     list.hidden = true;
     review.hidden = true;
@@ -484,14 +517,17 @@ async function loadNext() {
   loading = true;
   paint(true);
   try {
-    const body = await callServerTool('collections_list_picker_products', { ticketId, page: nextPage });
+    const body = SWAG_MODE ? await swagAction('listProducts', { ticketId, page: nextPage, query })
+      : await callServerTool('collections_list_picker_products', { ticketId, page: nextPage });
     const added = applyPage(body);
     if (!added) stalled = true;
+    if (SWAG_MODE && !products.length) setStatus('No products match your selected categories and search.');
     fillShopControl();
     document.getElementById('fallback').hidden = true;
   } catch (error) {
     stalled = true;
-    showBrowserFallback(error.message || 'More products could not be loaded in this chat.');
+    if (SWAG_MODE) showSwagRetry(error.message);
+    else showBrowserFallback(error.message || 'More products could not be loaded in this chat.');
   } finally {
     loading = false;
     paint(true);
@@ -511,6 +547,7 @@ function maybeLoadMore() {
 
 async function confirmDraft() {
   if (!canConfirm() || loading) return;
+  if (SWAG_MODE) return confirmSwagDraft();
   loading = true;
   paint(true);
   setStatus('Saving draft…');
@@ -546,11 +583,107 @@ async function confirmDraft() {
   }
 }
 
+function showSwagRetry(message) {
+  setStatus(message || 'ShelfMerch could not load this step.');
+  document.getElementById('recover-swag').hidden = false;
+}
+
+function finishSwagPicker() {
+  mode = 'done';
+  const picker = document.getElementById('picker');
+  picker.classList.add('swag-completed');
+  const summary = swag.card.summary;
+  const saved = summary.Status === 'Draft saved';
+  picker.querySelector('h1').textContent = saved ? 'Draft saved' : 'Product selection complete';
+  document.getElementById('done').textContent = saved
+    ? [summary.Collection, summary.Products && summary.Products + (summary.Products === '1' ? ' product' : ' products')].filter(Boolean).join(' · ')
+    : summary.Status || 'Continue in the latest card.';
+  setStatus(saved ? 'This collection is an unpublished draft.' : '');
+  document.getElementById('recover-swag').hidden = true;
+  paint(true);
+  reportSize();
+}
+
+async function confirmSwagDraft() {
+  if (swag.card.completed || !swag.card.opened) return;
+  loading = true;
+  paint(true);
+  setStatus('Saving draft…');
+  try {
+    const ids = [...selected.keys()];
+    const confirming = swag.processing?.action === 'confirmDraft';
+    const staged = swag.state.picker?.status === 'ready' &&
+      JSON.stringify(swag.state.picker.selectedProductIds) === JSON.stringify(ids);
+    if (!confirming && (!staged || swag.processing?.action === 'stageSelection')) {
+      await swagAction('stageSelection', { ticketId, catalogProductIds: ids });
+    }
+    const saved = await swagAction('confirmDraft', { ticketId });
+    if (!saved.card.completed || saved.result?.published !== false) throw new Error('ShelfMerch could not verify that the draft was saved.');
+    finishSwagPicker();
+  } catch (error) {
+    try { await swagAction('status'); } catch { /* The next explicit status check can recover. */ }
+    if (swag.card.completed) finishSwagPicker();
+    else showSwagRetry(error.message);
+  } finally {
+    loading = false;
+    paint(true);
+  }
+}
+
+async function refreshSwagPicker() {
+  if (!swag || startingSwag || loading) return;
+  startingSwag = true;
+  document.getElementById('recover-swag').hidden = true;
+  try {
+    await swagAction('status');
+    document.getElementById('message').hidden = true;
+    document.getElementById('picker').hidden = false;
+    if (swag.card.completed) return finishSwagPicker();
+    if (!swag.processing && (!swag.state.pickerTicketId || swag.state.picker?.status === 'expired')) await swagAction('preparePicker');
+    ticketId = swag.state.pickerTicketId;
+    shopDeferred = true;
+    const name = document.getElementById('name');
+    name.value = swag.state.name;
+    name.readOnly = true;
+    products = [];
+    pagination = { page: 0, limit: 24, total: 0, totalPages: 0 };
+    stalled = false;
+    restore();
+    if (swag.processing?.action === 'confirmDraft') {
+      mode = 'review';
+      const savedIds = swag.state.picker?.selectedProductIds || [];
+      const savedSelections = new Map(savedIds.map(id => [id, selected.get(id) || { id, name: 'Selected product' }]));
+      selected = savedSelections;
+      showSwagRetry('A draft confirmation is in progress. Check its status before retrying.');
+    } else if (swag.processing) {
+      showSwagRetry('ShelfMerch is still checking your product selection.');
+    } else {
+      const body = await swagAction('listProducts', { ticketId, page: 1, query });
+      applyPage(body);
+      for (const item of body.selectedProducts || []) if (!selected.has(item.id)) selected.set(item.id, item);
+      setStatus(products.length ? '' : 'No products match your selected categories and search.');
+    }
+    paint(true);
+    reportSize();
+    maybeLoadMore();
+  } catch (error) {
+    if (!document.getElementById('message').hidden) {
+      document.getElementById('message').hidden = true;
+      document.getElementById('picker').hidden = false;
+    }
+    showSwagRetry(error.message);
+    paint(true);
+  } finally {
+    startingSwag = false;
+    paint(true);
+  }
+}
+
 let openingArtwork = false;
 let artworkOpen = false;
 
 async function openArtwork() {
-  if (mode !== 'done' || !shopDeferred || openingArtwork || artworkOpen) return;
+  if (SWAG_MODE || mode !== 'done' || !shopDeferred || openingArtwork || artworkOpen) return;
   const button = document.getElementById('continue-artwork');
   button.hidden = true;
   openingArtwork = true;
@@ -580,6 +713,15 @@ async function openArtwork() {
 }
 
 function boot(params) {
+  if (SWAG_MODE) {
+    const value = unwrap(params);
+    const data = value._meta?.swag || value.swag;
+    if (!swag && data?.card.step === 'products') {
+      swag = data;
+      void refreshSwagPicker();
+    }
+    return;
+  }
   const ticket = ticketFrom(params);
   const picker = pickerPayload(params) || {};
   if (!ticket?.ticketId || !Array.isArray(ticket.categories)) {
@@ -615,6 +757,18 @@ function boot(params) {
 }
 
 function startCollectionProductPicker() {
+  if (SWAG_MODE) {
+    document.getElementById('recover-swag').addEventListener('click', () => void refreshSwagPicker());
+    document.getElementById('search-form').addEventListener('submit', event => {
+      event.preventDefault();
+      if (loading || startingSwag || mode !== 'grid') return;
+      query = document.getElementById('query').value.trim();
+      document.getElementById('list').scrollTop = 0;
+      void refreshSwagPicker();
+    });
+    window.addEventListener('openai:set_globals', event => boot(event.detail?.globals?.toolResponseMetadata));
+    boot(window.openai?.toolResponseMetadata);
+  }
   document.getElementById('review-button').addEventListener('click', () => {
     mode = 'review';
     paint(true);
@@ -666,7 +820,7 @@ function startCollectionProductPicker() {
 }
 `;
 
-export function collectionPickerAppHtml() {
+export function collectionPickerAppHtml(swag = false) {
   const script = [
     officialCatalogImageUrl.toString(),
     rupeeLabel.toString(),
@@ -675,6 +829,7 @@ export function collectionPickerAppHtml() {
       ...uploadWidgetConfig(CHAT_UPLOADS.artwork),
       next: 'Resume the saved swag collection. Check collections_get_swag_workflow, use this verified artwork ticket, then continue to apply it to all selected products and show their saved mockups for review. Do not publish.',
     }) + ';',
+    'const SWAG_MODE = ' + JSON.stringify(swag) + ';',
     PICKER_APP_SOURCE,
     'startCollectionProductPicker();',
   ].join('\n');
@@ -757,6 +912,10 @@ export function collectionPickerAppHtml() {
     .product-row .product-description { display: none; }
   }
   #artwork.upload-card { padding: 0; }
+  #search-form { display: flex; gap: 8px; }
+  #search-form[hidden] { display: none; }
+  .swag-completed { height: auto; }
+  .swag-completed .fields, .swag-completed .picker-meta { display: none; }
 </style>
 </head>
 <body class="sm-widget">
@@ -770,6 +929,7 @@ export function collectionPickerAppHtml() {
     </div>
     <div class="picker-meta" aria-live="polite"><span id="progress"></span><span aria-hidden="true">·</span><span id="count">0 selected</span></div>
   </header>
+  ${swag ? '<form id="search-form" role="search"><input id="query" type="search" maxlength="120" placeholder="Search products" aria-label="Search products"><button type="submit">Search</button></form>' : ''}
   <div id="list" role="region" aria-label="Products" tabindex="0"></div>
   <div id="review" hidden></div>
   <p id="done" hidden></p>
@@ -784,6 +944,7 @@ export function collectionPickerAppHtml() {
     <button id="confirm" class="sm-primary" type="button" hidden>Confirm and save draft</button>
     <button id="continue-artwork" type="button" hidden>Continue to artwork</button>
     <button id="fallback" type="button" hidden>Open in browser</button>
+    ${swag ? '<button id="recover-swag" type="button" hidden>Check status</button>' : ''}
   </div>
 </div>
 <script>${mcpCardTypographyScript}${script}</script>
@@ -797,7 +958,7 @@ export function readCollectionPickerApp(uri = COLLECTION_PICKER_APP_URI) {
       {
         uri,
         mimeType: COLLECTION_PICKER_APP_MIME,
-        text: collectionPickerAppHtml(),
+        text: collectionPickerAppHtml(uri === SWAG_PICKER_URI),
         _meta: collectionPickerAppResourceMeta(),
       },
     ],

@@ -242,19 +242,30 @@ export async function completeShopAssetUpload({ ticketId, uploadToken, file }) {
   if (!tokenMatches(ticket.tokenHash, uploadToken)) {
     throw new ApiError(401, 'Upload token is invalid', 'UNAUTHORIZED');
   }
+  await requireArtworkDraftAccess(ticket);
   return storeShopAsset(ticket, () => file);
 }
 
-async function storeChatShopAsset({ tenantId, actorUserId, ticketId, loadFile }, kind) {
+async function storeChatShopAsset({ tenantId, actorUserId, ticketId, loadFile, swagWorkflowId }, kind) {
   await ensureIndexes();
   assertWriter(await loadMcpActor({ tenantId, actorUserId }));
   const ticket = await McpShopAssetTicket.findOne({ tenantId, userId: actorUserId, ticketId, kind });
   if (!ticket) throw new ApiError(404, 'Upload ticket not found', 'NOT_FOUND');
+  await requireArtworkDraftAccess(ticket, swagWorkflowId);
   return storeShopAsset(ticket, loadFile);
 }
 
 export const storeChatArtwork = args => storeChatShopAsset(args, 'product_artwork');
 export const storeChatStoreLogo = args => storeChatShopAsset(args, 'logo');
+
+async function requireArtworkDraftAccess(ticket, workflowId) {
+  if (ticket.kind !== 'product_artwork' || !ticket.draftCollectionId) return;
+  const { requireSwagDraftAccess } = await import('./swagConversation.js');
+  const workflow = await requireSwagDraftAccess(ticket.tenantId, ticket.draftCollectionId, workflowId);
+  if (workflow && workflow.artworkTicketId !== ticket.ticketId) {
+    throw new ApiError(409, 'Use the current artwork upload ticket.', 'WORKFLOW_STEP');
+  }
+}
 
 async function storeShopAsset(ticket, loadFile) {
   const { ticketId } = ticket;

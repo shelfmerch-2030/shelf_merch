@@ -16,6 +16,7 @@ import { executeMcpWrite, loadMcpActor, prepareMcpWrite } from './mcpWriteSafety
 import { McpCollectionClaim } from './mcpCollectionClaim.model.js';
 import { McpShopAssetTicket } from './mcpShopAssetTicket.model.js';
 import { listDesignAreas } from './productDesignOptions.js';
+import { requireSwagDraftAccess } from './swagConversation.js';
 import {
   createPendingAssetTicket,
   getShopAssetUpload,
@@ -397,7 +398,11 @@ async function loadArtworkTicket(tenantId, actorUserId, ticketId) {
   return ticket;
 }
 
-async function resolveDesign(tenantId, actorUserId, input) {
+async function resolveDesign(tenantId, actorUserId, input, swagWorkflowId) {
+  const managed = await requireSwagDraftAccess(tenantId, input.draftCollectionId, swagWorkflowId);
+  if (managed && managed.artworkTicketId !== input.artworkTicketId) {
+    throw new NotFoundError('Product artwork upload not found for this draft');
+  }
   const shop = input.draftCollectionId ? null : await resolveShop(tenantId, input);
   if (input.draftCollectionId) {
     const [draft] = await openDrafts(tenantId, input.name, input.draftCollectionId);
@@ -408,6 +413,7 @@ async function resolveDesign(tenantId, actorUserId, input) {
   const placement = checkedPlacement(input.placement);
   const variant = matchVariant(product, input.variant);
   const ticket = await loadArtworkTicket(tenantId, actorUserId, input.artworkTicketId);
+  await requireSwagDraftAccess(tenantId, ticket.draftCollectionId, swagWorkflowId);
   if (input.draftCollectionId && ticket.draftCollectionId && String(ticket.draftCollectionId) !== input.draftCollectionId) {
     throw new NotFoundError('Product artwork upload not found for this draft');
   }
@@ -480,21 +486,24 @@ async function openDrafts(tenantId, name, draftCollectionId) {
   return rows.filter((row) => !row.shopId && !(row.shopIds || []).length);
 }
 
-async function findSavedDesign(tenantId, input, resolved) {
+async function findSavedDesign(tenantId, input, resolved, swagWorkflowId) {
   const rows = await openDrafts(tenantId, input.name, input.draftCollectionId);
-  return rows.find((row) => {
+  const match = rows.find((row) => {
     const ref = collectionProductRef(row, input.catalogProductId);
     return (!input.draftCollectionId || ref?.mockupUrl) && designMatchesRef(ref, resolved);
   }) || null;
+  await requireSwagDraftAccess(tenantId, match?._id, swagWorkflowId);
+  return match;
 }
 
-async function findCollectionAwaitingDesign(tenantId, input) {
+async function findCollectionAwaitingDesign(tenantId, input, swagWorkflowId) {
   const rows = await openDrafts(tenantId, input.name, input.draftCollectionId);
   const holders = rows.filter((row) => {
     const ref = collectionProductRef(row, input.catalogProductId);
     return ref && (input.draftCollectionId ? !ref.mockupUrl : !refHasSavedDesign(ref));
   });
   holders.sort((left, right) => (right.productRefs?.length || 0) - (left.productRefs?.length || 0));
+  await requireSwagDraftAccess(tenantId, holders[0]?._id, swagWorkflowId);
   return holders[0] || null;
 }
 
@@ -572,7 +581,7 @@ function applyDesignToRef(ref, resolved, mockup) {
   }
 }
 
-async function attachDesign(actor, collection, input, resolved) {
+async function attachDesign(actor, collection, input, resolved, swagWorkflowId) {
   const tenantId = actor.tenant._id;
   const mockup = await renderAppliedMockup({
     tenantId,
@@ -589,8 +598,17 @@ async function attachDesign(actor, collection, input, resolved) {
   if (resolved.variant?.color && !(collection.preferredColors || []).includes(resolved.variant.color)) {
     collection.preferredColors = [...(collection.preferredColors || []), resolved.variant.color];
   }
-  collection.markModified('productRefs');
-  await collection.save();
+  if (swagWorkflowId) {
+    const updated = await Collection.updateOne({ _id: collection._id, tenantId, status: 'draft',
+      productRefs: { $elemMatch: { catalogProductId: resolved.product._id, mockupUrl: { $in: ['', null] } } },
+    }, { $set: { 'productRefs.$': ref.toObject() },
+      ...(resolved.variant?.color && { $addToSet: { preferredColors: resolved.variant.color } }),
+    });
+    if (!updated.matchedCount) throw new ApiError(409, 'The draft product changed.', 'CONFIRMATION_STALE');
+  } else {
+    collection.markModified('productRefs');
+    await collection.save();
+  }
   await rememberDesignClaim(tenantId, input.name, input.catalogProductId, collection._id);
   await resolveShopAssetUrl({
     tenantId,
@@ -620,24 +638,24 @@ async function attachDesign(actor, collection, input, resolved) {
   return saved;
 }
 
-async function saveDesign(actor, input) {
+async function saveDesign(actor, input, swagWorkflowId) {
   await ensureClaims();
   const tenantId = actor.tenant._id;
   assertAdmin(actor);
-  const resolved = await resolveDesign(tenantId, actor.user.userId, input);
-  const existing = await findSavedDesign(tenantId, input, resolved);
+  const resolved = await resolveDesign(tenantId, actor.user.userId, input, swagWorkflowId);
+  const existing = await findSavedDesign(tenantId, input, resolved, swagWorkflowId);
   if (existing) {
     if (existing.status !== 'draft' || (resolved.shop && isCollectionLinkedToShop(existing, resolved.shop._id))) {
       throw new ApiError(409, 'A collection with this name already exists', 'COLLECTION_EXISTS');
     }
     return presentSaved(existing, resolved);
   }
-  const holder = await findCollectionAwaitingDesign(tenantId, input);
+  const holder = await findCollectionAwaitingDesign(tenantId, input, swagWorkflowId);
   if (holder) {
     if (holder.status !== 'draft' || (resolved.shop && isCollectionLinkedToShop(holder, resolved.shop._id))) {
       throw new ApiError(409, 'A collection with this name already exists', 'COLLECTION_EXISTS');
     }
-    return attachDesign(actor, holder, input, resolved);
+    return attachDesign(actor, holder, input, resolved, swagWorkflowId);
   }
   if (input.draftCollectionId) throw new ApiError(409, 'The draft product changed.', 'CONFIRMATION_STALE');
   const key = designKey(input.name, input.catalogProductId);
@@ -724,9 +742,10 @@ async function saveDesign(actor, input) {
   return saved;
 }
 
-export async function prepareProductArtworkUpload({ tenantId, actorUserId, input, draftCollectionId }) {
+export async function prepareProductArtworkUpload({ tenantId, actorUserId, input, draftCollectionId, swagWorkflowId }) {
   const actor = await loadMcpActor({ tenantId, actorUserId });
   assertAdmin(actor);
+  await requireSwagDraftAccess(tenantId, draftCollectionId, swagWorkflowId);
   const parsed = uploadInputSchema.safeParse(input || {});
   if (!parsed.success) throw invalid();
   const created = await createPendingAssetTicket({
@@ -757,7 +776,7 @@ export async function getProductArtworkUpload({ tenantId, actorUserId, ticketId 
   return status;
 }
 
-export async function prepareProductArtworkDesign({ tenantId, actorUserId, input, now }) {
+export async function prepareProductArtworkDesign({ tenantId, actorUserId, input, now, swagWorkflowId }) {
   const requested = designSchema.safeParse(businessInput(input));
   if (!requested.success) throw invalid();
   const planned = {};
@@ -769,8 +788,8 @@ export async function prepareProductArtworkDesign({ tenantId, actorUserId, input
     now,
     authorize: async (actor) => {
       assertAdmin(actor);
-      planned.resolved = await resolveDesign(tenantId, actorUserId, requested.data);
-      planned.existing = await findSavedDesign(tenantId, requested.data, planned.resolved);
+      planned.resolved = await resolveDesign(tenantId, actorUserId, requested.data, swagWorkflowId);
+      planned.existing = await findSavedDesign(tenantId, requested.data, planned.resolved, swagWorkflowId);
       if (planned.existing) {
         const ref = collectionProductRef(planned.existing, planned.resolved.product._id);
         planned.resolved.savedMockupUrl = ref?.mockupUrl || '';
@@ -780,7 +799,7 @@ export async function prepareProductArtworkDesign({ tenantId, actorUserId, input
           designOnlyImageUrl: ref?.designOnlyImageUrl || '',
         };
       } else {
-        planned.holder = await findCollectionAwaitingDesign(tenantId, requested.data);
+        planned.holder = await findCollectionAwaitingDesign(tenantId, requested.data, swagWorkflowId);
         if (!requested.data.draftCollectionId) {
           planned.mockup = await renderAppliedMockup({
             tenantId,
@@ -794,7 +813,7 @@ export async function prepareProductArtworkDesign({ tenantId, actorUserId, input
     },
     validate: async () => requested.data,
     resourceState: async () => designSnapshotFrom(
-      await resolveDesign(tenantId, actorUserId, requested.data),
+      await resolveDesign(tenantId, actorUserId, requested.data, swagWorkflowId),
       requested.data,
     ),
   });
@@ -814,7 +833,7 @@ export async function prepareProductArtworkDesign({ tenantId, actorUserId, input
 }
 
 export async function executeProductArtworkDesign({
-  tenantId, actorUserId, input, confirmationId, idempotencyKey, now,
+  tenantId, actorUserId, input, confirmationId, idempotencyKey, now, swagWorkflowId,
 }) {
   const requested = designSchema.safeParse(businessInput(input));
   if (!requested.success) throw invalid();
@@ -831,17 +850,17 @@ export async function executeProductArtworkDesign({
     },
     validate: async () => requested.data,
     resourceState: async () => designSnapshotFrom(
-      await resolveDesign(tenantId, actorUserId, requested.data),
+      await resolveDesign(tenantId, actorUserId, requested.data, swagWorkflowId),
       requested.data,
     ),
     reconcile: async () => {
-      const resolved = await resolveDesign(tenantId, actorUserId, requested.data).catch(() => null);
+      const resolved = await resolveDesign(tenantId, actorUserId, requested.data, swagWorkflowId).catch(() => null);
       if (!resolved) return { outcome: 'absent' };
-      const existing = await findSavedDesign(tenantId, requested.data, resolved);
+      const existing = await findSavedDesign(tenantId, requested.data, resolved, swagWorkflowId);
       if (!existing) return { outcome: 'absent' };
       return { outcome: 'completed', result: presentSaved(existing, resolved) };
     },
-    execute: async (actor) => saveDesign(actor, requested.data),
+    execute: async (actor) => saveDesign(actor, requested.data, swagWorkflowId),
   });
 }
 

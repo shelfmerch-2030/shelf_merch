@@ -13,6 +13,7 @@ import { listingKey, listingKeysFromCollection } from '../shops/listingKeys.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { executeMcpWrite, prepareMcpWrite } from './mcpWriteSafety.js';
 import { McpCollectionClaim } from './mcpCollectionClaim.model.js';
+import { McpSwagWorkflow } from './mcpSwagWorkflow.model.js';
 
 const ROLES = new Set(rolesForTenantArea('shops', 'write'));
 
@@ -256,11 +257,21 @@ function productRefsFor(products, artwork) {
 
 async function matchingDraft(tenantId, input, products) {
   const wanted = products.map((product) => String(product._id)).join(',');
-  const rows = await Collection.find({ tenantId, name: input.name.trim(), status: 'draft' });
-  return rows.find((row) => {
+  const rows = await Collection.find({ tenantId, name: input.name.trim(), status: 'draft',
+    ...(input.managedDraftId && { _id: input.managedDraftId }),
+  });
+  const match = rows.find((row) => {
     const ids = (row.productRefs || []).map((ref) => String(ref.catalogProductId)).join(',');
     return ids === wanted && !row.shopIds?.length && !row.shopId;
   }) || null;
+  if (match && !input.managedDraftId) await rejectManagedDraft(tenantId, match._id);
+  return match;
+}
+
+async function rejectManagedDraft(tenantId, collectionId) {
+  if (await McpSwagWorkflow.exists({ tenantId, 'conversation.draftId': collectionId })) {
+    throw new ApiError(409, 'Use the current Swag Collection step for this draft.', 'WORKFLOW_STEP');
+  }
 }
 
 function presentDraft(collection, shopId) {
@@ -289,25 +300,7 @@ async function persistDraft(actor, input, shop) {
   const existing = await matchingDraft(tenantId, input, products);
   if (existing) return presentDraft(existing, shopId);
   const key = nameKey(input.name);
-  let claim = await McpCollectionClaim.findOne({ tenantId, logicalKey: key });
-  if (!claim) {
-    try {
-      claim = await McpCollectionClaim.create({ tenantId, logicalKey: key });
-    } catch (error) {
-      if (error?.code !== 11000 && error?.cause?.code !== 11000) throw error;
-      claim = await McpCollectionClaim.findOne({ tenantId, logicalKey: key });
-    }
-  }
-  if (claim?.collectionId) {
-    const linked = await Collection.findOne({ _id: claim.collectionId, tenantId });
-    if (linked?.status === 'draft') {
-      const wanted = products.map((product) => String(product._id)).join(',');
-      const ids = (linked.productRefs || []).map((ref) => String(ref.catalogProductId)).join(',');
-      if (ids === wanted) return presentDraft(linked, shopId);
-    }
-    if (linked) throw new ApiError(409, 'A collection with this name already exists', 'COLLECTION_EXISTS');
-  }
-  const collection = await Collection.create({
+  const draft = {
     tenantId,
     shopId: null,
     shopIds: [],
@@ -318,8 +311,11 @@ async function persistDraft(actor, input, shop) {
     status: 'draft',
     createdBy: actor.user.userId,
     isShopSpecific: false,
-  });
-  await McpCollectionClaim.updateOne({ _id: claim._id, tenantId }, { $set: { collectionId: collection._id } });
+  };
+  const { collection, replay } = input.managedDraftId
+    ? { collection: await persistManagedDraft(input.managedDraftId, key, draft) }
+    : await persistLegacyDraft(key, draft, products, shopId);
+  if (replay) return replay;
   await writeAudit({
     tenantId,
     req: { tenantId, user: { userId: actor.user.userId, role: actor.user.role } },
@@ -329,6 +325,53 @@ async function persistDraft(actor, input, shop) {
     after: { name: collection.name, status: collection.status, productCount: collection.productRefs.length },
   });
   return presentDraft(collection, shopId);
+}
+
+async function persistManagedDraft(draftId, logicalKey, draft) {
+  const { tenantId } = draft;
+  const session = await Collection.db.startSession();
+  try {
+    return await session.withTransaction(async () => {
+      const claim = await McpCollectionClaim.findOne({ tenantId, logicalKey }).session(session);
+      if (claim || await Collection.exists({ tenantId, name: draft.name }).session(session)) {
+        throw new ApiError(409, 'A collection with this name already exists', 'COLLECTION_EXISTS');
+      }
+      await McpCollectionClaim.create([{ tenantId, logicalKey, collectionId: draftId }], { session });
+      const [collection] = await Collection.create([{ ...draft, _id: draftId }], { session });
+      return collection;
+    });
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    throw new ApiError(409, 'A collection with this name already exists', 'COLLECTION_EXISTS');
+  } finally {
+    await session.endSession();
+  }
+}
+
+async function persistLegacyDraft(key, draft, products, shopId) {
+  const { tenantId } = draft;
+  let claim = await McpCollectionClaim.findOne({ tenantId, logicalKey: key });
+  if (!claim) {
+    try {
+      claim = await McpCollectionClaim.create({ tenantId, logicalKey: key });
+    } catch (error) {
+      if (error?.code !== 11000 && error?.cause?.code !== 11000) throw error;
+      claim = await McpCollectionClaim.findOne({ tenantId, logicalKey: key });
+    }
+  }
+  if (claim?.collectionId) {
+    await rejectManagedDraft(tenantId, claim.collectionId);
+    const linked = await Collection.findOne({ _id: claim.collectionId, tenantId });
+    if (linked?.status === 'draft') {
+      const wanted = products.map((product) => String(product._id)).join(',');
+      const ids = (linked.productRefs || []).map((ref) => String(ref.catalogProductId)).join(',');
+      if (ids === wanted) return { replay: presentDraft(linked, shopId) };
+    }
+    if (linked) throw new ApiError(409, 'A collection with this name already exists', 'COLLECTION_EXISTS');
+  }
+  const collection = await Collection.create(draft);
+  await McpCollectionClaim.updateOne({ _id: claim._id, tenantId }, { $set: { collectionId: collection._id } });
+  return { collection };
 }
 
 async function draftSnapshot(tenantId, input) {
@@ -416,6 +459,7 @@ export async function executeCollectionDraft({
       if (existing) return { outcome: 'completed', result: presentDraft(existing, shop._id) };
       const claim = await McpCollectionClaim.findOne({ tenantId, logicalKey: nameKey(requested.data.name) });
       if (claim?.collectionId) {
+        await rejectManagedDraft(tenantId, claim.collectionId);
         const linked = await Collection.findOne({ _id: claim.collectionId, tenantId });
         if (linked?.status === 'draft') {
           const wanted = products.map((product) => String(product._id)).join(',');
@@ -442,23 +486,24 @@ async function unassignedSnapshot(tenantId, input) {
   };
 }
 
-export async function prepareUnassignedCollectionDraft({ tenantId, actorUserId, input, now }) {
+export async function prepareUnassignedCollectionDraft({ tenantId, actorUserId, input, now, managedDraftId }) {
   const requested = unassignedDraftSchema.safeParse(businessInput(input));
   if (!requested.success) throw invalid();
+  const payload = { ...requested.data, ...(managedDraftId && { managedDraftId: String(managedDraftId) }) };
   const planned = {};
   const prepared = await prepareMcpWrite({
     tenantId,
     actorUserId,
     operation: 'shops.collection_draft_unassigned',
-    payload: requested.data,
+    payload,
     now,
     authorize: async (actor) => {
       assertAdmin(actor);
       planned.products = await loadProducts(requested.data.catalogProductIds);
-      planned.existing = await matchingDraft(tenantId, requested.data, planned.products);
+      planned.existing = await matchingDraft(tenantId, payload, planned.products);
     },
-    validate: async () => requested.data,
-    resourceState: async () => unassignedSnapshot(tenantId, requested.data),
+    validate: async () => payload,
+    resourceState: async () => unassignedSnapshot(tenantId, payload),
     summary: async () => ({
       action: 'preview',
       name: requested.data.name,
@@ -483,15 +528,16 @@ export async function prepareUnassignedCollectionDraft({ tenantId, actorUserId, 
 }
 
 export async function executeUnassignedCollectionDraft({
-  tenantId, actorUserId, input, confirmationId, idempotencyKey, now,
+  tenantId, actorUserId, input, confirmationId, idempotencyKey, now, managedDraftId,
 }) {
   const requested = unassignedDraftSchema.safeParse(businessInput(input));
   if (!requested.success) throw invalid();
+  const payload = { ...requested.data, ...(managedDraftId && { managedDraftId: String(managedDraftId) }) };
   return executeMcpWrite({
     tenantId,
     actorUserId,
     operation: 'shops.collection_draft_unassigned',
-    payload: requested.data,
+    payload,
     confirmationId,
     idempotencyKey,
     now,
@@ -499,14 +545,16 @@ export async function executeUnassignedCollectionDraft({
       assertAdmin(actor);
       await loadProducts(requested.data.catalogProductIds);
     },
-    validate: async () => requested.data,
-    resourceState: async () => unassignedSnapshot(tenantId, requested.data),
+    validate: async () => payload,
+    resourceState: async () => unassignedSnapshot(tenantId, payload),
     reconcile: async () => {
       const products = await loadProducts(requested.data.catalogProductIds);
-      const existing = await matchingDraft(tenantId, requested.data, products);
+      const existing = await matchingDraft(tenantId, payload, products);
       if (existing) return { outcome: 'completed', result: presentDraft(existing, '') };
+      if (managedDraftId) return { outcome: 'absent' };
       const claim = await McpCollectionClaim.findOne({ tenantId, logicalKey: nameKey(requested.data.name) });
       if (claim?.collectionId) {
+        await rejectManagedDraft(tenantId, claim.collectionId);
         const linked = await Collection.findOne({ _id: claim.collectionId, tenantId });
         if (linked?.status === 'draft') {
           const wanted = products.map((product) => String(product._id)).join(',');
@@ -517,7 +565,7 @@ export async function executeUnassignedCollectionDraft({
       }
       return { outcome: 'absent' };
     },
-    execute: async (actor) => persistDraft(actor, requested.data, null),
+    execute: async (actor) => persistDraft(actor, payload, null),
   });
 }
 

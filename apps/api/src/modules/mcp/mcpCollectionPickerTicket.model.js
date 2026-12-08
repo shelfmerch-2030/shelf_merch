@@ -8,6 +8,8 @@ const mcpCollectionPickerTicketSchema = new mongoose.Schema(
     ticketId: { type: String, required: true },
     tokenHash: { type: String, required: true },
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    swagWorkflowId: mongoose.Schema.Types.ObjectId,
+    swagStageRevision: Number,
     status: { type: String, enum: STATUSES, default: 'pending' },
     categories: { type: [String], required: true },
     collectionName: { type: String, default: '' },

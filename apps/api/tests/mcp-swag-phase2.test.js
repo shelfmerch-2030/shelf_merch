@@ -1,0 +1,303 @@
+import { Window } from 'happy-dom';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import request from 'supertest';
+import { createApp } from '../src/app.js';
+import { CatalogProduct } from '../src/modules/catalog/catalogProduct.model.js';
+import { Category } from '../src/modules/catalog/category.model.js';
+import { Collection } from '../src/modules/collections/collection.model.js';
+import { McpCollectionPickerTicket } from '../src/modules/mcp/mcpCollectionPickerTicket.model.js';
+import { McpSwagWorkflow } from '../src/modules/mcp/mcpSwagWorkflow.model.js';
+import { SWAG_PICKER_URI } from '../src/modules/mcp/collectionPickerApp.js';
+import { registerSwagConversationTools } from '../src/modules/mcp/swagConversationTools.js';
+import { SWAG_CATEGORIES_URI, SWAG_SETUP_URI } from '../src/modules/mcp/swagSetupApp.js';
+import { continueSwagWorkflowForCaller, getSwagWorkflowForCaller } from '../src/modules/mcp/swagWorkflow.js';
+import { makeTenant, makeUser } from './helpers.js';
+import { clearTestDb, connectTestDb, disconnectTestDb } from './setup.js';
+
+const SETUP = 'collections_open_swag_setup';
+const CATEGORIES = 'collections_open_swag_step';
+const PICKER = 'collections_open_swag_products';
+const ACTION = 'collections_swag_card_action';
+const tools = new Map();
+const resources = new Map();
+const windows = [];
+let tenant;
+let ctx;
+let app;
+let token;
+
+function caller(tenantId, userId, scopes = ['shops:publish']) {
+  return { authInfo: { scopes, extra: { tenantId, userId } } };
+}
+
+function tool(name, args = {}, context = ctx) {
+  const { spec, run } = tools.get(name);
+  return run(spec.inputSchema.parse(args), context);
+}
+
+function cardAction(widget, action, input, context = ctx) {
+  return tool(ACTION, { reference: widget.reference, cardId: widget.card.id, revision: widget.card.revision, action, input }, context);
+}
+
+function nextArgs(state) {
+  return { reference: state.reference, cardReference: state.nextCard.reference };
+}
+
+async function categoriesCard(name = 'Office collection') {
+  const setup = (await tool(SETUP, { name }))._meta.swag;
+  const saved = (await cardAction(setup, 'setName', { name }))._meta.swagResult;
+  return { setup, saved, categories: (await tool(CATEGORIES, nextArgs(saved)))._meta.swag };
+}
+
+async function waitFor(match) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (match()) return;
+    await new Promise(resolve => setTimeout(resolve, 15));
+  }
+  throw new Error('The card did not reach its expected state.');
+}
+
+async function mount(uri, toolResult, { failHandoff = false, alias = false, widgetState } = {}) {
+  const win = new Window({ url: 'https://chatgpt.com/swag' });
+  windows.push(win);
+  const messages = [];
+  const actionResults = [];
+  const calls = [];
+  const contexts = [];
+  let failed = false;
+  function send(prompt) {
+    messages.push(prompt);
+    if (failHandoff && !failed) {
+      failed = true;
+      return { isError: true };
+    }
+    return {};
+  }
+  const host = {
+    postMessage(data) {
+      if (!data.id) return;
+      void (async () => {
+        let result = {};
+        if (data.method === 'tools/call') {
+          const args = data.params.arguments;
+          calls.push(args);
+          result = await tool(data.params.name, args);
+          actionResults.push({ action: args.action, result });
+        }
+        if (data.method === 'ui/initialize') result = { hostContext: { theme: 'dark' } };
+        if (data.method === 'ui/update-model-context') contexts.push(data.params.structuredContent.swagCollection);
+        if (data.method === 'ui/message') result = send(data.params.content[0].text);
+        const event = new win.MessageEvent('message', { data: { jsonrpc: '2.0', id: data.id, result } });
+        Object.defineProperty(event, 'source', { value: host });
+        win.dispatchEvent(event);
+      })();
+    },
+  };
+  Object.defineProperty(win, 'parent', { configurable: true, value: host });
+  win.openai = { toolResponseMetadata: toolResult._meta, widgetState,
+    setWidgetState: state => { win.openai.widgetState = state; },
+    ...(alias && { sendFollowUpMessage: async ({ prompt }) => send(prompt) }),
+  };
+  const resource = await resources.get(uri).read();
+  win.document.write(resource.contents[0].text);
+  win.eval(win.document.querySelector('script').textContent);
+  return { win, by: id => win.document.getElementById(id), messages, contexts, calls, actionResults };
+}
+
+beforeAll(async () => {
+  await connectTestDb();
+  app = createApp();
+  registerSwagConversationTools({
+    registerTool: (name, spec, run) => tools.set(name, { spec, run }),
+    registerResource: (name, uri, spec, read) => resources.set(uri, { spec, read }),
+  }, (...scopes) => scopes, 'text/html;profile=mcp-app');
+});
+afterAll(disconnectTestDb);
+afterEach(async () => {
+  for (const win of windows.splice(0)) await win.happyDOM.abort();
+});
+
+beforeEach(async () => {
+  await clearTestDb();
+  tenant = await makeTenant({ slug: 'phase-two-swag' });
+  const admin = await makeUser(tenant, 'company_admin', 'tenant');
+  token = admin.token;
+  ctx = caller(tenant._id, admin.user._id);
+  for (const [name, slug] of [['Apparel', 'apparel'], ['Drinkware', 'drinkware'], ['Bags', 'bags']]) {
+    await Category.create({ name, slug, status: 'active', depth: 0 });
+  }
+  for (const [sku, name, category] of [['SHIRT', 'Soft Shirt', 'Apparel'], ['MUG', 'Desk Mug', 'Drinkware'], ['BAG', 'Canvas Bag', 'Bags']]) {
+    await CatalogProduct.create({ sku, name, category, group: 'swag', basePriceInr: 400 });
+  }
+});
+
+describe('conversational swag collection cards', () => {
+  it('advertises the new templates over /mcp, retains the legacy tool, and requests the existing publish scope', async () => {
+    function rpc(method, params = {}) {
+      const call = request(app).post('/mcp').set('Authorization', 'Bearer ' + token)
+        .set('Accept', 'application/json, text/event-stream').set('MCP-Protocol-Version', '2026-07-28')
+        .set('mcp-method', method);
+      if (params.name) call.set('Mcp-Name', params.name);
+      return call.send({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: {
+        'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {},
+      } } });
+    }
+    const response = await rpc('tools/list');
+    expect(response.status).toBe(200);
+    const body = response.body?.result ? response.body
+      : JSON.parse(response.text.split(/\r?\n/).find(line => line.startsWith('data: ')).slice(6));
+    const listed = new Map(body.result.tools.map(item => [item.name, item]));
+    expect(listed.get(SETUP)._meta['openai/outputTemplate']).toBe(SWAG_SETUP_URI);
+    expect(listed.get(CATEGORIES)._meta['openai/outputTemplate']).toBe(SWAG_CATEGORIES_URI);
+    expect(listed.get(PICKER)._meta['openai/outputTemplate']).toBe(SWAG_PICKER_URI);
+    expect(listed.has('collections_get_swag_workflow')).toBe(true);
+    const denied = await rpc('tools/call', { name: SETUP, arguments: { name: 'No write scope' } });
+    expect(denied.status).toBe(403);
+    expect(`${denied.headers['www-authenticate'] || ''} ${JSON.stringify(denied.body)}`).toContain('shops:publish');
+    expect(await McpSwagWorkflow.countDocuments({ tenantId: tenant._id })).toBe(0);
+  });
+
+  it('registers three resources and an app-only action, and prefills a validated name without committing setup', async () => {
+    expect(tools.get(SETUP).spec._meta.ui.resourceUri).toBe(SWAG_SETUP_URI);
+    expect(tools.get(CATEGORIES).spec._meta.ui.resourceUri).toBe(SWAG_CATEGORIES_URI);
+    expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe(SWAG_PICKER_URI);
+    expect(tools.get(ACTION).spec._meta.ui.visibility).toEqual(['app']);
+    const empty = await tool(SETUP);
+    expect(empty.structuredContent).toEqual({ reply: 'Give your collection a name to get started.' });
+    const opened = await tool(SETUP, { name: '  Welcome kits  ' });
+    const app = await mount(SWAG_SETUP_URI, opened);
+    await waitFor(() => !app.by('continue').disabled);
+    expect(app.by('name').value).toBe('Welcome kits');
+    expect(app.by('shop')).toBeNull();
+    expect(opened._meta.swag.card.step).toBe('name');
+    expect(opened._meta.swag.nextCard).toBeUndefined();
+    expect(opened.structuredContent).toEqual({ reply: 'Review your collection name to get started.' });
+    expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
+  });
+
+  it('saves setup and multiple categories on separate turns, then browses the exact picker without saving a draft', async () => {
+    const initial = await tool(SETUP, { name: 'Starter kit' });
+    const setup = await mount(SWAG_SETUP_URI, initial, { alias: true });
+    await waitFor(() => !setup.by('continue').disabled);
+    setup.by('continue').click();
+    setup.by('continue').click();
+    await waitFor(() => setup.messages.length === 1);
+    expect(setup.by('title').textContent).toBe('Collection setup complete');
+    expect(setup.by('summary').textContent).toContain('Starter kit');
+    expect(setup.messages).toEqual(['Continue to category selection.']);
+    expect(setup.calls.filter(call => call.action === 'setName')).toHaveLength(1);
+    const categoryContext = setup.contexts[0];
+    const openedCategories = await tool(CATEGORIES, { reference: categoryContext.reference, cardReference: categoryContext.cardReference });
+    expect(openedCategories.structuredContent.reply).toMatch(/^Choose the product categories/);
+    const categories = await mount(SWAG_CATEGORIES_URI, openedCategories);
+    await waitFor(() => categories.by('categories').children.length === 3);
+    expect([...categories.by('categories').children].map(label => label.textContent).sort()).toEqual(['Apparel', 'Bags', 'Drinkware']);
+    for (const label of categories.by('categories').children) if (label.textContent !== 'Bags') label.querySelector('input').click();
+    expect(categories.by('count').textContent).toBe('2 selected');
+    categories.by('continue').click();
+    await waitFor(() => categories.messages.length === 1);
+    expect(categories.by('summary').textContent).toContain('Apparel');
+    expect(categories.by('summary').textContent).toContain('Drinkware');
+    expect(categories.messages).toEqual(['Show products for my selected categories.']);
+    const productContext = categories.contexts[0];
+    const request = { reference: productContext.reference, cardReference: productContext.cardReference };
+    const openedPicker = await tool(PICKER, request);
+    expect(openedPicker._meta.swag.state.categories.sort()).toEqual(['Apparel', 'Drinkware']);
+    expect(await McpCollectionPickerTicket.countDocuments({ tenantId: tenant._id })).toBe(0);
+    expect((await tool(PICKER, request)).isError).toBe(true);
+    const picker = await mount(SWAG_PICKER_URI, openedPicker);
+    await waitFor(() => picker.by('list').querySelectorAll('.product-row').length === 2);
+    expect(picker.by('list').textContent).toContain('Desk Mug');
+    expect(picker.by('list').textContent).not.toContain('Canvas Bag');
+    expect(picker.by('name').readOnly).toBe(true);
+    picker.by('list').querySelector('button.select').click();
+    expect(picker.by('count').textContent).toBe('1 selected');
+    picker.by('query').value = 'Shirt';
+    picker.by('search-form').dispatchEvent(new picker.win.Event('submit', { cancelable: true }));
+    await waitFor(() => picker.by('list').querySelectorAll('.product-row').length === 1);
+    expect(picker.by('list').textContent).toContain('Soft Shirt');
+    expect(picker.by('count').textContent).toBe('1 selected');
+    const reopened = await mount(SWAG_PICKER_URI, openedPicker, { widgetState: picker.win.openai.widgetState });
+    await waitFor(() => reopened.by('list').querySelectorAll('.product-row').length === 2);
+    expect(reopened.by('count').textContent).toBe('1 selected');
+    expect(await McpCollectionPickerTicket.countDocuments({ tenantId: tenant._id })).toBe(1);
+    expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
+    reopened.by('review-button').click();
+    expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
+    reopened.by('confirm').click();
+    await waitFor(() => reopened.by('done').textContent.includes('Starter kit'));
+    expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'draft', shopId: null })).toBe(1);
+    expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'ready' })).toBe(0);
+    expect(reopened.messages).toEqual([]);
+    const completedPicker = await mount(SWAG_PICKER_URI, openedPicker);
+    await waitFor(() => completedPicker.by('picker').classList.contains('swag-completed'));
+    expect(completedPicker.by('confirm').hidden).toBe(true);
+  });
+
+  it('keeps a completed card locked and retries a failed handoff without repeating the save', async () => {
+    const opened = await tool(SETUP, { name: 'Saved only once' });
+    const app = await mount(SWAG_SETUP_URI, opened, { failHandoff: true });
+    await waitFor(() => !app.by('continue').disabled);
+    app.by('continue').click();
+    await waitFor(() => !app.by('retry').hidden && !app.by('retry').disabled);
+    expect(app.by('status').textContent).toMatch(/saved/i);
+    expect(app.by('continue').disabled).toBe(true);
+    app.by('retry').click();
+    app.by('retry').click();
+    await waitFor(() => app.by('status').textContent === 'Next step requested.');
+    expect(app.calls.filter(call => call.action === 'setName')).toHaveLength(1);
+    expect(app.messages).toEqual(['Continue to category selection.', 'Continue to category selection.']);
+    const resumed = await mount(SWAG_SETUP_URI, opened, { widgetState: app.win.openai.widgetState });
+    await waitFor(() => resumed.by('summary').textContent.includes('Saved only once'));
+    expect(resumed.by('continue').disabled).toBe(true);
+    expect(resumed.by('retry').textContent).toBe('Check next step');
+    expect(resumed.messages).toEqual([]);
+    resumed.by('retry').click();
+    await waitFor(() => resumed.by('retry').textContent === 'Open next step');
+    expect(resumed.messages).toEqual([]);
+    expect((await cardAction(opened._meta.swag, 'setName', { name: 'Stale name' }))._meta.swagError.code).toBe('STALE_CARD');
+  });
+
+  it('rejects cross-workflow, cross-user, cross-tenant, wrong-step, and unauthorized MCP requests', async () => {
+    const first = await categoriesCard('First workflow');
+    const second = await categoriesCard('Second workflow');
+    const other = await makeUser(tenant, 'company_admin', 'tenant');
+    const outside = await makeTenant({ slug: 'phase-two-other' });
+    const outsideAdmin = await makeUser(outside, 'company_admin', 'tenant');
+    const saved = (await cardAction(first.categories, 'setCategories', { categories: ['Apparel'] }))._meta.swagResult;
+    expect((await tool(PICKER, { ...nextArgs(saved), reference: second.saved.reference })).isError).toBe(true);
+    expect((await tool(CATEGORIES, nextArgs(saved))).isError).toBe(true);
+    for (const identity of [caller(tenant._id, other.user._id), caller(outside._id, outsideAdmin.user._id),
+      caller(tenant._id, ctx.authInfo.extra.userId, ['catalog:read'])]) {
+      expect((await tool(PICKER, nextArgs(saved), identity)).isError).toBe(true);
+    }
+    expect((await tool(PICKER, nextArgs(saved)))._meta.swag.state.name).toBe('First workflow');
+    expect((await cardAction(second.categories, 'status'))._meta.swagResult.state.name).toBe('Second workflow');
+  });
+
+  it('renews an expired next-card reference without replaying the saved action', async () => {
+    const setup = (await tool(SETUP, { name: 'Resume named collection' }))._meta.swag;
+    const saved = (await cardAction(setup, 'setName', { name: 'Resume named collection' }))._meta.swagResult;
+    await McpSwagWorkflow.updateOne({ tenantId: tenant._id, 'conversation.reference': saved.reference },
+      { $set: { 'conversation.cards.1.referenceExpiresAt': new Date(0) } });
+    expect((await tool(CATEGORIES, nextArgs(saved))).isError).toBe(true);
+    const renewed = (await cardAction(saved, 'renewHandoff'))._meta.swagResult;
+    expect(renewed.nextCard.reference).not.toBe(saved.nextCard.reference);
+    expect((await tool(CATEGORIES, nextArgs(renewed)))._meta.swag.card.step).toBe('categories');
+    expect((await tool(CATEGORIES, nextArgs(renewed))).isError).toBe(true);
+    await McpSwagWorkflow.updateOne({ tenantId: tenant._id, 'conversation.reference': saved.reference },
+      { $set: { 'conversation.expiresAt': new Date(0) } });
+    expect((await cardAction(setup, 'status'))._meta.swagError.code).toBe('WORKFLOW_UNAVAILABLE');
+    expect((await tool(CATEGORIES, { ...nextArgs(renewed), reference: 'sw_' + '0'.repeat(48) })).isError).toBe(true);
+  });
+
+  it('keeps legacy discovery and validation independent of new cards', async () => {
+    await continueSwagWorkflowForCaller(ctx, { name: 'Legacy collection' });
+    const { categories } = await categoriesCard('New collection');
+    const invalid = (await cardAction(categories, 'setCategories', { categories: ['Invented category'] }))._meta.swagResult;
+    expect(invalid.card.completed).toBe(false);
+    expect(invalid.state.lastError).toContain('Invented category');
+    expect((await getSwagWorkflowForCaller(ctx)).known.name).toBe('Legacy collection');
+    expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
+  });
+});
