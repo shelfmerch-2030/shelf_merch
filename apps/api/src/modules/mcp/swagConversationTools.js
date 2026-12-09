@@ -7,7 +7,10 @@ import { collectionPickerAppResourceMeta, collectionPickerAppToolMeta, PREVIOUS_
 import { getRequestContext } from '../../config/requestContext.js';
 import { logger } from '../../config/logger.js';
 import { readSwagSetupApp, SWAG_CATEGORIES_URI, SWAG_SETUP_URI } from './swagSetupApp.js';
-import { PREVIOUS_SWAG_ARTWORK_URI, readSwagPhase3App, SWAG_ARTWORK_URI, SWAG_CUSTOMIZE_URI, SWAG_REVIEW_URI } from './swagPhase3App.js';
+import {
+  PREVIOUS_SWAG_ARTWORK_URI, PREVIOUS_SWAG_CUSTOMIZE_URI, PREVIOUS_SWAG_REVIEW_URI,
+  readSwagPhase3App, SWAG_ARTWORK_URI, SWAG_CUSTOMIZE_URI, SWAG_REVIEW_URI,
+} from './swagPhase3App.js';
 import {
   readSwagPhase4App, SWAG_PUBLISHED_URI, SWAG_PUBLISH_CONFIRM_URI, SWAG_PUBLISH_REVIEW_URI, SWAG_STORE_URI,
 } from './swagPhase4App.js';
@@ -115,10 +118,10 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
     { tool: 'collections_open_swag_artwork', uri: SWAG_ARTWORK_URI, previousUri: PREVIOUS_SWAG_ARTWORK_URI, title: 'Upload collection artwork', inputSchema: handoffSchema,
       description: 'Open the artwork upload card after the draft was saved and swagCollection.step is artwork. ' + handoffGuidance,
       open: (ctx, args) => openSwagConversationCard(ctx, args, 'artwork'), read: readSwagPhase3App, scopes: artworkScope },
-    { tool: 'collections_open_swag_customize', uri: SWAG_CUSTOMIZE_URI, title: 'Customize collection products', inputSchema: handoffSchema,
+    { tool: 'collections_open_swag_customize', uri: SWAG_CUSTOMIZE_URI, previousUri: PREVIOUS_SWAG_CUSTOMIZE_URI, title: 'Customize collection products', inputSchema: handoffSchema,
       description: 'Open the customization card after artwork was verified and swagCollection.step is customize. Applies the uploaded artwork to create mockups. Does not publish. ' + handoffGuidance,
       open: (ctx, args) => openSwagConversationCard(ctx, args, 'customize'), read: readSwagPhase3App, scopes: artworkScope },
-    { tool: 'collections_open_swag_review', uri: SWAG_REVIEW_URI, title: 'Review collection mockups', inputSchema: handoffSchema,
+    { tool: 'collections_open_swag_review', uri: SWAG_REVIEW_URI, previousUri: PREVIOUS_SWAG_REVIEW_URI, title: 'Review collection mockups', inputSchema: handoffSchema,
       description: 'Open the mockup review card after customization was saved and swagCollection.step is review. ' + handoffGuidance,
       open: (ctx, args) => openSwagConversationCard(ctx, args, 'review'), read: readSwagPhase3App, scopes: scope },
     { tool: 'collections_open_swag_store', uri: SWAG_STORE_URI, title: 'Select destination store', inputSchema: handoffSchema,
@@ -136,7 +139,7 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
   ]) {
     const resource = { title: item.title, mimeType, scopeChallenge: requireScopes(...item.scopes),
       ...(item.uri === SWAG_PICKER_URI && { _meta: collectionPickerAppResourceMeta() }),
-      ...(item.uri === SWAG_ARTWORK_URI && { _meta: uploadAppResourceMeta }),
+      ...(item.read === readSwagPhase3App && { _meta: uploadAppResourceMeta }),
     };
     server.registerResource(item.tool, item.uri, resource, async () => item.read(item.uri));
     if (item.previousUri) {

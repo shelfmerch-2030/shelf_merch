@@ -11,7 +11,8 @@ import { McpSwagWorkflow } from '../src/modules/mcp/mcpSwagWorkflow.model.js';
 import { SWAG_PICKER_URI } from '../src/modules/mcp/collectionPickerApp.js';
 import * as chatFileUpload from '../src/modules/mcp/chatFileUpload.js';
 import { registerSwagConversationTools } from '../src/modules/mcp/swagConversationTools.js';
-import { SWAG_ARTWORK_URI, SWAG_CUSTOMIZE_URI, SWAG_REVIEW_URI } from '../src/modules/mcp/swagPhase3App.js';
+import { PREVIOUS_SWAG_CUSTOMIZE_URI, PREVIOUS_SWAG_REVIEW_URI, SWAG_ARTWORK_URI, SWAG_CUSTOMIZE_URI, SWAG_REVIEW_URI } from '../src/modules/mcp/swagPhase3App.js';
+import { uploadResourceDomains } from '../src/modules/mcp/chatFileUploadApp.js';
 import { prepareCollectionPublish } from '../src/modules/mcp/shopsCollectionWrite.js';
 import { prepareProductArtworkUpload } from '../src/modules/mcp/productArtworkWrite.js';
 import {
@@ -165,6 +166,16 @@ beforeEach(async () => {
 });
 
 describe('conversational swag Phase 3 artwork and mockups', () => {
+  it('allows approved image origins in current and previous mockup widget resources', async () => {
+    for (const [uri, title] of [[SWAG_CUSTOMIZE_URI, 'Customize products'], [PREVIOUS_SWAG_CUSTOMIZE_URI, 'Customize products'],
+      [SWAG_REVIEW_URI, 'Review mockups'], [PREVIOUS_SWAG_REVIEW_URI, 'Review mockups']]) {
+      const resource = await resources.get(uri).read();
+      const [content] = resource.contents;
+      expect(content.text).toContain(title);
+      expect(content._meta.ui.csp.resourceDomains).toEqual(uploadResourceDomains());
+    }
+  });
+
   it('advertises artwork, customize, and review cards without a publish opener', () => {
     expect(tools.get(ARTWORK).spec._meta.ui.resourceUri).toBe(SWAG_ARTWORK_URI);
     expect(tools.get(CUSTOMIZE).spec._meta.ui.resourceUri).toBe(SWAG_CUSTOMIZE_URI);
@@ -294,7 +305,26 @@ describe('conversational swag Phase 3 artwork and mockups', () => {
       expect(openedReview.structuredContent.reply).toBe('Review the saved designs before continuing.');
       const review = openedReview._meta.swag;
       expect(review.state.products[0].mockupStatus).toBe('completed');
-      const confirmed = await action(review, 'reviewMockups', { collectionId });
+      const widget = await mount(SWAG_REVIEW_URI, openedReview);
+      const image = () => widget.by('products').querySelector('img');
+      await waitFor(() => image() && !widget.by('panel').hidden);
+      expect(widget.by('primary').disabled).toBe(true);
+      const savedUrl = image().src;
+      image().dispatchEvent(new widget.win.Event('error'));
+      expect(widget.by('products').textContent).toContain('Preview couldn’t load');
+      expect(image()).toBeNull();
+      widget.by('primary').dispatchEvent(new widget.win.Event('click'));
+      expect(widget.calls.some(call => call.args.action === 'reviewMockups')).toBe(false);
+      widget.by('products').querySelector('.retry-preview').click();
+      expect(image().src).toBe(savedUrl);
+      expect(widget.by('primary').disabled).toBe(true);
+      image().dispatchEvent(new widget.win.Event('load'));
+      expect(widget.by('products').textContent).toContain('Mockup ready');
+      expect(widget.by('primary').disabled).toBe(false);
+      widget.by('primary').click();
+      await waitFor(() => widget.by('panel').hidden);
+      expect(render).toHaveBeenCalledTimes(1);
+      const confirmed = await readSwagConversation(ctx, { reference: review.reference, cardId: review.card.id });
       expect(confirmed.card.completed).toBe(true);
       expect(confirmed.nextCard.step).toBe('store');
       const draft = await Collection.findOne({ _id: collectionId, tenantId: tenant._id });

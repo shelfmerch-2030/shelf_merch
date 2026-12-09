@@ -7,8 +7,10 @@ import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const SWAG_ARTWORK_URI = 'ui://shelfmerch/swag-artwork-v2.html';
 export const PREVIOUS_SWAG_ARTWORK_URI = 'ui://shelfmerch/swag-artwork-v1.html';
-export const SWAG_CUSTOMIZE_URI = 'ui://shelfmerch/swag-customize-v1.html';
-export const SWAG_REVIEW_URI = 'ui://shelfmerch/swag-review-v1.html';
+export const SWAG_CUSTOMIZE_URI = 'ui://shelfmerch/swag-customize-v2.html';
+export const PREVIOUS_SWAG_CUSTOMIZE_URI = 'ui://shelfmerch/swag-customize-v1.html';
+export const SWAG_REVIEW_URI = 'ui://shelfmerch/swag-review-v2.html';
+export const PREVIOUS_SWAG_REVIEW_URI = 'ui://shelfmerch/swag-review-v1.html';
 
 const STORE_TOOL = 'collections_swag_store_artwork';
 
@@ -103,19 +105,55 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
       badge.textContent = badge.dataset.state === 'completed' ? 'Mockup ready'
         : badge.dataset.state === 'failed' ? 'Needs retry' : 'Mockup missing';
       card.append(heading, badge);
-      if (item.mockupUrl) {
-        try {
-          const url = new URL(item.mockupUrl);
-          if (url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))) {
-            const image = document.createElement('img');
-            image.src = url.href;
-            image.alt = 'Mockup for ' + (item.name || 'product');
-            card.append(image);
-          }
-        } catch { /* Ignore invalid mockup URLs from older drafts. */ }
-      }
       host.append(card);
+      if (badge.dataset.state === 'completed') renderPreview(card, badge, item);
     }
+  }
+
+  function renderPreview(card, badge, item) {
+    let url;
+    try { url = new URL(item.mockupUrl); } catch { /* Older drafts may have invalid URLs. */ }
+    if (!url || url.username || url.password || !(url.protocol === 'https:' ||
+        (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)))) {
+      badge.dataset.state = 'preview-error';
+      badge.textContent = 'Preview couldn’t load';
+      return;
+    }
+    const preview = document.createElement('div');
+    const retryPreview = document.createElement('button');
+    retryPreview.type = 'button';
+    retryPreview.className = 'retry-preview';
+    retryPreview.textContent = 'Retry preview';
+    card.append(preview, retryPreview);
+
+    function loadPreview() {
+      badge.dataset.state = 'loading';
+      badge.textContent = 'Loading preview…';
+      retryPreview.hidden = true;
+      const image = document.createElement('img');
+      image.alt = 'Mockup for ' + (item.name || 'product');
+      image.hidden = true;
+      image.addEventListener('load', () => {
+        if (!image.isConnected) return;
+        image.hidden = false;
+        badge.dataset.state = 'completed';
+        badge.textContent = 'Mockup ready';
+        renderControls();
+      }, { once: true });
+      image.addEventListener('error', () => {
+        if (!image.isConnected) return;
+        image.remove();
+        badge.dataset.state = 'preview-error';
+        badge.textContent = 'Preview couldn’t load';
+        retryPreview.hidden = false;
+        renderControls();
+      }, { once: true });
+      preview.replaceChildren(image);
+      image.src = url.href;
+    }
+
+    retryPreview.addEventListener('click', loadPreview);
+    loadPreview();
   }
 
   function renderControls() {
@@ -140,7 +178,8 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
       primary.textContent = designedCount() ? 'Retry missing mockups' : 'Apply artwork';
     } else {
       primary.hidden = complete;
-      const ready = productCount() > 0 && designedCount() === productCount();
+      const ready = productCount() > 0 && designedCount() === productCount() &&
+        by('products').querySelectorAll('.badge[data-state="completed"]').length === productCount();
       primary.disabled = busy || uncertain || !ready || !current?.card.allowedActions?.includes('reviewMockups');
       primary.textContent = 'Confirm mockups';
     }
@@ -258,7 +297,7 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
   }
 
   by('primary')?.addEventListener('click', async () => {
-    if (busy || uncertain || !current || current.card.completed) return;
+    if (busy || uncertain || !current || current.card.completed || by('primary').disabled) return;
     busy = true;
     renderControls();
     status.textContent = step === 'customize' ? 'Creating mockups…' : 'Saving…';
@@ -380,7 +419,8 @@ ${uploadCardStyles}
 #panel{display:grid;gap:12px} #products{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
 .product{display:grid;gap:8px;padding:10px;border:1px solid var(--sm-border);border-radius:12px;background:var(--sm-field)}
 .product h3{margin:0;font-size:14px;font-weight:650} .product img{width:100%;height:140px;object-fit:contain;border-radius:8px;background:light-dark(#fff,#0b0b0b)}
-.badge{margin:0;font-size:12px;font-weight:650} .badge[data-state=completed]{color:var(--sm-success)} .badge[data-state=missing],.badge[data-state=failed]{color:light-dark(#a12626,#ffada7)}
+.badge{margin:0;font-size:12px;font-weight:650} .badge[data-state=completed]{color:var(--sm-success)} .badge[data-state=missing],.badge[data-state=failed],.badge[data-state=preview-error]{color:light-dark(#a12626,#ffada7)}
+.retry-preview{justify-self:start;border:1px solid var(--sm-border);background:var(--sm-field);color:var(--sm-text);border-radius:999px;padding:5px 12px}
 #status:empty{display:none} #retry{justify-self:start;border:1px solid var(--sm-border);background:var(--sm-field);color:var(--sm-text);border-radius:999px;padding:5px 12px}
 </style></head><body class="sm-widget"><main class="sm-card">
 <h1 id="title" class="sm-title">${titles[step]}</h1>
@@ -395,14 +435,15 @@ ${step === 'artwork' ? '' : '<button id="primary" class="sm-primary" type="butto
 }
 
 export function readSwagPhase3App(uri = SWAG_ARTWORK_URI) {
-  const step = uri === SWAG_CUSTOMIZE_URI ? 'customize' : uri === SWAG_REVIEW_URI ? 'review' : 'artwork';
+  const step = [SWAG_CUSTOMIZE_URI, PREVIOUS_SWAG_CUSTOMIZE_URI].includes(uri) ? 'customize'
+    : [SWAG_REVIEW_URI, PREVIOUS_SWAG_REVIEW_URI].includes(uri) ? 'review' : 'artwork';
   return {
     contents: [{
       uri,
       mimeType: CATALOG_PRODUCT_CARD_MIME,
       text: swagPhase3AppHtml(step),
       _meta: {
-        ui: { prefersBorder: false, ...(step === 'artwork' && { csp: { resourceDomains: uploadResourceDomains() } }) },
+        ui: { prefersBorder: false, csp: { resourceDomains: uploadResourceDomains() } },
         'openai/ui': { availableDisplayModes: ['inline'], preferredDisplayMode: 'inline' },
         ...(step === 'artwork' && { 'openai/widgetDescription':
           'The artwork upload card is already shown above. Reply with one short sentence matching the tool result reply. Do not invent upload progress or mockups.' }),
