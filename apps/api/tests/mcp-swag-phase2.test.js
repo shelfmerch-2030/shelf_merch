@@ -7,7 +7,7 @@ import { Category } from '../src/modules/catalog/category.model.js';
 import { Collection } from '../src/modules/collections/collection.model.js';
 import { McpCollectionPickerTicket } from '../src/modules/mcp/mcpCollectionPickerTicket.model.js';
 import { McpSwagWorkflow } from '../src/modules/mcp/mcpSwagWorkflow.model.js';
-import { PREVIOUS_SWAG_PICKER_URI, SWAG_PICKER_URI } from '../src/modules/mcp/collectionPickerApp.js';
+import { SWAG_PICKER_LEGACY_URIS, SWAG_PICKER_URI } from '../src/modules/mcp/collectionPickerApp.js';
 import { registerSwagConversationTools } from '../src/modules/mcp/swagConversationTools.js';
 import { PREVIOUS_SWAG_ARTWORK_URI, SWAG_ARTWORK_URI } from '../src/modules/mcp/swagPhase3App.js';
 import { SWAG_CATEGORIES_URI, SWAG_SETUP_URI } from '../src/modules/mcp/swagSetupApp.js';
@@ -65,7 +65,16 @@ async function mount(uri, toolResult, { failHandoff = false, alias = false, widg
   const actionResults = [];
   const calls = [];
   const contexts = [];
+  const sizes = [];
+  const claimChecks = [];
+  const setTimeout = win.setTimeout.bind(win);
+  win.setTimeout = (callback, delay, ...args) => {
+    if (delay !== 10_000) return setTimeout(callback, delay, ...args);
+    claimChecks.push(() => callback(...args));
+    return 0;
+  };
   let failed = false;
+  let failStatus = false;
   function send(prompt) {
     messages.push(prompt);
     if (failHandoff && !failed) {
@@ -76,13 +85,17 @@ async function mount(uri, toolResult, { failHandoff = false, alias = false, widg
   }
   const host = {
     postMessage(data) {
+      if (data.method === 'ui/notifications/size-changed') sizes.push(data.params);
       if (!data.id) return;
       void (async () => {
         let result = {};
         if (data.method === 'tools/call') {
           const args = data.params.arguments;
           calls.push(args);
-          result = await tool(data.params.name, args);
+          if (args.action === 'status' && failStatus) {
+            failStatus = false;
+            result = { isError: true, content: [{ type: 'text', text: 'Status unavailable.' }] };
+          } else result = await tool(data.params.name, args);
           actionResults.push({ action: args.action, result });
         }
         if (data.method === 'ui/initialize') result = { hostContext: { theme: 'dark' } };
@@ -102,7 +115,8 @@ async function mount(uri, toolResult, { failHandoff = false, alias = false, widg
   const resource = await resources.get(uri).read();
   win.document.write(resource.contents[0].text);
   win.eval(win.document.querySelector('script').textContent);
-  return { win, by: id => win.document.getElementById(id), messages, contexts, calls, actionResults };
+  return { win, by: id => win.document.getElementById(id), messages, contexts, calls, actionResults, sizes, claimChecks,
+    failNextStatus: () => { failStatus = true; } };
 }
 
 beforeAll(async () => {
@@ -134,9 +148,9 @@ beforeEach(async () => {
 
 describe('conversational swag collection cards', () => {
   it('advertises fresh picker and artwork resources and serves corrected markup at the previous URLs', async () => {
-    expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-products-v3.html');
+    expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-products-v4.html');
     expect(tools.get('collections_open_swag_artwork').spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-artwork-v2.html');
-    for (const uri of [SWAG_PICKER_URI, PREVIOUS_SWAG_PICKER_URI]) {
+    for (const uri of [SWAG_PICKER_URI, ...SWAG_PICKER_LEGACY_URIS]) {
       const { contents: [card] } = await resources.get(uri).read();
       expect(card.text).toContain('const SWAG_MODE = true;');
       expect(card.text).not.toContain('data-upload=');
@@ -251,15 +265,75 @@ describe('conversational swag collection cards', () => {
     expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'draft', shopId: null })).toBe(1);
     expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'ready' })).toBe(0);
     await waitFor(() => reopened.messages.includes('Continue to artwork upload.'));
+    expect(reopened.by('recover-swag').hidden).toBe(true);
     expect(reopened.contexts.at(-1)).toMatchObject({ step: 'artwork' });
     const { reference, cardReference } = reopened.contexts.at(-1);
     const artwork = await tool('collections_open_swag_artwork', { reference, cardReference });
     expect(artwork._meta.swag.card.step).toBe('artwork');
     expect(artwork._meta.swag.state.collectionId).toBeTruthy();
+    await waitFor(() => reopened.claimChecks.length === 1);
+    reopened.claimChecks.shift()();
+    await waitFor(() => reopened.actionResults.filter(call => call.action === 'status').length === 2);
+    expect(reopened.by('recover-swag').hidden).toBe(true);
     const completedPicker = await mount(SWAG_PICKER_URI, openedPicker);
     await waitFor(() => completedPicker.by('picker').classList.contains('swag-completed'));
     expect(completedPicker.by('confirm').hidden).toBe(true);
+    expect(completedPicker.by('confirm').disabled).toBe(true);
+    expect(completedPicker.messages).toEqual([]);
     expect(completedPicker.by('artwork')).toBeNull();
+  });
+
+  it.each(['rejected', 'unclaimed', 'unknown'])('recovers a %s artwork handoff after saving just one draft', async (scenario) => {
+    const { categories } = await categoriesCard(`Artwork handoff ${scenario}`);
+    const saved = (await cardAction(categories, 'setCategories', { categories: ['Apparel'] }))._meta.swagResult;
+    const openedPicker = await tool(PICKER, nextArgs(saved));
+    const picker = await mount(SWAG_PICKER_URI, openedPicker, { failHandoff: scenario === 'rejected', alias: true });
+    const recovery = picker.by('recover-swag');
+    picker.by('picker').getBoundingClientRect = () => ({ height: recovery.hidden ? 84 : 132 });
+    await waitFor(() => picker.by('list').querySelector('button.select'));
+    picker.by('list').querySelector('button.select').click();
+    picker.by('review-button').click();
+    picker.by('confirm').click();
+    await waitFor(() => picker.messages.length === 1);
+    expect(picker.by('list').hidden).toBe(true);
+    expect(picker.by('review').hidden).toBe(true);
+    expect(picker.by('confirm').disabled).toBe(true);
+    expect(picker.win.document.documentElement.classList.contains('swag-summary')).toBe(true);
+    expect(picker.win.getComputedStyle(picker.by('picker')).maxHeight).toBe('none');
+    expect(picker.sizes.some(size => size.height === 84)).toBe(true);
+    if (scenario !== 'rejected') {
+      await waitFor(() => picker.claimChecks.length === 1);
+      expect(recovery.hidden).toBe(true);
+      if (scenario === 'unknown') picker.failNextStatus();
+      picker.claimChecks.shift()();
+    }
+    await waitFor(() => !recovery.hidden && !recovery.disabled);
+    expect(picker.sizes.at(-1).height).toBe(132);
+    expect(picker.messages).toHaveLength(1);
+    if (scenario === 'unknown') {
+      expect(recovery.textContent).toBe('Check next step');
+      recovery.click();
+      await waitFor(() => recovery.textContent === 'Open artwork step' && !recovery.disabled);
+      expect(picker.messages).toHaveLength(1);
+    } else expect(recovery.textContent).toBe('Open artwork step');
+    if (scenario === 'unclaimed') {
+      const reopened = await mount(SWAG_PICKER_URI, openedPicker);
+      await waitFor(() => reopened.claimChecks.length === 1);
+      expect(reopened.by('confirm').disabled).toBe(true);
+      expect(reopened.by('recover-swag').hidden).toBe(true);
+      reopened.claimChecks.shift()();
+      await waitFor(() => !reopened.by('recover-swag').hidden);
+      expect(reopened.by('recover-swag').textContent).toBe('Open artwork step');
+      expect(reopened.messages).toEqual([]);
+    }
+    recovery.click();
+    recovery.click();
+    await waitFor(() => picker.messages.length === 2 && recovery.hidden);
+    expect(picker.sizes.at(-1).height).toBe(84);
+    expect(picker.calls.filter(call => call.action === 'confirmDraft')).toHaveLength(1);
+    expect(picker.calls.some(call => ['applyArtwork', 'confirmPublish'].includes(call.action))).toBe(false);
+    expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(1);
+    expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'draft', shopId: null })).toBe(1);
   });
 
   it('keeps a completed card locked and retries a failed handoff without repeating the save', async () => {
@@ -327,5 +401,68 @@ describe('conversational swag collection cards', () => {
     expect(invalid.state.lastError).toContain('Invented category');
     expect((await getSwagWorkflowForCaller(ctx)).known.name).toBe('Legacy collection');
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
+  });
+
+  it('expands one category level at a time and keeps parent and nested selections through handoff', async () => {
+    const apparel = await Category.findOne({ name: 'Apparel' });
+    const tops = await Category.create({ name: 'Tops', slug: 'tops', parentId: apparel._id, depth: 1 });
+    const polo = await Category.create({ name: 'Polo', slug: 'polo', parentId: tops._id, depth: 2 });
+    await CatalogProduct.create({ sku: 'ID-POLO', name: 'Catalog polo', category: 'Apparel', subcategory: 'Tops',
+      childCategory: 'Polo', categoryIds: [polo._id], group: 'swag', basePriceInr: 300 });
+    await CatalogProduct.create({ sku: 'LEGACY-POLO', name: 'Legacy polo', category: 'Apparel', subcategory: 'Tops',
+      childCategory: 'Polo', group: 'swag', basePriceInr: 300 });
+    const { categories } = await categoriesCard('Hierarchy kit');
+    const view = await mount(SWAG_CATEGORIES_URI, { _meta: { swag: categories } });
+    const inputs = () => view.by('categories').querySelectorAll('input[type=checkbox]');
+    const toggle = name => view.by('categories').querySelector(`button[aria-label="${name}"]`).click();
+    await waitFor(() => inputs().length === 3);
+    expect(view.by('categories').textContent).not.toContain('Tops');
+    toggle('Expand Apparel');
+    expect(view.by('categories').textContent).toContain('Tops');
+    expect(view.by('categories').textContent).not.toContain('Polo');
+    toggle('Expand Tops');
+    const checkbox = name => Array.from(inputs()).find(input => input.parentElement.textContent === name);
+    checkbox('Polo').click();
+    expect(checkbox('Apparel').checked).toBe(false);
+    toggle('Collapse Apparel');
+    expect(view.by('categories').querySelector('.category-children').hidden).toBe(true);
+    expect(view.by('count').textContent).toBe('1 selected');
+    toggle('Expand Apparel');
+    expect(checkbox('Polo').checked).toBe(true);
+    checkbox('Apparel').click();
+    expect(view.by('count').textContent).toBe('2 selected');
+    view.by('continue').click();
+    await waitFor(() => view.contexts.length === 1);
+    const { reference, cardReference } = view.contexts[0];
+    const picker = (await tool(PICKER, { reference, cardReference }))._meta.swag;
+    expect(picker.state.categories).toEqual(['Apparel > Tops > Polo', 'Apparel']);
+    const prepared = (await cardAction(picker, 'preparePicker'))._meta.swagResult;
+    const page = (await cardAction(prepared, 'listProducts', { ticketId: prepared.state.pickerTicketId }))._meta.swagResult;
+    expect(page.items.map(item => item.name).sort()).toEqual(['Catalog polo', 'Legacy polo', 'Soft Shirt']);
+    expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
+  });
+
+  it('rejects ambiguous names and filters exact children by ID or legacy product path', async () => {
+    const apparel = await Category.findOne({ name: 'Apparel' });
+    const bags = await Category.findOne({ name: 'Bags' });
+    const apparelTravel = await Category.create({ name: 'Travel', slug: 'travel', parentId: apparel._id, depth: 1 });
+    const bagsTravel = await Category.create({ name: 'Travel', slug: 'travel', parentId: bags._id, depth: 1 });
+    for (const [name, category, ids] of [['Travel shirt', 'Apparel', [apparelTravel._id]], ['Travel bag', 'Bags', [bagsTravel._id]],
+      ['Legacy travel shirt', 'Apparel', []], ['Legacy travel bag', 'Bags', []]]) {
+      await CatalogProduct.create({ sku: name, name, category, subcategory: 'Travel', categoryIds: ids, group: 'swag', basePriceInr: 300 });
+    }
+    const { categories } = await categoriesCard('Exact child');
+    const rejected = (await cardAction(categories, 'setCategories', { categories: ['Travel'] }))._meta.swagResult;
+    expect(rejected.card.completed).toBe(false);
+    expect(rejected.state.lastError).toContain('full category path');
+    const saved = (await cardAction(rejected, 'setCategories', { categories: ['Apparel > Travel'] }))._meta.swagResult;
+    const picker = (await tool(PICKER, nextArgs(saved)))._meta.swag;
+    const prepared = (await cardAction(picker, 'preparePicker'))._meta.swagResult;
+    const ticketId = prepared.state.pickerTicketId;
+    const page = (await cardAction(prepared, 'listProducts', { ticketId }))._meta.swagResult;
+    expect(page.items.map(item => item.name).sort()).toEqual(['Legacy travel shirt', 'Travel shirt']);
+    const unrelated = await CatalogProduct.findOne({ name: 'Travel bag' });
+    const staged = await cardAction(prepared, 'stageSelection', { ticketId, catalogProductIds: [String(unrelated._id)] });
+    expect(staged._meta.swagError.code).toBe('PRODUCT_NOT_IN_PICKER');
   });
 });

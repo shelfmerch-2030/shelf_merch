@@ -66,7 +66,7 @@ const CATEGORY_INCLUDES = {
  */
 export function categoryFilter(category) {
   if (!category) return {};
-  const values = CATEGORY_INCLUDES[category] || [category];
+  const values = categoryFilterNames(category);
   const categoryMatch =
     values.length === 1 ? { category: values[0] } : { category: { $in: values } };
   return {
@@ -77,6 +77,10 @@ export function categoryFilter(category) {
       { categoryLabels: { $in: values } },
     ],
   };
+}
+
+export function categoryFilterNames(category) {
+  return Object.hasOwn(CATEGORY_INCLUDES, category) ? CATEGORY_INCLUDES[category] : [category];
 }
 
 export function productSourceLabel(source) {

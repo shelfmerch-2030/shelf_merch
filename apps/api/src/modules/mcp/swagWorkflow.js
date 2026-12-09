@@ -11,6 +11,7 @@ import { listingKeysFromCollection } from '../shops/listingKeys.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { loadMcpActor } from './mcpWriteSafety.js';
 import { listCatalogCategories } from './catalogRead.js';
+import { indexSwagCategories, resolveSwagCategories } from './swagCategories.js';
 import { listShops } from './shopsRead.js';
 import { catalogSiteOrigin } from './catalogProductCard.js';
 import { McpCollectionPickerTicket } from './mcpCollectionPickerTicket.model.js';
@@ -62,7 +63,7 @@ export const swagWorkflowGetInputSchema = z.object({}).strict();
 export const swagWorkflowContinueInputSchema = z.object({
   collectionId: objectId.optional(),
   name: z.string().trim().min(1).max(160).optional(),
-  categories: z.array(z.string().trim().min(1).max(80)).min(1).max(8).optional(),
+  categories: z.array(z.string().trim().min(1).max(640)).min(1).max(8).optional(),
   artworkTicketId: z.string().trim().min(8).max(80).optional(),
   reviewed: z.boolean().optional(),
   shopId: objectId.optional(),
@@ -99,6 +100,7 @@ export const swagWorkflowOutputSchema = z.object({
   pickerInput: z.object({
     name: z.string(),
     categories: z.array(z.string()),
+    categoryIds: z.array(objectId).optional(),
     deferShop: z.literal(true),
   }).nullable(),
   products: z.array(productOutSchema),
@@ -231,6 +233,20 @@ function absoluteAssetUrl(url) {
 function presentProducts(collection, { lastError = '' } = {}) {
   return (collection?.productRefs || []).map((ref) => {
     const designed = refDesigned(ref);
+    const variant = ref.selectedVariant && (ref.selectedVariant.color || ref.selectedVariant.size || ref.selectedVariant.sku)
+      ? {
+        ...(ref.selectedVariant.color && { color: ref.selectedVariant.color }),
+        ...(ref.selectedVariant.size && { size: ref.selectedVariant.size }),
+        ...(ref.selectedVariant.sku && { sku: ref.selectedVariant.sku }),
+      }
+      : undefined;
+    const primaryPlacement = ref.placements?.[0];
+    const placement = primaryPlacement?.key || primaryPlacement?.method
+      ? {
+        ...(primaryPlacement.key && { area: primaryPlacement.key }),
+        ...(primaryPlacement.method && { method: primaryPlacement.method }),
+      }
+      : undefined;
     return {
       catalogProductId: String(ref.catalogProductId || ''),
       name: ref.name || '',
@@ -238,6 +254,8 @@ function presentProducts(collection, { lastError = '' } = {}) {
       imageUrl: absoluteAssetUrl(ref.designOnlyImageUrl || ref.mockupUrl || ''),
       designed,
       mockupStatus: designed ? 'completed' : lastError ? 'failed' : 'missing',
+      ...(variant && { variant }),
+      ...(placement && { placement }),
     };
   });
 }
@@ -285,7 +303,8 @@ async function present(row) {
     artworkTicketId: row?.artworkTicketId || '',
     catalogCategories,
     pickerInput: step === 'products' && row
-      ? { name: row.name, categories: row.categories || [], deferShop: true }
+      ? { name: row.name, categories: row.categories || [], deferShop: true,
+        ...(row.categoryIds?.length && { categoryIds: [...row.categoryIds] }) }
       : null,
     products: presentProducts(collection, { lastError: row?.lastError || '' }),
     stores,
@@ -294,28 +313,19 @@ async function present(row) {
 
 async function acceptCategories(row, categories) {
   const listed = await listCatalogCategories();
-  const catalog = flattenCategories(listed.categories);
-  const canonical = [];
-  const unknown = [];
-  const seen = new Set();
-  for (const value of categories) {
-    const match = catalog.find((category) => normalize(category.name) === normalize(value));
-    if (!match) {
-      unknown.push(String(value).trim());
-      continue;
-    }
-    const key = normalize(match.name);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    canonical.push(match.name);
+  const { selected, unknown, ambiguous } = resolveSwagCategories(indexSwagCategories(listed.categories), categories);
+  if (ambiguous.length) {
+    row.lastError = `More than one catalog category matches: ${ambiguous.join(', ')}. Choose the full category path.`;
+    return;
   }
-  if (unknown.length || !canonical.length) {
+  if (unknown.length || !selected.length) {
     row.lastError = unknown.length
       ? `Choose categories from the ShelfMerch catalog. These were not found: ${unknown.join(', ')}.`
       : 'Choose categories from the ShelfMerch catalog.';
     return;
   }
-  row.categories = canonical;
+  row.categories = selected.map(item => item.label);
+  row.categoryIds = selected.map(item => item.id);
   row.lastError = '';
 }
 
@@ -939,7 +949,8 @@ async function readConversationState(row, cardId) {
       status: artwork && artwork.expiresAt > new Date() ? artwork.status : 'expired',
     } }),
     ...(draft && { products: presentProducts(draft, { lastError: row.lastError }) }),
-    ...(categories && { catalogCategories: [...new Set(flattenCategories(categories.categories).map(item => item.name))] }),
+    ...(categories && { catalogCategoryTree: categories.categories,
+      catalogCategories: [...new Set(flattenCategories(categories.categories).map(item => item.name))] }),
     ...(stores && { stores }),
     ...(selectedStore && { selectedStore }),
     ...(publishReview && { publishReview }),
@@ -1010,6 +1021,7 @@ async function runSwagCardAction(row, action, input) {
         ticketId: row.pickerTicketId, swagWorkflowId: row._id, status: { $ne: 'expired' }, expiresAt: { $gt: new Date() },
       })) return;
       const picker = await prepareCollectionProductPicker({ ...actor, swagWorkflowId: row._id,
+        categoryIds: row.categoryIds?.length ? [...row.categoryIds] : undefined,
         input: { name: row.name, categories: [...row.categories], deferShop: true },
       });
       row.pickerTicketId = picker.ticketId;

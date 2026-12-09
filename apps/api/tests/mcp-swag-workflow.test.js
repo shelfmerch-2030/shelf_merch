@@ -186,6 +186,7 @@ describe('ChatGPT swag collection workflow', () => {
     expect(categorized.pickerInput).toEqual({
       name: collectionName,
       categories: [categoryName],
+      categoryIds: [expect.any(String)],
       deferShop: true,
     });
     expect(categorized.nextInstruction).not.toContain('Ask for the swag collection name');

@@ -12,6 +12,7 @@ const mcpCollectionPickerTicketSchema = new mongoose.Schema(
     swagStageRevision: Number,
     status: { type: String, enum: STATUSES, default: 'pending' },
     categories: { type: [String], required: true },
+    categoryMatch: mongoose.Schema.Types.Mixed,
     collectionName: { type: String, default: '' },
     shopId: { type: mongoose.Schema.Types.ObjectId, default: null },
     shopName: { type: String, default: '' },

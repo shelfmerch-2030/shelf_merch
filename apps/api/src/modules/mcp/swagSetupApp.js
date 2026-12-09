@@ -2,7 +2,8 @@ import { CATALOG_PRODUCT_CARD_MIME } from './catalogProductCard.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const SWAG_SETUP_URI = 'ui://shelfmerch/swag-setup-v1.html';
-export const SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v1.html';
+export const SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v2.html';
+export const PREVIOUS_SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v1.html';
 
 function startSwagSetupCard(step) {
   const by = id => document.getElementById(id);
@@ -87,29 +88,59 @@ function startSwagSetupCard(step) {
     } else if (initialize) {
       by('collection').textContent = state.state.name;
       const categories = by('categories');
-      if (!categories.children.length) for (const name of state.state.catalogCategories || []) {
-        const label = document.createElement('label');
-        const checkbox = document.createElement('input');
-        checkbox.type = 'checkbox';
-        checkbox.checked = selected.has(name);
-        checkbox.addEventListener('change', () => {
-          if (checkbox.checked && selected.size === 8) {
-            checkbox.checked = false;
-            status.textContent = 'Choose up to 8 categories.';
-            return;
-          }
-          if (checkbox.checked) selected.add(name);
-          else selected.delete(name);
-          status.textContent = '';
-          by('count').textContent = selected.size + ' selected';
-          renderControls();
-        });
-        label.append(checkbox, document.createTextNode(name));
-        categories.append(label);
-      }
+      if (!categories.children.length) renderCategories(categories, state.state.catalogCategoryTree || []);
       if (!categories.children.length) status.textContent = 'No catalog categories are available.';
     }
     renderControls();
+  }
+
+  function renderCategories(container, nodes) {
+    for (const { id, name, children } of nodes) {
+      const branch = document.createElement('div');
+      const row = document.createElement('div');
+      row.className = 'category-row';
+      const label = document.createElement('label');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = selected.has(id);
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked && selected.size === 8) {
+          checkbox.checked = false;
+          status.textContent = 'Choose up to 8 categories.';
+          return;
+        }
+        if (checkbox.checked) selected.add(id);
+        else selected.delete(id);
+        status.textContent = '';
+        by('count').textContent = selected.size + ' selected';
+        renderControls();
+      });
+      label.append(checkbox, document.createTextNode(name));
+      row.append(label);
+      branch.append(row);
+      if (children.length) {
+        const expand = document.createElement('button');
+        expand.type = 'button';
+        expand.className = 'category-expand';
+        const childList = document.createElement('div');
+        childList.className = 'category-children';
+        childList.id = 'category-children-' + id;
+        childList.hidden = true;
+        expand.setAttribute('aria-controls', childList.id);
+        expand.setAttribute('aria-expanded', 'false');
+        expand.setAttribute('aria-label', 'Expand ' + name);
+        expand.addEventListener('click', () => {
+          const opening = childList.hidden;
+          if (opening && !childList.children.length) renderCategories(childList, children);
+          childList.hidden = !opening;
+          expand.setAttribute('aria-expanded', String(opening));
+          expand.setAttribute('aria-label', (opening ? 'Collapse ' : 'Expand ') + name);
+        });
+        row.append(expand);
+        branch.append(childList);
+      }
+      container.append(branch);
+    }
   }
 
   async function followUp() {
@@ -224,12 +255,16 @@ export function swagSetupAppHtml(step) {
 <style>${mcpCardStyles}
 .sm-card{display:grid;gap:14px} [hidden]{display:none!important} form,fieldset{display:grid;gap:12px;margin:0} fieldset{border:0;padding:0;min-width:0}
 label{display:flex;align-items:center;gap:8px} input[type=text]{box-sizing:border-box;width:100%;border:1px solid var(--sm-border);border-radius:12px;background:var(--sm-field);color:var(--sm-text);font:inherit;padding:8px 12px}
-#categories{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:8px} #categories label{border:1px solid var(--sm-border);border-radius:10px;padding:7px 9px;cursor:pointer}
+#categories,.category-children{display:grid;gap:6px} .category-children{margin:6px 0 0 10px;padding-inline-start:9px;border-inline-start:1px solid var(--sm-border)}
+.category-row{display:flex;align-items:center;justify-content:space-between;gap:6px;border:1px solid var(--sm-border);border-radius:10px;padding-inline-end:4px}
+.category-row label{flex:1;min-width:0;padding:6px 9px;overflow-wrap:anywhere;cursor:pointer}
+.category-expand{flex:none;width:32px;height:30px;border:0;border-radius:6px;background:transparent;color:var(--sm-text);cursor:pointer}
+.category-expand::before{content:'›';display:inline-block;font-size:20px;line-height:1} .category-expand[aria-expanded=true]::before{transform:rotate(90deg)}
 input[type=checkbox]{accent-color:var(--sm-text);margin:0} p{margin:0} #status:empty{display:none} #retry{justify-self:start;border:1px solid var(--sm-border);background:var(--sm-field);color:var(--sm-text);border-radius:999px;padding:5px 12px}
 </style></head><body class="sm-widget"><main class="sm-card"><h1 id="title" class="sm-title">${setup ? 'Set up a swag collection' : 'Select categories'}</h1>
 <form id="setup" class="sm-section" hidden><fieldset id="fields" disabled>${setup
     ? '<label for="name">Collection name</label><input id="name" type="text" maxlength="160" required>'
-    : '<p id="collection" class="sm-muted"></p><div id="categories" role="group" aria-label="Product categories"></div><p id="count" class="sm-muted" aria-live="polite">0 selected</p>'}
+    : '<p id="collection" class="sm-muted"></p><p class="sm-muted">Selecting a category includes its subcategories.</p><div id="categories" role="group" aria-label="Product categories"></div><p id="count" class="sm-muted" aria-live="polite">0 selected</p>'}
 <button id="continue" class="sm-primary" type="submit" disabled>Continue</button></fieldset></form>
 <dl id="summary" class="sm-rows sm-section" hidden></dl><p id="status" class="sm-muted" role="status"></p><button id="retry" type="button" hidden>Open next step</button>
 </main><script>${mcpCardTypographyScript}(${startSwagSetupCard.toString()})(${JSON.stringify(step)});</script></body></html>`;

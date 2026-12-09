@@ -39,6 +39,7 @@ const mcpSwagWorkflowSchema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     name: { type: String, default: '' },
     categories: { type: [String], default: [] },
+    categoryIds: { type: [String], default: undefined },
     pickerTicketId: { type: String, default: '' },
     collectionId: { type: mongoose.Schema.Types.ObjectId, default: null },
     artworkTicketId: { type: String, default: '' },

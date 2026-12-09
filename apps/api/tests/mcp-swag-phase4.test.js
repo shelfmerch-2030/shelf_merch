@@ -1,13 +1,16 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Window } from 'happy-dom';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CatalogProduct } from '../src/modules/catalog/catalogProduct.model.js';
 import { Category } from '../src/modules/catalog/category.model.js';
 import { Collection } from '../src/modules/collections/collection.model.js';
 import { Shop } from '../src/modules/shops/shop.model.js';
 import * as swagRenderer from '../src/modules/copilot/swagRenderer.service.js';
 import { McpSwagWorkflow } from '../src/modules/mcp/mcpSwagWorkflow.model.js';
+import { uploadResourceDomains } from '../src/modules/mcp/chatFileUploadApp.js';
 import { registerSwagConversationTools } from '../src/modules/mcp/swagConversationTools.js';
 import {
-  SWAG_PUBLISHED_URI, SWAG_PUBLISH_CONFIRM_URI, SWAG_PUBLISH_REVIEW_URI, SWAG_STORE_URI,
+  PREVIOUS_SWAG_PUBLISH_REVIEW_URI, SWAG_PUBLISHED_URI, SWAG_PUBLISH_CONFIRM_URI,
+  SWAG_PUBLISH_REVIEW_URI, SWAG_STORE_URI,
 } from '../src/modules/mcp/swagPhase4App.js';
 import { prepareCollectionPublish } from '../src/modules/mcp/shopsCollectionWrite.js';
 import {
@@ -33,6 +36,7 @@ const ACTION = 'collections_swag_card_action';
 
 const tools = new Map();
 const resources = new Map();
+const windows = [];
 const category = 'Phase Four Apparel';
 let tenant;
 let user;
@@ -110,6 +114,45 @@ beforeAll(async () => {
   }, (...scopes) => scopes, 'text/html;profile=mcp-app');
 });
 afterAll(disconnectTestDb);
+afterEach(async () => {
+  for (const win of windows.splice(0)) await win.happyDOM.abort();
+});
+
+async function waitFor(match) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (match()) return;
+    await new Promise(resolve => setTimeout(resolve, 15));
+  }
+  throw new Error('The card did not reach its expected state.');
+}
+
+async function mountReview(uri, toolResult) {
+  const win = new Window({ url: 'https://chatgpt.com/swag' });
+  windows.push(win);
+  const calls = [];
+  const host = {
+    postMessage(data) {
+      if (!data.id) return;
+      void (async () => {
+        let result = {};
+        if (data.method === 'tools/call') {
+          calls.push({ name: data.params.name, args: data.params.arguments });
+          result = await tool(data.params.name, data.params.arguments);
+        }
+        if (data.method === 'ui/initialize') result = { hostContext: { theme: 'dark' } };
+        const event = new win.MessageEvent('message', { data: { jsonrpc: '2.0', id: data.id, result } });
+        Object.defineProperty(event, 'source', { value: host });
+        win.dispatchEvent(event);
+      })();
+    },
+  };
+  Object.defineProperty(win, 'parent', { configurable: true, value: host });
+  win.openai = { toolResponseMetadata: toolResult._meta, setWidgetState: () => {} };
+  const resource = await resources.get(uri).read();
+  win.document.write(resource.contents[0].text);
+  win.eval(win.document.querySelector('script').textContent);
+  return { win, calls, resource };
+}
 
 beforeEach(async () => {
   await clearTestDb();
@@ -287,5 +330,71 @@ describe('conversational swag Phase 4 store selection, review, publish, and resu
       code: 'WORKFLOW_AMBIGUOUS',
     });
     expect(ambiguous.structuredContent.matches.length).toBe(2);
+  });
+
+  it('configures approved image CSP origins on Final Review and renders loading, loaded, error, retry, and missing states safely', async () => {
+    // CSP resourceDomains match approved origins with no wildcards, and legacy v1 URI remains registered
+    expect(resources.has(SWAG_PUBLISH_REVIEW_URI)).toBe(true);
+    expect(resources.has(PREVIOUS_SWAG_PUBLISH_REVIEW_URI)).toBe(true);
+    const reviewResource = await resources.get(SWAG_PUBLISH_REVIEW_URI).read();
+    const domains = reviewResource.contents[0]._meta.ui.csp.resourceDomains;
+    expect(domains).toEqual(uploadResourceDomains());
+    expect(domains.some(origin => origin.includes('*'))).toBe(false);
+
+    const { reviewed, collectionId } = await reviewedDraft('Mockup Preview Check');
+    const storeCard = (await tool(STORE, nextArgs(reviewed)))._meta.swag;
+    const selected = await action(storeCard, 'selectStore', { collectionId, shopId: String(shop._id) });
+    const openedReview = await tool(PUBLISH_REVIEW, nextArgs(selected));
+    const productState = openedReview._meta.swag.state.products[0];
+    expect(productState.mockupUrl).toMatch(/^https?:\/\//);
+    expect(productState.variant).toMatchObject({ color: 'Black', size: 'M' });
+    expect(productState.placement).toMatchObject({ area: 'front' });
+
+    const { win, calls } = await mountReview(SWAG_PUBLISH_REVIEW_URI, openedReview);
+    await waitFor(() => !win.document.getElementById('primary')?.disabled && Boolean(win.document.querySelector('.product img')));
+    const cardEl = win.document.querySelector('.product');
+    const imgEl = cardEl.querySelector('img');
+    const badgeEl = cardEl.querySelector('.badge');
+    const retryBtn = cardEl.querySelector('.retry-preview');
+
+    // Uses exact saved mockupUrl and starts in loading state
+    expect(imgEl.src).toBe(productState.mockupUrl);
+    expect(cardEl.textContent).toContain('Black · M');
+    expect(cardEl.textContent).toContain('Area: front');
+    expect(badgeEl.dataset.state).toBe('loading');
+
+    // Simulate image load error -> shows preview-error and Retry preview without publishing
+    imgEl.dispatchEvent(new win.Event('error'));
+    expect(badgeEl.dataset.state).toBe('preview-error');
+    expect(badgeEl.textContent).toContain('couldn’t load');
+    expect(retryBtn.hidden).toBe(false);
+
+    // Clicking Retry preview calls read-only status, picks up updated mockupUrl, and loads cleanly without publishing
+    const refreshedUrl = 'https://cdn.example.test/refreshed-mockup.png';
+    await Collection.updateOne(
+      { _id: collectionId, tenantId: tenant._id, 'productRefs.catalogProductId': product._id },
+      { $set: { 'productRefs.$.mockupUrl': refreshedUrl } },
+    );
+    const statusCallsBefore = calls.filter(c => c.args.action === 'status').length;
+    retryBtn.click();
+    await waitFor(() => calls.filter(c => c.args.action === 'status').length > statusCallsBefore);
+    await waitFor(() => win.document.querySelector('.product img')?.src === refreshedUrl);
+    const retriedImg = win.document.querySelector('.product img');
+    retriedImg.dispatchEvent(new win.Event('load'));
+    expect(badgeEl.dataset.state).toBe('completed');
+    expect(badgeEl.textContent).toBe('Mockup ready');
+    expect(retriedImg.hidden).toBe(false);
+    expect(calls.some(c => c.args.action === 'confirmPublish')).toBe(false);
+    expect((await Collection.findOne({ _id: collectionId, tenantId: tenant._id })).status).toBe('draft');
+
+    // Missing customization displays distinctly and disables Continue to publish confirmation
+    await Collection.updateOne(
+      { _id: collectionId, tenantId: tenant._id, 'productRefs.catalogProductId': product._id },
+      { $set: { 'productRefs.$.mockupUrl': '' } },
+    );
+    const missingStatus = await readSwagConversation(ctx, { reference: openedReview._meta.swag.reference, cardId: openedReview._meta.swag.card.id });
+    expect(missingStatus.state.products[0].designed).toBe(false);
+    expect(missingStatus.state.products[0].mockupStatus).toBe('missing');
+    expect(missingStatus.state.publishReview.readyToPublish).toBe(false);
   });
 });

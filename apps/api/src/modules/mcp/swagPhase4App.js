@@ -1,8 +1,10 @@
 import { CATALOG_PRODUCT_CARD_MIME } from './catalogProductCard.js';
+import { uploadResourceDomains } from './chatFileUploadApp.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const SWAG_STORE_URI = 'ui://shelfmerch/swag-store-v1.html';
-export const SWAG_PUBLISH_REVIEW_URI = 'ui://shelfmerch/swag-publish-review-v1.html';
+export const SWAG_PUBLISH_REVIEW_URI = 'ui://shelfmerch/swag-publish-review-v2.html';
+export const PREVIOUS_SWAG_PUBLISH_REVIEW_URI = 'ui://shelfmerch/swag-publish-review-v1.html';
 export const SWAG_PUBLISH_CONFIRM_URI = 'ui://shelfmerch/swag-publish-confirm-v1.html';
 export const SWAG_PUBLISHED_URI = 'ui://shelfmerch/swag-published-v1.html';
 
@@ -101,6 +103,85 @@ function startSwagPhase4Card(step) {
     }
   }
 
+  function safeMockupUrl(raw) {
+    if (!raw) return '';
+    try {
+      const parsed = new URL(raw);
+      if (parsed.username || parsed.password) return '';
+      if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname))) {
+        return parsed.href;
+      }
+    } catch { /* Invalid URL is treated as preview-error, not missing customization. */ }
+    return '';
+  }
+
+  function renderPreview(card, badge, item) {
+    const frame = document.createElement('div');
+    frame.className = 'preview-frame';
+    const placeholder = document.createElement('p');
+    placeholder.className = 'preview-placeholder sm-muted';
+    placeholder.textContent = 'Loading preview…';
+    const retryPreview = document.createElement('button');
+    retryPreview.type = 'button';
+    retryPreview.className = 'retry-preview';
+    retryPreview.textContent = 'Retry preview';
+    retryPreview.hidden = true;
+    card.append(frame, retryPreview);
+
+    let currentUrl = item.mockupUrl || '';
+
+    function loadImage(rawUrl) {
+      const href = safeMockupUrl(rawUrl);
+      if (!href) {
+        placeholder.hidden = true;
+        frame.replaceChildren();
+        badge.dataset.state = 'preview-error';
+        badge.textContent = 'Preview couldn’t load';
+        retryPreview.hidden = false;
+        return;
+      }
+      badge.dataset.state = 'loading';
+      badge.textContent = 'Loading preview…';
+      placeholder.hidden = false;
+      retryPreview.hidden = true;
+      const img = document.createElement('img');
+      img.alt = 'Customized mockup for ' + (item.name || 'product');
+      img.hidden = true;
+      img.addEventListener('load', () => {
+        if (!img.isConnected) return;
+        placeholder.hidden = true;
+        img.hidden = false;
+        badge.dataset.state = 'completed';
+        badge.textContent = 'Mockup ready';
+      }, { once: true });
+      img.addEventListener('error', () => {
+        if (!img.isConnected) return;
+        img.remove();
+        placeholder.hidden = true;
+        badge.dataset.state = 'preview-error';
+        badge.textContent = 'Preview couldn’t load';
+        retryPreview.hidden = false;
+      }, { once: true });
+      frame.replaceChildren(placeholder, img);
+      img.src = href;
+    }
+
+    retryPreview.addEventListener('click', async () => {
+      retryPreview.disabled = true;
+      badge.dataset.state = 'loading';
+      badge.textContent = 'Loading preview…';
+      try {
+        const refreshed = await action('status');
+        const updated = (refreshed?.state?.products || []).find(p => p.catalogProductId === item.catalogProductId);
+        if (updated?.mockupUrl) currentUrl = updated.mockupUrl;
+      } catch { /* Fall back to retrying the current mockup URL. */ }
+      retryPreview.disabled = false;
+      loadImage(currentUrl);
+    });
+
+    loadImage(currentUrl);
+  }
+
   function renderProducts() {
     const grid = by('products');
     if (!grid) return;
@@ -108,20 +189,35 @@ function startSwagPhase4Card(step) {
     for (const item of current?.state?.products || []) {
       const card = document.createElement('article');
       card.className = 'product';
-      if (item.mockupUrl || item.imageUrl) {
-        const img = document.createElement('img');
-        img.src = item.mockupUrl || item.imageUrl;
-        img.alt = item.name || 'Collection product';
-        card.append(img);
-      }
+      card.dataset.productId = item.catalogProductId || '';
       const name = document.createElement('h3');
       name.textContent = item.name || 'Product';
+      const metaParts = [];
+      if (item.variant) {
+        const v = [item.variant.color, item.variant.size].filter(Boolean).join(' · ') || item.variant.sku;
+        if (v) metaParts.push(v);
+      }
+      if (item.placement?.area) metaParts.push('Area: ' + item.placement.area);
       const badge = document.createElement('p');
       badge.className = 'badge';
-      badge.dataset.state = item.mockupStatus || (item.designed ? 'completed' : 'missing');
-      badge.textContent = item.designed ? 'Mockup ready' : item.mockupStatus === 'failed' ? 'Mockup failed' : 'Mockup missing';
-      card.append(name, badge);
+      if (!item.designed) {
+        const missingState = item.mockupStatus === 'failed' ? 'failed' : 'missing';
+        badge.dataset.state = missingState;
+        badge.textContent = missingState === 'failed' ? 'Customization failed' : 'Customization missing';
+      } else {
+        badge.dataset.state = 'loading';
+        badge.textContent = 'Loading preview…';
+      }
+      card.append(name);
+      if (metaParts.length) {
+        const meta = document.createElement('p');
+        meta.className = 'product-meta sm-muted';
+        meta.textContent = metaParts.join(' · ');
+        card.append(meta);
+      }
+      card.append(badge);
       grid.append(card);
+      if (item.designed) renderPreview(card, badge, item);
     }
   }
 
@@ -367,10 +463,14 @@ export function swagPhase4AppHtml(step) {
 #panel{display:grid;gap:12px} .stores{display:grid;gap:8px}
 .store-option{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--sm-border);border-radius:10px;background:var(--sm-field);color:var(--sm-text);text-align:left;cursor:pointer}
 .store-option[aria-pressed=true]{border-color:var(--sm-accent);box-shadow:0 0 0 1px var(--sm-accent)}
-#products{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
-.product{display:grid;gap:8px;padding:10px;border:1px solid var(--sm-border);border-radius:12px;background:var(--sm-field)}
-.product h3{margin:0;font-size:14px;font-weight:650} .product img{width:100%;height:120px;object-fit:contain;border-radius:8px;background:light-dark(#fff,#0b0b0b)}
-.badge{margin:0;font-size:12px;font-weight:650} .badge[data-state=completed]{color:var(--sm-success)} .badge[data-state=missing],.badge[data-state=failed]{color:light-dark(#a12626,#ffada7)}
+#products{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.product{display:grid;gap:6px;padding:10px;border:1px solid var(--sm-border);border-radius:12px;background:var(--sm-field);align-content:start}
+.product h3{margin:0;font-size:14px;font-weight:650} .product-meta{font-size:12px}
+.preview-frame{display:grid;place-items:center;min-height:132px;border-radius:8px;background:light-dark(#fff,#0b0b0b);overflow:hidden}
+.preview-frame img{width:100%;height:auto;max-height:160px;object-fit:contain;display:block}
+.preview-placeholder{font-size:12px;padding:12px;text-align:center}
+.badge{margin:0;font-size:12px;font-weight:650} .badge[data-state=completed]{color:var(--sm-success)} .badge[data-state=loading]{color:var(--sm-muted)} .badge[data-state=missing],.badge[data-state=failed],.badge[data-state=preview-error]{color:light-dark(#a12626,#ffada7)}
+.retry-preview{justify-self:start;border:1px solid var(--sm-border);background:var(--sm-field);color:var(--sm-text);border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}
 .actions{display:flex;gap:8px;flex-wrap:wrap} #secondary,#retry{border:1px solid var(--sm-border);background:var(--sm-field);color:var(--sm-text);border-radius:999px;padding:6px 14px;cursor:pointer}
 #status:empty{display:none}
 </style></head><body class="sm-widget"><main class="sm-card">
@@ -384,7 +484,7 @@ export function swagPhase4AppHtml(step) {
 }
 
 export function readSwagPhase4App(uri = SWAG_STORE_URI) {
-  const step = uri === SWAG_PUBLISH_REVIEW_URI ? 'publish'
+  const step = [SWAG_PUBLISH_REVIEW_URI, PREVIOUS_SWAG_PUBLISH_REVIEW_URI].includes(uri) ? 'publish'
     : uri === SWAG_PUBLISH_CONFIRM_URI ? 'confirmPublish'
     : uri === SWAG_PUBLISHED_URI ? 'published'
     : 'store';
@@ -394,7 +494,10 @@ export function readSwagPhase4App(uri = SWAG_STORE_URI) {
       mimeType: CATALOG_PRODUCT_CARD_MIME,
       text: swagPhase4AppHtml(step),
       _meta: {
-        ui: { prefersBorder: false },
+        ui: {
+          prefersBorder: false,
+          ...(step === 'publish' && { csp: { resourceDomains: uploadResourceDomains() } }),
+        },
         'openai/ui': { availableDisplayModes: ['inline'], preferredDisplayMode: 'inline' },
       },
     }],

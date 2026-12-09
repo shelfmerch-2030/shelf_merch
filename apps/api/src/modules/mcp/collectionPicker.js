@@ -6,6 +6,8 @@ import { rolesForTenantArea } from '../../middleware/tenantAccess.middleware.js'
 import { objectId } from '../users/users.validation.js';
 import { CatalogProduct } from '../catalog/catalogProduct.model.js';
 import { categoryFilter } from '../catalog/catalogFilters.js';
+import { listCatalogCategories } from './catalogRead.js';
+import { indexSwagCategories, resolveSwagCategories, swagCategoryMatch } from './swagCategories.js';
 import { Collection } from '../collections/collection.model.js';
 import { Shop } from '../shops/shop.model.js';
 import { getPagination, paginatedResponse } from '../../utils/pagination.js';
@@ -29,7 +31,8 @@ const TICKET_TTL_MS = 30 * 60 * 1000;
 const PAGE_LIMIT = 24;
 
 const prepareInputSchema = z.object({
-  categories: z.array(z.string().trim().min(1).max(80)).min(1).max(8),
+  categories: z.array(z.string().trim().min(1).max(640)).min(1).max(8),
+  categoryIds: z.array(objectId).min(1).max(8).optional(),
   name: z.string().trim().min(1).max(160).optional(),
   shopId: objectId.optional(),
   shopName: z.string().trim().min(1).max(80).optional(),
@@ -209,8 +212,12 @@ function normalizeCategories(values) {
   return categories;
 }
 
-export function pickerMongoFilter(categories, query) {
+export function pickerMongoFilter(categories, query, categoryMatch) {
   const filter = catalogSearchMongoFilter({ query });
+  if (categoryMatch) {
+    filter.$and.push(categoryMatch);
+    return filter;
+  }
   const clauses = normalizeCategories(categories)
     .map((category) => categoryFilter(category))
     .filter((clause) => Object.keys(clause).length);
@@ -302,7 +309,7 @@ function instructionsFor(ticket, matchCount) {
 async function presentTicket(ticket, { pickerPageUrl = '', matchCount } = {}) {
   const total = Number.isFinite(matchCount)
     ? matchCount
-    : await CatalogProduct.countDocuments(pickerMongoFilter(ticket.categories));
+    : await CatalogProduct.countDocuments(pickerMongoFilter(ticket.categories, undefined, ticket.categoryMatch));
   let selectedProducts = [];
   if (ticket.collectionId) {
     const collection = await Collection.findOne({ _id: ticket.collectionId, tenantId: ticket.tenantId })
@@ -338,19 +345,25 @@ async function presentTicket(ticket, { pickerPageUrl = '', matchCount } = {}) {
   };
 }
 
-export async function prepareCollectionProductPicker({ tenantId, actorUserId, input, swagWorkflowId }) {
+export async function prepareCollectionProductPicker({ tenantId, actorUserId, input, swagWorkflowId, categoryIds }) {
   await ensureIndexes();
   const actor = await loadMcpActor({ tenantId, actorUserId });
   assertAdmin(actor);
   const parsed = prepareInputSchema.safeParse(input || {});
   if (!parsed.success) throw invalid('Choose one or more catalog categories');
-  const categories = normalizeCategories(parsed.data.categories);
-  if (!categories.length) throw invalid('Choose one or more catalog categories');
+  const index = indexSwagCategories((await listCatalogCategories()).categories);
+  const exactIds = categoryIds || parsed.data.categoryIds;
+  const { selected, legacy, ambiguous, unknown } = resolveSwagCategories(index, exactIds || parsed.data.categories,
+    { allowLegacyNames: !exactIds });
+  if (ambiguous.length) throw invalid('More than one catalog category matches. Choose its full category path.');
+  if (unknown.length) throw invalid('One or more selected catalog categories are no longer available.');
+  const categories = normalizeCategories([...selected.map(item => item.label), ...legacy]);
+  const categoryMatch = swagCategoryMatch(index, selected, legacy);
   let shop = null;
   if (parsed.data.shopId || parsed.data.shopName) {
     shop = await resolveShop(tenantId, { shopId: parsed.data.shopId, shopName: parsed.data.shopName });
   }
-  const matchCount = await CatalogProduct.countDocuments(pickerMongoFilter(categories));
+  const matchCount = await CatalogProduct.countDocuments(pickerMongoFilter(categories, undefined, categoryMatch));
   const ticketId = randomBytes(16).toString('hex');
   const token = randomBytes(24).toString('base64url');
   const ticket = await McpCollectionPickerTicket.create({
@@ -360,6 +373,7 @@ export async function prepareCollectionProductPicker({ tenantId, actorUserId, in
     userId: actorUserId,
     swagWorkflowId,
     categories,
+    categoryMatch,
     collectionName: parsed.data.name || '',
     shopId: shop?._id || null,
     shopName: shop?.name || '',
@@ -384,7 +398,7 @@ export async function getCollectionProductPicker({ tenantId, actorUserId, ticket
 
 export async function getPickerContext({ ticketId, token }) {
   const ticket = await loadTicket(ticketId, token);
-  const matchCount = await CatalogProduct.countDocuments(pickerMongoFilter(ticket.categories));
+  const matchCount = await CatalogProduct.countDocuments(pickerMongoFilter(ticket.categories, undefined, ticket.categoryMatch));
   return {
     ticketId: ticket.ticketId,
     status: ticket.status,
@@ -407,7 +421,7 @@ async function listProductsForTicket(ticket, page, query) {
     { page, limit: PAGE_LIMIT },
     { defaultLimit: PAGE_LIMIT, maxLimit: PAGE_LIMIT },
   );
-  const filter = pickerMongoFilter(ticket.categories, query);
+  const filter = pickerMongoFilter(ticket.categories, query, ticket.categoryMatch);
   const [rows, total] = await Promise.all([
     CatalogProduct.find(filter)
       .select('name category subcategory basePriceInr primaryImageUrl')
@@ -438,7 +452,7 @@ async function assertSelectable(ticket, ids) {
   }
   if (unique.some((id) => !/^[a-f\d]{24}$/i.test(id))) throw invalid('A selected product is not valid');
   const allowed = await CatalogProduct.find({
-    ...pickerMongoFilter(ticket.categories),
+    ...pickerMongoFilter(ticket.categories, undefined, ticket.categoryMatch),
     _id: { $in: unique },
   }).select('_id').lean();
   if (allowed.length !== unique.length) {

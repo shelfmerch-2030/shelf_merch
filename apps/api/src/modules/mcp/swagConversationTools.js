@@ -3,16 +3,17 @@ import { ApiError } from '../../utils/errors.js';
 import {
   CHAT_UPLOADS, chatUploadInput, chatUploadOutput, chatUploadError, chatDownloadHostname, downloadChatFile,
 } from './chatFileUpload.js';
-import { collectionPickerAppResourceMeta, collectionPickerAppToolMeta, PREVIOUS_SWAG_PICKER_URI, readCollectionPickerApp, SWAG_PICKER_URI } from './collectionPickerApp.js';
+import { collectionPickerAppResourceMeta, collectionPickerAppToolMeta, readCollectionPickerApp, SWAG_PICKER_LEGACY_URIS, SWAG_PICKER_URI } from './collectionPickerApp.js';
 import { getRequestContext } from '../../config/requestContext.js';
 import { logger } from '../../config/logger.js';
-import { readSwagSetupApp, SWAG_CATEGORIES_URI, SWAG_SETUP_URI } from './swagSetupApp.js';
+import { PREVIOUS_SWAG_CATEGORIES_URI, readSwagSetupApp, SWAG_CATEGORIES_URI, SWAG_SETUP_URI } from './swagSetupApp.js';
 import {
   PREVIOUS_SWAG_ARTWORK_URI, PREVIOUS_SWAG_CUSTOMIZE_URI, PREVIOUS_SWAG_REVIEW_URI,
   readSwagPhase3App, SWAG_ARTWORK_URI, SWAG_CUSTOMIZE_URI, SWAG_REVIEW_URI,
 } from './swagPhase3App.js';
 import {
-  readSwagPhase4App, SWAG_PUBLISHED_URI, SWAG_PUBLISH_CONFIRM_URI, SWAG_PUBLISH_REVIEW_URI, SWAG_STORE_URI,
+  PREVIOUS_SWAG_PUBLISH_REVIEW_URI, readSwagPhase4App, SWAG_PUBLISHED_URI,
+  SWAG_PUBLISH_CONFIRM_URI, SWAG_PUBLISH_REVIEW_URI, SWAG_STORE_URI,
 } from './swagPhase4App.js';
 import { uploadAppResourceMeta } from './chatFileUploadApp.js';
 import {
@@ -109,10 +110,10 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
     { tool: 'collections_open_swag_setup', uri: SWAG_SETUP_URI, title: 'Set up a swag collection', inputSchema: swagSetupPrefillSchema,
       description: 'Start a new swag collection when the user asks to create one. Pass the collection name if the user supplied it. The user saves setup in the card. Existing legacy chats can continue with their current tools.',
       open: startSwagConversation, read: readSwagSetupApp, scopes: scope },
-    { tool: 'collections_open_swag_step', uri: SWAG_CATEGORIES_URI, title: 'Select collection categories', inputSchema: handoffSchema,
+    { tool: 'collections_open_swag_step', uri: SWAG_CATEGORIES_URI, previousUri: PREVIOUS_SWAG_CATEGORIES_URI, title: 'Select collection categories', inputSchema: handoffSchema,
       description: 'Open the category-selection card after Collection Setup was saved and swagCollection.step is categories. ' + handoffGuidance,
       open: (ctx, args) => openSwagConversationCard(ctx, args, 'categories'), read: readSwagSetupApp, scopes: scope },
-    { tool: 'collections_open_swag_products', uri: SWAG_PICKER_URI, previousUri: PREVIOUS_SWAG_PICKER_URI, title: 'Select collection products', inputSchema: handoffSchema,
+    { tool: 'collections_open_swag_products', uri: SWAG_PICKER_URI, previousUris: SWAG_PICKER_LEGACY_URIS, title: 'Select collection products', inputSchema: handoffSchema,
       description: 'Open the product picker after categories were saved and swagCollection.step is products. The user reviews and explicitly confirms a draft from the picker. ' + handoffGuidance,
       open: (ctx, args) => openSwagConversationCard(ctx, args, 'products'), read: readCollectionPickerApp, scopes: scope },
     { tool: 'collections_open_swag_artwork', uri: SWAG_ARTWORK_URI, previousUri: PREVIOUS_SWAG_ARTWORK_URI, title: 'Upload collection artwork', inputSchema: handoffSchema,
@@ -127,7 +128,7 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
     { tool: 'collections_open_swag_store', uri: SWAG_STORE_URI, title: 'Select destination store', inputSchema: handoffSchema,
       description: 'Open the destination store selection card after mockups were reviewed and swagCollection.step is store. Does not publish. ' + handoffGuidance,
       open: (ctx, args) => openSwagConversationCard(ctx, args, 'store'), read: readSwagPhase4App, scopes: scope },
-    { tool: 'collections_open_swag_publish_review', uri: SWAG_PUBLISH_REVIEW_URI, title: 'Final collection review', inputSchema: handoffSchema,
+    { tool: 'collections_open_swag_publish_review', uri: SWAG_PUBLISH_REVIEW_URI, previousUri: PREVIOUS_SWAG_PUBLISH_REVIEW_URI, title: 'Final collection review', inputSchema: handoffSchema,
       description: 'Open the final collection review card after a destination store was selected and swagCollection.step is publish. Does not publish. ' + handoffGuidance,
       open: (ctx, args) => openSwagConversationCard(ctx, args, 'publish'), read: readSwagPhase4App, scopes: scope },
     { tool: 'collections_open_swag_publish_confirm', uri: SWAG_PUBLISH_CONFIRM_URI, title: 'Confirm collection publication', inputSchema: handoffSchema,
@@ -139,11 +140,14 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
   ]) {
     const resource = { title: item.title, mimeType, scopeChallenge: requireScopes(...item.scopes),
       ...(item.uri === SWAG_PICKER_URI && { _meta: collectionPickerAppResourceMeta() }),
-      ...(item.read === readSwagPhase3App && { _meta: uploadAppResourceMeta }),
+      ...((item.read === readSwagPhase3App || item.uri === SWAG_PUBLISH_REVIEW_URI) && { _meta: uploadAppResourceMeta }),
     };
     server.registerResource(item.tool, item.uri, resource, async () => item.read(item.uri));
     if (item.previousUri) {
       server.registerResource(`${item.tool}_previous`, item.previousUri, resource, async () => item.read(item.previousUri));
+    }
+    for (const [index, uri] of (item.previousUris || []).entries()) {
+      server.registerResource(`${item.tool}_previous_${index}`, uri, resource, async () => item.read(uri));
     }
     server.registerTool(item.tool, {
       title: item.title, description: item.description + ' ' + currentCardGuidance, inputSchema: item.inputSchema,
