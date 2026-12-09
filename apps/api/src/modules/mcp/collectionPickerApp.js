@@ -4,8 +4,8 @@ import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadWidgetHead
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v10.html';
-export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v4.html';
-export const SWAG_PICKER_LEGACY_URIS = ['ui://shelfmerch/swag-products-v3.html', 'ui://shelfmerch/swag-products-v2.html'];
+export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v5.html';
+export const SWAG_PICKER_LEGACY_URIS = ['ui://shelfmerch/swag-products-v4.html', 'ui://shelfmerch/swag-products-v3.html', 'ui://shelfmerch/swag-products-v2.html'];
 export const COLLECTION_PICKER_LEGACY_URIS = [
   'ui://shelfmerch/collection-product-picker-v1.html',
   'ui://shelfmerch/collection-product-picker-v2.html',
@@ -78,6 +78,15 @@ let paintedKey = '';
 let swag;
 let startingSwag = false;
 let query = '';
+let needsRestage = false;
+
+const RESTAGE_ERROR_CODES = new Set([
+  'CONFIRMATION_EXPIRED',
+  'CONFIRMATION_STALE',
+  'CONFIRMATION_INVALID',
+  'CONFIRMATION_MISMATCH',
+  'CONFIRMATION_REQUIRED',
+]);
 
 function post(message) {
   window.parent.postMessage(message, '*');
@@ -110,17 +119,34 @@ function request(method, params, timeoutMs) {
 
 function unwrap(result) {
   if (!result || typeof result !== 'object') return {};
-  if (result.structuredContent || result.isError || Array.isArray(result.content)) return result;
+  if (result._meta || result.structuredContent || result.isError || Array.isArray(result.content)) return result;
   const envelope = result.mcp_tool_result ?? result.call_tool_result ?? result.result;
   if (envelope && typeof envelope === 'object') return unwrap(envelope);
   return result;
 }
 
 function errorText(result) {
-  const block = Array.isArray(result.content)
+  const metaMessage = typeof result?._meta?.swagError?.message === 'string'
+    ? result._meta.swagError.message.trim()
+    : '';
+  if (metaMessage) return metaMessage;
+  const structuredMessage = result?.structuredContent?.success === false
+    && typeof result.structuredContent.message === 'string'
+    ? result.structuredContent.message.trim()
+    : '';
+  if (structuredMessage) return structuredMessage;
+  const block = Array.isArray(result?.content)
     ? result.content.find((item) => item && item.type === 'text' && item.text)
     : null;
   return block && block.text ? block.text : 'The product picker could not update.';
+}
+
+function swagErrorFrom(result) {
+  const error = new Error(errorText(result));
+  const code = result?._meta?.swagError?.code
+    || (result?.structuredContent?.success === false ? result.structuredContent.code : '');
+  if (code) error.code = code;
+  return error;
 }
 
 async function callServerToolResult(name, args, timeout = 8000) {
@@ -155,7 +181,9 @@ async function swagAction(action, input) {
     ? Promise.race([bridge.callTool(name, args), new Promise((_, reject) => {
       timeout = setTimeout(() => reject(new Error('The picker timed out. Check the saved step.')), 15_000);
     })]).finally(() => clearTimeout(timeout)) : request('tools/call', { name, arguments: args }, 15_000)));
-  if (result.isError || !result._meta?.swagResult) throw new Error(errorText(result));
+  if (result.isError || result._meta?.swagError || result.structuredContent?.success === false || !result._meta?.swagResult) {
+    throw swagErrorFrom(result);
+  }
   const body = result._meta.swagResult;
   if (body.card) swag = body;
   return body;
@@ -697,14 +725,17 @@ async function confirmSwagDraft() {
     const confirming = swag.processing?.action === 'confirmDraft';
     const staged = swag.state.picker?.status === 'ready' &&
       JSON.stringify(swag.state.picker.selectedProductIds) === JSON.stringify(ids);
-    if (!confirming && (!staged || swag.processing?.action === 'stageSelection')) {
+    if (!confirming && (needsRestage || !staged || swag.processing?.action === 'stageSelection')) {
       await swagAction('stageSelection', { ticketId, catalogProductIds: ids });
+      needsRestage = false;
     }
     const saved = await swagAction('confirmDraft', { ticketId });
     if (!saved.card.completed || saved.result?.published !== false) throw new Error('ShelfMerch could not verify that the draft was saved.');
+    needsRestage = false;
     finishSwagPicker();
     await requestArtworkHandoff();
   } catch (error) {
+    if (RESTAGE_ERROR_CODES.has(error?.code)) needsRestage = true;
     try { await swagAction('status'); } catch { /* The next explicit status check can recover. */ }
     if (swag.card.completed) {
       finishSwagPicker();
@@ -732,6 +763,7 @@ async function refreshSwagPicker() {
       return;
     }
     if (!swag.processing && (!swag.state.pickerTicketId || swag.state.picker?.status === 'expired')) await swagAction('preparePicker');
+    if (ticketId !== swag.state.pickerTicketId) needsRestage = false;
     ticketId = swag.state.pickerTicketId;
     shopDeferred = true;
     const name = document.getElementById('name');

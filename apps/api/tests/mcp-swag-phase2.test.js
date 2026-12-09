@@ -7,10 +7,11 @@ import { Category } from '../src/modules/catalog/category.model.js';
 import { Collection } from '../src/modules/collections/collection.model.js';
 import { McpCollectionPickerTicket } from '../src/modules/mcp/mcpCollectionPickerTicket.model.js';
 import { McpSwagWorkflow } from '../src/modules/mcp/mcpSwagWorkflow.model.js';
+import { McpWriteConfirmation } from '../src/modules/mcp/mcpWriteConfirmation.model.js';
 import { SWAG_PICKER_LEGACY_URIS, SWAG_PICKER_URI } from '../src/modules/mcp/collectionPickerApp.js';
 import { registerSwagConversationTools } from '../src/modules/mcp/swagConversationTools.js';
 import { PREVIOUS_SWAG_ARTWORK_URI, SWAG_ARTWORK_URI } from '../src/modules/mcp/swagPhase3App.js';
-import { SWAG_CATEGORIES_URI, SWAG_SETUP_URI } from '../src/modules/mcp/swagSetupApp.js';
+import { SWAG_CATEGORIES_LEGACY_URIS, SWAG_CATEGORIES_URI, SWAG_SETUP_URI } from '../src/modules/mcp/swagSetupApp.js';
 import { continueSwagWorkflowForCaller, getSwagWorkflowForCaller } from '../src/modules/mcp/swagWorkflow.js';
 import { makeTenant, makeUser } from './helpers.js';
 import { clearTestDb, connectTestDb, disconnectTestDb } from './setup.js';
@@ -148,8 +149,14 @@ beforeEach(async () => {
 
 describe('conversational swag collection cards', () => {
   it('advertises fresh picker and artwork resources and serves corrected markup at the previous URLs', async () => {
-    expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-products-v4.html');
+    expect(tools.get(CATEGORIES).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-categories-v3.html');
+    expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-products-v5.html');
     expect(tools.get('collections_open_swag_artwork').spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-artwork-v2.html');
+    for (const uri of [SWAG_CATEGORIES_URI, ...SWAG_CATEGORIES_LEGACY_URIS]) {
+      const { contents: [card] } = await resources.get(uri).read();
+      expect(card.text).toContain('category-grid');
+      expect(card.text).toContain('unwrapDepartmentChildren');
+    }
     for (const uri of [SWAG_PICKER_URI, ...SWAG_PICKER_LEGACY_URIS]) {
       const { contents: [card] } = await resources.get(uri).read();
       expect(card.text).toContain('const SWAG_MODE = true;');
@@ -219,9 +226,10 @@ describe('conversational swag collection cards', () => {
     const openedCategories = await tool(CATEGORIES, { reference: categoryContext.reference, cardReference: categoryContext.cardReference });
     expect(openedCategories.structuredContent.reply).toMatch(/^Choose the product categories/);
     const categories = await mount(SWAG_CATEGORIES_URI, openedCategories);
-    await waitFor(() => categories.by('categories').children.length === 3);
-    expect([...categories.by('categories').children].map(label => label.textContent).sort()).toEqual(['Apparel', 'Bags', 'Drinkware']);
-    for (const label of categories.by('categories').children) if (label.textContent !== 'Bags') label.querySelector('input').click();
+    const categoryLabels = () => [...categories.by('categories').querySelectorAll('label')];
+    await waitFor(() => categoryLabels().length === 3);
+    expect(categoryLabels().map(label => label.textContent).sort()).toEqual(['Apparel', 'Bags', 'Drinkware']);
+    for (const label of categoryLabels()) if (label.textContent !== 'Bags') label.querySelector('input').click();
     expect(categories.by('count').textContent).toBe('2 selected');
     categories.by('continue').click();
     await waitFor(() => categories.messages.length === 1);
@@ -403,7 +411,7 @@ describe('conversational swag collection cards', () => {
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
   });
 
-  it('expands one category level at a time and keeps parent and nested selections through handoff', async () => {
+  it('shows department level-1 categories immediately, expands deeper subcategories on demand, and keeps selections through handoff', async () => {
     const apparel = await Category.findOne({ name: 'Apparel' });
     const tops = await Category.create({ name: 'Tops', slug: 'tops', parentId: apparel._id, depth: 1 });
     const polo = await Category.create({ name: 'Polo', slug: 'polo', parentId: tops._id, depth: 2 });
@@ -415,19 +423,17 @@ describe('conversational swag collection cards', () => {
     const view = await mount(SWAG_CATEGORIES_URI, { _meta: { swag: categories } });
     const inputs = () => view.by('categories').querySelectorAll('input[type=checkbox]');
     const toggle = name => view.by('categories').querySelector(`button[aria-label="${name}"]`).click();
-    await waitFor(() => inputs().length === 3);
-    expect(view.by('categories').textContent).not.toContain('Tops');
-    toggle('Expand Apparel');
+    await waitFor(() => inputs().length === 4);
     expect(view.by('categories').textContent).toContain('Tops');
     expect(view.by('categories').textContent).not.toContain('Polo');
     toggle('Expand Tops');
     const checkbox = name => Array.from(inputs()).find(input => input.parentElement.textContent === name);
     checkbox('Polo').click();
     expect(checkbox('Apparel').checked).toBe(false);
-    toggle('Collapse Apparel');
+    toggle('Collapse Tops');
     expect(view.by('categories').querySelector('.category-children').hidden).toBe(true);
     expect(view.by('count').textContent).toBe('1 selected');
-    toggle('Expand Apparel');
+    toggle('Expand Tops');
     expect(checkbox('Polo').checked).toBe(true);
     checkbox('Apparel').click();
     expect(view.by('count').textContent).toBe('2 selected');
@@ -440,6 +446,87 @@ describe('conversational swag collection cards', () => {
     const page = (await cardAction(prepared, 'listProducts', { ticketId: prepared.state.pickerTicketId }))._meta.swagResult;
     expect(page.items.map(item => item.name).sort()).toEqual(['Catalog polo', 'Legacy polo', 'Soft Shirt']);
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
+  });
+
+  it('renders all three departments expanded in a multi-column grid, unwraps duplicate Apparel, and filters accurately by stable IDs', async () => {
+    await Category.deleteMany({});
+    await CatalogProduct.deleteMany({});
+    const apparel = await Category.create({ name: 'Apparel', slug: 'apparel', depth: 0, sortOrder: 1 });
+    const apparelInner = await Category.create({ name: 'Apparel', slug: 'apparel-inner', parentId: apparel._id, depth: 1 });
+    const tshirts = await Category.create({ name: 'T-Shirts', slug: 't-shirts', parentId: apparelInner._id, depth: 2 });
+    const polos = await Category.create({ name: 'Polo Shirts', slug: 'polo-shirts', parentId: apparelInner._id, depth: 2 });
+
+    const accessories = await Category.create({ name: 'Accessories', slug: 'accessories', depth: 0, sortOrder: 2 });
+    const drinkware = await Category.create({ name: 'Drinkware', slug: 'drinkware', parentId: accessories._id, depth: 1 });
+    const mugs = await Category.create({ name: 'Mugs', slug: 'mugs', parentId: drinkware._id, depth: 2 });
+    const tumblers = await Category.create({ name: 'Tumblers', slug: 'tumblers', parentId: drinkware._id, depth: 2 });
+    const stationery = await Category.create({ name: 'Stationery', slug: 'stationery', parentId: accessories._id, depth: 1 });
+    await Category.create({ name: 'Diaries', slug: 'diaries', parentId: stationery._id, depth: 2 });
+    await Category.create({ name: 'Bags', slug: 'bags', parentId: accessories._id, depth: 1 });
+
+    const home = await Category.create({ name: 'Home & Living', slug: 'home-living', depth: 0, sortOrder: 3 });
+    const kitchenware = await Category.create({ name: 'Kitchenware', slug: 'kitchenware', parentId: home._id, depth: 1 });
+    const appliances = await Category.create({ name: 'Home Appliances', slug: 'home-appliances', parentId: home._id, depth: 1 });
+
+    await CatalogProduct.create({ sku: 'POLO-1', name: 'Classic Polo', category: 'Apparel', subcategory: 'Apparel', childCategory: 'Polo Shirts', categoryIds: [polos._id], group: 'swag', basePriceInr: 450 });
+    await CatalogProduct.create({ sku: 'TEE-1', name: 'Crew Tee', category: 'Apparel', subcategory: 'Apparel', childCategory: 'T-Shirts', categoryIds: [tshirts._id], group: 'swag', basePriceInr: 350 });
+    await CatalogProduct.create({ sku: 'MUG-1', name: 'Ceramic Mug', category: 'Accessories', subcategory: 'Drinkware', childCategory: 'Mugs', categoryIds: [mugs._id], group: 'swag', basePriceInr: 250 });
+    await CatalogProduct.create({ sku: 'TUMB-1', name: 'Steel Tumbler', category: 'Accessories', subcategory: 'Drinkware', childCategory: 'Tumblers', categoryIds: [tumblers._id], group: 'swag', basePriceInr: 600 });
+    await CatalogProduct.create({ sku: 'KITCH-1', name: 'Glass Kettle', category: 'Home & Living', subcategory: 'Kitchenware', categoryIds: [kitchenware._id], group: 'swag', basePriceInr: 1400 });
+    await CatalogProduct.create({ sku: 'APP-1', name: 'Garment Steamer', category: 'Home & Living', subcategory: 'Home Appliances', categoryIds: [appliances._id], group: 'swag', basePriceInr: 2000 });
+
+    const { categories } = await categoriesCard('Full Catalog Kit');
+    const view = await mount(SWAG_CATEGORIES_URI, { _meta: { swag: categories } });
+    const root = view.by('categories');
+    const inputs = () => Array.from(root.querySelectorAll('input[type=checkbox]'));
+    const byLabel = name => inputs().filter(input => input.parentElement.textContent === name);
+
+    await waitFor(() => root.querySelectorAll('.category-department').length === 3);
+    expect(Array.from(root.querySelectorAll('.category-department')).map(el => el.getAttribute('aria-label')))
+      .toEqual(['Apparel', 'Accessories', 'Home & Living']);
+    expect(root.querySelectorAll('.category-grid').length).toBe(3);
+
+    // Duplicate Apparel wrapper is removed visually; its real leaf children are visible immediately.
+    expect(byLabel('Apparel')).toHaveLength(1);
+    expect(byLabel('Apparel')[0].value).toBe(String(apparel._id));
+    expect(byLabel('T-Shirts')).toHaveLength(1);
+    expect(byLabel('Polo Shirts')[0].value).toBe(String(polos._id));
+
+    // Level-1 categories under Accessories and Home & Living are visible immediately.
+    for (const label of ['Drinkware', 'Stationery', 'Bags', 'Kitchenware', 'Home Appliances']) {
+      expect(byLabel(label)).toHaveLength(1);
+    }
+    // Deeper subcategories are collapsed until expanded on demand.
+    expect(byLabel('Mugs')).toHaveLength(0);
+    expect(byLabel('Diaries')).toHaveLength(0);
+
+    root.querySelector('button[aria-label="Expand Drinkware"]').click();
+    expect(byLabel('Mugs')[0].value).toBe(String(mugs._id));
+    expect(byLabel('Tumblers')[0].value).toBe(String(tumblers._id));
+
+    byLabel('Polo Shirts')[0].click();
+    byLabel('Mugs')[0].click();
+    byLabel('Home & Living')[0].click();
+    expect(view.by('count').textContent).toBe('3 selected');
+
+    view.by('continue').click();
+    await waitFor(() => view.contexts.length === 1);
+    const { reference, cardReference } = view.contexts[0];
+    const picker = (await tool(PICKER, { reference, cardReference }))._meta.swag;
+    expect(picker.state.categories).toEqual([
+      'Apparel > Apparel > Polo Shirts',
+      'Accessories > Drinkware > Mugs',
+      'Home & Living',
+    ]);
+    const prepared = (await cardAction(picker, 'preparePicker'))._meta.swagResult;
+    const page = (await cardAction(prepared, 'listProducts', { ticketId: prepared.state.pickerTicketId }))._meta.swagResult;
+    // Includes Polo Shirts, Mugs, and all Home & Living descendants — no Crew Tee, no Steel Tumbler, no duplicates.
+    expect(page.items.map(item => item.name).sort()).toEqual([
+      'Ceramic Mug',
+      'Classic Polo',
+      'Garment Steamer',
+      'Glass Kettle',
+    ]);
   });
 
   it('rejects ambiguous names and filters exact children by ID or legacy product path', async () => {
@@ -464,5 +551,106 @@ describe('conversational swag collection cards', () => {
     const unrelated = await CatalogProduct.findOne({ name: 'Travel bag' });
     const staged = await cardAction(prepared, 'stageSelection', { ticketId, catalogProductIds: [String(unrelated._id)] });
     expect(staged._meta.swagError.code).toBe('PRODUCT_NOT_IN_PICKER');
+  });
+
+  it('surfaces recoverable _meta.swagError messages on confirm without generic fallback and preserves selection', async () => {
+    await Collection.create({
+      tenantId: tenant._id,
+      code: 'C999999999',
+      name: 'Existing Swag',
+      status: 'draft',
+      createdBy: ctx.authInfo.extra.userId,
+      productRefs: [],
+    });
+    const { categories } = await categoriesCard('Existing Swag');
+    const saved = (await cardAction(categories, 'setCategories', { categories: ['Apparel'] }))._meta.swagResult;
+    const openedPicker = await tool(PICKER, nextArgs(saved));
+    const picker = await mount(SWAG_PICKER_URI, openedPicker, { alias: true });
+    await waitFor(() => picker.by('list').querySelector('button.select'));
+    picker.by('list').querySelector('button.select').click();
+    picker.by('review-button').click();
+    expect(picker.by('count').textContent).toBe('1 selected');
+    picker.by('confirm').click();
+    await waitFor(() => picker.by('status').textContent.includes('already exists'));
+    expect(picker.by('status').textContent).not.toContain('The product picker could not update.');
+    expect(picker.by('count').textContent).toBe('1 selected');
+    expect(picker.by('review').hidden).toBe(false);
+    expect(picker.by('confirm').disabled).toBe(false);
+    expect(picker.by('recover-swag').hidden).toBe(false);
+    expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(1);
+  });
+
+  it('re-stages and safely confirms draft after a recoverable CONFIRMATION_EXPIRED error', async () => {
+    const shirt = await CatalogProduct.findOne({ sku: 'SHIRT' });
+    const { categories } = await categoriesCard('Expired Confirmation Kit');
+    const saved = (await cardAction(categories, 'setCategories', { categories: ['Apparel'] }))._meta.swagResult;
+    const openedPicker = await tool(PICKER, nextArgs(saved));
+    const prepared = (await cardAction(openedPicker._meta.swag, 'preparePicker'))._meta.swagResult;
+    const ticketId = prepared.state.pickerTicketId;
+    await cardAction(prepared, 'stageSelection', { ticketId, catalogProductIds: [String(shirt._id)] });
+    await McpWriteConfirmation.updateMany({ tenantId: tenant._id }, { $set: { expiresAt: new Date(Date.now() - 60_000) } });
+
+    const picker = await mount(SWAG_PICKER_URI, openedPicker, { alias: true });
+    await waitFor(() => picker.by('count').textContent === '1 selected');
+    picker.by('review-button').click();
+    picker.by('confirm').click();
+    await waitFor(() => picker.by('status').textContent.includes('expired'));
+    expect(picker.by('status').textContent).not.toContain('The product picker could not update.');
+    expect(picker.by('count').textContent).toBe('1 selected');
+    expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
+
+    picker.by('confirm').click();
+    await waitFor(() => picker.by('picker').classList.contains('swag-completed'));
+    expect(picker.calls.filter(call => call.action === 'stageSelection')).toHaveLength(1);
+    expect(picker.calls.filter(call => call.action === 'confirmDraft')).toHaveLength(2);
+    expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'draft', shopId: null })).toBe(1);
+    expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'ready' })).toBe(0);
+  });
+
+  it('recovers from stale card revision and locks already-completed stale picker cards safely', async () => {
+    const shirt = await CatalogProduct.findOne({ sku: 'SHIRT' });
+    const { categories } = await categoriesCard('Stale Revision Kit');
+    const saved = (await cardAction(categories, 'setCategories', { categories: ['Apparel'] }))._meta.swagResult;
+    const openedPicker = await tool(PICKER, nextArgs(saved));
+    const picker = await mount(SWAG_PICKER_URI, openedPicker, { alias: true });
+    await waitFor(() => picker.by('list').querySelector('button.select'));
+    picker.by('list').querySelector('button.select').click();
+    picker.by('review-button').click();
+
+    // Advance card revision externally to simulate a stale client revision on the same active card.
+    const wf = await McpSwagWorkflow.findOne({ tenantId: tenant._id, name: 'Stale Revision Kit' });
+    wf.conversation.cards.at(-1).revision += 1;
+    wf.markModified('conversation');
+    await wf.save();
+
+    picker.by('confirm').click();
+    await waitFor(() => picker.by('status').textContent.includes('current Swag Collection step'));
+    expect(picker.by('count').textContent).toBe('1 selected');
+    expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
+
+    // Status refresh in catch updated the card revision, so retrying confirms cleanly once.
+    picker.by('confirm').click();
+    await waitFor(() => picker.by('picker').classList.contains('swag-completed'));
+    expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'draft', shopId: null })).toBe(1);
+
+    // A second stale picker instance for an already-completed card must lock without duplicating the draft.
+    const { categories: c2 } = await categoriesCard('Already Completed Kit');
+    const s2 = (await cardAction(c2, 'setCategories', { categories: ['Apparel'] }))._meta.swagResult;
+    const opened2 = await tool(PICKER, nextArgs(s2));
+    const stalePicker = await mount(SWAG_PICKER_URI, opened2, { alias: true });
+    await waitFor(() => stalePicker.by('list').querySelector('button.select'));
+    stalePicker.by('list').querySelector('button.select').click();
+    stalePicker.by('review-button').click();
+
+    const latest = (await cardAction(opened2._meta.swag, 'status'))._meta.swagResult;
+    const staged = (await cardAction(latest, 'stageSelection', {
+      ticketId: latest.state.pickerTicketId, catalogProductIds: [String(shirt._id)],
+    }))._meta.swagResult;
+    await cardAction(staged, 'confirmDraft', { ticketId: latest.state.pickerTicketId });
+
+    stalePicker.by('confirm').click();
+    await waitFor(() => stalePicker.by('picker').classList.contains('swag-completed'));
+    expect(stalePicker.by('confirm').disabled).toBe(true);
+    expect(await Collection.countDocuments({ tenantId: tenant._id, name: 'Already Completed Kit' })).toBe(1);
   });
 });

@@ -2,8 +2,9 @@ import { CATALOG_PRODUCT_CARD_MIME } from './catalogProductCard.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const SWAG_SETUP_URI = 'ui://shelfmerch/swag-setup-v1.html';
-export const SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v2.html';
-export const PREVIOUS_SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v1.html';
+export const SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v3.html';
+export const PREVIOUS_SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v2.html';
+export const SWAG_CATEGORIES_LEGACY_URIS = ['ui://shelfmerch/swag-categories-v2.html', 'ui://shelfmerch/swag-categories-v1.html'];
 
 function startSwagSetupCard(step) {
   const by = id => document.getElementById(id);
@@ -94,52 +95,95 @@ function startSwagSetupCard(step) {
     renderControls();
   }
 
-  function renderCategories(container, nodes) {
-    for (const { id, name, children } of nodes) {
-      const branch = document.createElement('div');
-      const row = document.createElement('div');
-      row.className = 'category-row';
-      const label = document.createElement('label');
-      const checkbox = document.createElement('input');
-      checkbox.type = 'checkbox';
-      checkbox.checked = selected.has(id);
-      checkbox.addEventListener('change', () => {
-        if (checkbox.checked && selected.size === 8) {
-          checkbox.checked = false;
-          status.textContent = 'Choose up to 8 categories.';
-          return;
-        }
-        if (checkbox.checked) selected.add(id);
-        else selected.delete(id);
-        status.textContent = '';
-        by('count').textContent = selected.size + ' selected';
-        renderControls();
-      });
-      label.append(checkbox, document.createTextNode(name));
-      row.append(label);
-      branch.append(row);
-      if (children.length) {
-        const expand = document.createElement('button');
-        expand.type = 'button';
-        expand.className = 'category-expand';
-        const childList = document.createElement('div');
-        childList.className = 'category-children';
-        childList.id = 'category-children-' + id;
-        childList.hidden = true;
-        expand.setAttribute('aria-controls', childList.id);
-        expand.setAttribute('aria-expanded', 'false');
-        expand.setAttribute('aria-label', 'Expand ' + name);
-        expand.addEventListener('click', () => {
-          const opening = childList.hidden;
-          if (opening && !childList.children.length) renderCategories(childList, children);
-          childList.hidden = !opening;
-          expand.setAttribute('aria-expanded', String(opening));
-          expand.setAttribute('aria-label', (opening ? 'Collapse ' : 'Expand ') + name);
-        });
-        row.append(expand);
-        branch.append(childList);
+  function unwrapDepartmentChildren(node) {
+    const children = Array.isArray(node.children) ? node.children : [];
+    if (children.length === 1
+      && String(children[0].name || '').trim().toLowerCase() === String(node.name || '').trim().toLowerCase()) {
+      return Array.isArray(children[0].children) ? children[0].children : [];
+    }
+    return children;
+  }
+
+  function categoryCheckbox(id, name) {
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = id;
+    checkbox.checked = selected.has(id);
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked && selected.size === 8) {
+        checkbox.checked = false;
+        status.textContent = 'Choose up to 8 categories.';
+        return;
       }
-      container.append(branch);
+      if (checkbox.checked) selected.add(id);
+      else selected.delete(id);
+      status.textContent = '';
+      by('count').textContent = selected.size + ' selected';
+      renderControls();
+    });
+    label.append(checkbox, document.createTextNode(name));
+    return label;
+  }
+
+  function renderCategoryItem(node, nested = false) {
+    const { id, name, children = [] } = node;
+    const branch = document.createElement('div');
+    branch.className = nested ? 'category-branch' : 'category-card';
+    const row = document.createElement('div');
+    row.className = 'category-row';
+    row.append(categoryCheckbox(id, name));
+    branch.append(row);
+    if (children.length) {
+      const expand = document.createElement('button');
+      expand.type = 'button';
+      expand.className = 'category-expand';
+      const childList = document.createElement('div');
+      childList.className = 'category-children';
+      childList.id = 'category-children-' + id;
+      childList.hidden = true;
+      expand.setAttribute('aria-controls', childList.id);
+      expand.setAttribute('aria-expanded', 'false');
+      expand.setAttribute('aria-label', 'Expand ' + name);
+      expand.addEventListener('click', () => {
+        const opening = childList.hidden;
+        if (opening && !childList.children.length) {
+          for (const child of children) childList.append(renderCategoryItem(child, true));
+        }
+        childList.hidden = !opening;
+        expand.setAttribute('aria-expanded', String(opening));
+        expand.setAttribute('aria-label', (opening ? 'Collapse ' : 'Expand ') + name);
+      });
+      row.append(expand);
+      branch.append(childList);
+    }
+    return branch;
+  }
+
+  function renderCategories(container, nodes) {
+    const list = Array.isArray(nodes) ? nodes : [];
+    const grouped = list.filter(node => unwrapDepartmentChildren(node).length > 0);
+    const leaves = list.filter(node => unwrapDepartmentChildren(node).length === 0);
+    for (const root of grouped) {
+      const section = document.createElement('section');
+      section.className = 'category-department';
+      section.setAttribute('aria-label', root.name);
+      const heading = document.createElement('div');
+      heading.className = 'department-header';
+      heading.append(categoryCheckbox(root.id, root.name));
+      const grid = document.createElement('div');
+      grid.className = 'category-grid';
+      for (const child of unwrapDepartmentChildren(root)) {
+        grid.append(renderCategoryItem(child, false));
+      }
+      section.append(heading, grid);
+      container.append(section);
+    }
+    if (leaves.length) {
+      const grid = document.createElement('div');
+      grid.className = 'category-grid';
+      for (const leaf of leaves) grid.append(renderCategoryItem(leaf, false));
+      container.append(grid);
     }
   }
 
@@ -255,11 +299,16 @@ export function swagSetupAppHtml(step) {
 <style>${mcpCardStyles}
 .sm-card{display:grid;gap:14px} [hidden]{display:none!important} form,fieldset{display:grid;gap:12px;margin:0} fieldset{border:0;padding:0;min-width:0}
 label{display:flex;align-items:center;gap:8px} input[type=text]{box-sizing:border-box;width:100%;border:1px solid var(--sm-border);border-radius:12px;background:var(--sm-field);color:var(--sm-text);font:inherit;padding:8px 12px}
-#categories,.category-children{display:grid;gap:6px} .category-children{margin:6px 0 0 10px;padding-inline-start:9px;border-inline-start:1px solid var(--sm-border)}
-.category-row{display:flex;align-items:center;justify-content:space-between;gap:6px;border:1px solid var(--sm-border);border-radius:10px;padding-inline-end:4px}
-.category-row label{flex:1;min-width:0;padding:6px 9px;overflow-wrap:anywhere;cursor:pointer}
-.category-expand{flex:none;width:32px;height:30px;border:0;border-radius:6px;background:transparent;color:var(--sm-text);cursor:pointer}
-.category-expand::before{content:'›';display:inline-block;font-size:20px;line-height:1} .category-expand[aria-expanded=true]::before{transform:rotate(90deg)}
+#categories{display:grid;gap:12px} .category-department{display:grid;gap:8px}
+.department-header{display:flex;align-items:center} .department-header label{font-size:13px;font-weight:650;color:var(--sm-text);padding:2px 0;cursor:pointer}
+.category-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;align-items:start}
+.category-card{display:grid;border:1px solid var(--sm-border);border-radius:10px;background:var(--sm-field)}
+.category-row{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0}
+.category-row label{flex:1;min-width:0;padding:7px 9px;font-size:13px;overflow-wrap:anywhere;cursor:pointer}
+.category-expand{flex:none;width:30px;height:30px;margin-inline-end:3px;border:0;border-radius:6px;background:transparent;color:var(--sm-muted);cursor:pointer}
+.category-expand:hover{color:var(--sm-text)} .category-expand::before{content:'›';display:inline-block;font-size:18px;line-height:1} .category-expand[aria-expanded=true]::before{transform:rotate(90deg)}
+.category-children{display:grid;gap:4px;margin:0 8px 8px 12px;padding:6px 0 0 8px;border-top:1px solid var(--sm-border);border-inline-start:1px solid var(--sm-border)}
+.category-branch .category-row label{padding:4px 6px;font-size:12.5px}
 input[type=checkbox]{accent-color:var(--sm-text);margin:0} p{margin:0} #status:empty{display:none} #retry{justify-self:start;border:1px solid var(--sm-border);background:var(--sm-field);color:var(--sm-text);border-radius:999px;padding:5px 12px}
 </style></head><body class="sm-widget"><main class="sm-card"><h1 id="title" class="sm-title">${setup ? 'Set up a swag collection' : 'Select categories'}</h1>
 <form id="setup" class="sm-section" hidden><fieldset id="fields" disabled>${setup

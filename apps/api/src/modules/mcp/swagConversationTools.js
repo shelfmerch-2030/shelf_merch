@@ -6,7 +6,7 @@ import {
 import { collectionPickerAppResourceMeta, collectionPickerAppToolMeta, readCollectionPickerApp, SWAG_PICKER_LEGACY_URIS, SWAG_PICKER_URI } from './collectionPickerApp.js';
 import { getRequestContext } from '../../config/requestContext.js';
 import { logger } from '../../config/logger.js';
-import { PREVIOUS_SWAG_CATEGORIES_URI, readSwagSetupApp, SWAG_CATEGORIES_URI, SWAG_SETUP_URI } from './swagSetupApp.js';
+import { readSwagSetupApp, SWAG_CATEGORIES_LEGACY_URIS, SWAG_CATEGORIES_URI, SWAG_SETUP_URI } from './swagSetupApp.js';
 import {
   PREVIOUS_SWAG_ARTWORK_URI, PREVIOUS_SWAG_CUSTOMIZE_URI, PREVIOUS_SWAG_REVIEW_URI,
   readSwagPhase3App, SWAG_ARTWORK_URI, SWAG_CUSTOMIZE_URI, SWAG_REVIEW_URI,
@@ -110,7 +110,7 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
     { tool: 'collections_open_swag_setup', uri: SWAG_SETUP_URI, title: 'Set up a swag collection', inputSchema: swagSetupPrefillSchema,
       description: 'Start a new swag collection when the user asks to create one. Pass the collection name if the user supplied it. The user saves setup in the card. Existing legacy chats can continue with their current tools.',
       open: startSwagConversation, read: readSwagSetupApp, scopes: scope },
-    { tool: 'collections_open_swag_step', uri: SWAG_CATEGORIES_URI, previousUri: PREVIOUS_SWAG_CATEGORIES_URI, title: 'Select collection categories', inputSchema: handoffSchema,
+    { tool: 'collections_open_swag_step', uri: SWAG_CATEGORIES_URI, previousUris: SWAG_CATEGORIES_LEGACY_URIS, title: 'Select collection categories', inputSchema: handoffSchema,
       description: 'Open the category-selection card after Collection Setup was saved and swagCollection.step is categories. ' + handoffGuidance,
       open: (ctx, args) => openSwagConversationCard(ctx, args, 'categories'), read: readSwagSetupApp, scopes: scope },
     { tool: 'collections_open_swag_products', uri: SWAG_PICKER_URI, previousUris: SWAG_PICKER_LEGACY_URIS, title: 'Select collection products', inputSchema: handoffSchema,
