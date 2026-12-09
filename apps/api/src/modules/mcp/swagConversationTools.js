@@ -8,10 +8,13 @@ import { getRequestContext } from '../../config/requestContext.js';
 import { logger } from '../../config/logger.js';
 import { readSwagSetupApp, SWAG_CATEGORIES_URI, SWAG_SETUP_URI } from './swagSetupApp.js';
 import { readSwagPhase3App, SWAG_ARTWORK_URI, SWAG_CUSTOMIZE_URI, SWAG_REVIEW_URI } from './swagPhase3App.js';
+import {
+  readSwagPhase4App, SWAG_PUBLISHED_URI, SWAG_PUBLISH_CONFIRM_URI, SWAG_PUBLISH_REVIEW_URI, SWAG_STORE_URI,
+} from './swagPhase4App.js';
 import { uploadAppResourceMeta } from './chatFileUploadApp.js';
 import {
-  openSwagConversationCard, readSwagConversation, renewSwagConversationHandoff,
-  startSwagConversation, submitSwagConversationAction, swagSetupPrefillSchema,
+  openSwagConversationCard, readSwagConversation, renewSwagConversationHandoff, resumeSwagConversation,
+  startSwagConversation, submitSwagConversationAction, swagResumeSchema, swagSetupPrefillSchema,
   uploadSwagConversationArtworkByTicket,
 } from './swagWorkflow.js';
 
@@ -27,6 +30,7 @@ const actionSchema = z.object({
   action: z.enum([
     'status', 'renewHandoff', 'setName', 'setCategories', 'preparePicker', 'listProducts', 'stageSelection', 'confirmDraft',
     'prepareArtwork', 'verifyArtwork', 'applyArtwork', 'recoverArtwork', 'reviewMockups',
+    'selectStore', 'reviewPublish', 'confirmPublish', 'cancelPublish', 'verifyPublish',
   ]),
   input: z.record(z.string(), z.unknown()).optional(),
 }).strict();
@@ -53,14 +57,47 @@ function swagReply({ card, state }) {
     return 'Apply the uploaded artwork to create product mockups.';
   }
   if (card.step === 'review') return 'Review the saved designs before continuing.';
+  if (card.step === 'store') {
+    const stores = state.stores || [];
+    if (!stores.length) return 'No eligible swag stores are available yet. Create a store in ShelfMerch, then return to this saved draft.';
+    return 'Select the destination store for this swag collection.';
+  }
+  if (card.step === 'publish') return 'Review your collection details and destination store before publishing.';
+  if (card.step === 'confirmPublish') {
+    const storeName = state.publishReview?.storeName || state.selectedStore?.name || 'the selected store';
+    return `Confirm publication of ${state.name || 'your collection'} to ${storeName}.`;
+  }
+  if (card.step === 'published') {
+    const receipt = state.publishReceipt;
+    if (receipt?.verified) {
+      return `${receipt.collectionName} is published to ${receipt.shopName} with ${receipt.publishedProductCount} product${receipt.publishedProductCount === 1 ? '' : 's'}.`;
+    }
+    return 'Publication needs verification before it can be confirmed.';
+  }
   return 'Continue in the current Swag Collection card.';
 }
+
+const RECOVERABLE_SWAG_ERRORS = new Set([
+  'VALIDATION', 'NO_ELIGIBLE_STORES', 'NOT_FOUND', 'SHOP_AMBIGUOUS',
+  'COLLECTION_EXISTS', 'DESIGN_REQUIRED', 'ASSET_REQUIRED',
+  'PRODUCT_ALREADY_IN_SHOP', 'CONFIRMATION_STALE', 'CONFIRMATION_EXPIRED',
+  'CONFIRMATION_REUSED', 'CONFIRMATION_INVALID', 'CONFIRMATION_MISMATCH',
+  'CARD_BUSY', 'ALREADY_PUBLISHED', 'PUBLISH_VERIFICATION_REQUIRED',
+  'WORKFLOW_AMBIGUOUS', 'WORKFLOW_NOT_FOUND', 'WORKFLOW_STEP',
+]);
 
 function toolFailure(error, appOnly) {
   const known = error instanceof ApiError && error.status < 500;
   const message = known ? error.message : 'ShelfMerch couldn’t complete this step. Try again.';
+  if (appOnly && known && RECOVERABLE_SWAG_ERRORS.has(error.code)) {
+    return {
+      structuredContent: { success: false, code: error.code, message },
+      _meta: { swagError: { code: error.code, message, ...(error.details && { details: error.details }) } },
+      content: [],
+    };
+  }
   return { isError: true, content: [{ type: 'text', text: message }],
-    ...(appOnly && { _meta: { swagError: { code: known ? error.code : 'UNAVAILABLE' } } }),
+    ...(appOnly && { _meta: { swagError: { code: known ? error.code : 'UNAVAILABLE', message } } }),
   };
 }
 
@@ -82,8 +119,20 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
       description: 'Open the customization card after artwork was verified and swagCollection.step is customize. Applies the uploaded artwork to create mockups. Does not publish. ' + handoffGuidance,
       open: (ctx, args) => openSwagConversationCard(ctx, args, 'customize'), read: readSwagPhase3App, scopes: artworkScope },
     { tool: 'collections_open_swag_review', uri: SWAG_REVIEW_URI, title: 'Review collection mockups', inputSchema: handoffSchema,
-      description: 'Open the mockup review card after customization was saved and swagCollection.step is review. Does not choose a store or publish. ' + handoffGuidance,
+      description: 'Open the mockup review card after customization was saved and swagCollection.step is review. ' + handoffGuidance,
       open: (ctx, args) => openSwagConversationCard(ctx, args, 'review'), read: readSwagPhase3App, scopes: scope },
+    { tool: 'collections_open_swag_store', uri: SWAG_STORE_URI, title: 'Select destination store', inputSchema: handoffSchema,
+      description: 'Open the destination store selection card after mockups were reviewed and swagCollection.step is store. Does not publish. ' + handoffGuidance,
+      open: (ctx, args) => openSwagConversationCard(ctx, args, 'store'), read: readSwagPhase4App, scopes: scope },
+    { tool: 'collections_open_swag_publish_review', uri: SWAG_PUBLISH_REVIEW_URI, title: 'Final collection review', inputSchema: handoffSchema,
+      description: 'Open the final collection review card after a destination store was selected and swagCollection.step is publish. Does not publish. ' + handoffGuidance,
+      open: (ctx, args) => openSwagConversationCard(ctx, args, 'publish'), read: readSwagPhase4App, scopes: scope },
+    { tool: 'collections_open_swag_publish_confirm', uri: SWAG_PUBLISH_CONFIRM_URI, title: 'Confirm collection publication', inputSchema: handoffSchema,
+      description: 'Open the explicit publish confirmation card after final review and swagCollection.step is confirmPublish. Opening this card never publishes. ' + handoffGuidance,
+      open: (ctx, args) => openSwagConversationCard(ctx, args, 'confirmPublish'), read: readSwagPhase4App, scopes: scope },
+    { tool: 'collections_open_swag_published', uri: SWAG_PUBLISHED_URI, title: 'Published collection summary', inputSchema: handoffSchema,
+      description: 'Open the verified published collection card after publication completed and swagCollection.step is published. ' + handoffGuidance,
+      open: (ctx, args) => openSwagConversationCard(ctx, args, 'published'), read: readSwagPhase4App, scopes: scope },
   ]) {
     server.registerResource(item.tool, item.uri, { title: item.title, mimeType, scopeChallenge: requireScopes(...item.scopes),
       ...(item.uri === SWAG_PICKER_URI && { _meta: collectionPickerAppResourceMeta() }),
@@ -105,6 +154,45 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
       }
     });
   }
+
+  server.registerTool('collections_resume_swag_workflow', {
+    title: 'Resume a saved swag collection',
+    description: 'Resume an existing saved conversational Swag Collection workflow for the authenticated user by exact collection name or collection id. Never creates a new draft or replays artwork or publication. ' + currentCardGuidance,
+    inputSchema: swagResumeSchema,
+    outputSchema: z.object({
+      reply: z.string(),
+      step: z.string().optional(),
+      resumed: z.boolean().optional(),
+      success: z.boolean().optional(),
+      code: z.string().optional(),
+      matches: z.array(z.object({ name: z.string(), step: z.string() })).optional(),
+    }),
+    scopeChallenge: requireScopes(...scope),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    _meta: { securitySchemes },
+  }, async (args, ctx) => {
+    try {
+      const swag = await resumeSwagConversation(ctx, args);
+      return {
+        structuredContent: { reply: swagReply(swag), step: swag.card.step, resumed: true },
+        _meta: { swag },
+        content: [],
+      };
+    } catch (error) {
+      if (error instanceof ApiError && ['WORKFLOW_AMBIGUOUS', 'WORKFLOW_NOT_FOUND'].includes(error.code)) {
+        return {
+          structuredContent: {
+            reply: error.message,
+            success: false,
+            code: error.code,
+            ...(error.details?.matches && { matches: error.details.matches }),
+          },
+          content: [],
+        };
+      }
+      return toolFailure(error, false);
+    }
+  });
 
   server.registerTool('collections_swag_card_action', {
     title: 'Update the current swag collection card',

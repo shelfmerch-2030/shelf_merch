@@ -166,8 +166,10 @@ describe('conversational swag Phase 3 artwork and mockups', () => {
     expect(tools.get(REVIEW).spec._meta.ui.resourceUri).toBe(SWAG_REVIEW_URI);
     expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe(SWAG_PICKER_URI);
     expect(tools.has(STORE)).toBe(true);
-    expect(tools.has('collections_open_swag_store')).toBe(false);
-    expect(tools.has('collections_open_swag_publish')).toBe(false);
+    expect(tools.has('collections_open_swag_store')).toBe(true);
+    expect(tools.has('collections_open_swag_publish_review')).toBe(true);
+    expect(tools.has('collections_open_swag_publish_confirm')).toBe(true);
+    expect(tools.has('collections_open_swag_published')).toBe(true);
   });
 
   it('hands draft confirmation to artwork without creating another draft', async () => {
@@ -246,7 +248,6 @@ describe('conversational swag Phase 3 artwork and mockups', () => {
       expect(draft.status).toBe('draft');
       expect(draft.productRefs[0].mockupUrl).toBeTruthy();
       expect(draft.shopId).toBeNull();
-      expect(tools.has('collections_open_swag_store')).toBe(false);
     } finally {
       rendererReady.mockRestore();
       render.mockRestore();

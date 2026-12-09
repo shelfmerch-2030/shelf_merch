@@ -12,7 +12,9 @@ export const swagCardActions = Object.freeze({
   customize: ['applyArtwork', 'recoverArtwork'],
   review: ['reviewMockups'],
   store: ['selectStore'],
-  publish: ['selectStore'],
+  publish: ['selectStore', 'reviewPublish'],
+  confirmPublish: ['confirmPublish', 'cancelPublish'],
+  published: ['verifyPublish'],
 });
 
 function newCard(step, revision, opened = false) {
@@ -80,11 +82,28 @@ export function refreshSwagHandoff(row, completedCardId) {
   const previous = row.conversation.cards.at(-2);
   const current = activeSwagCard(row);
   if (previous?.id !== completedCardId || current.opened
-    || !['categories', 'products', 'artwork', 'customize', 'review'].includes(current.step)) return false;
+    || !['categories', 'products', 'artwork', 'customize', 'review', 'store', 'publish', 'confirmPublish', 'published'].includes(current.step)) return false;
   if (current.referenceExpiresAt > new Date()) return false;
   current.reference = 'sc_' + randomBytes(24).toString('hex');
   current.referenceExpiresAt = new Date(Date.now() + HANDOFF_MS);
   return true;
+}
+
+export function resumeSwagCard(row) {
+  const card = activeSwagCard(row);
+  if (row.conversation.operation && row.conversation.operation.retryAfter > new Date()) {
+    throw new ApiError(409, 'This step is still processing.', 'CARD_BUSY');
+  }
+  row.conversation.reference = 'sw_' + randomBytes(24).toString('hex');
+  row.conversation.expiresAt = new Date(Date.now() + WORKFLOW_MS);
+  if (card.opened) {
+    card.summary = { Status: 'Resumed in a newer card' };
+    row.conversation.cards.push(newCard(card.step, card.revision + 1, true));
+  } else {
+    card.opened = true;
+    card.reference = undefined;
+    card.referenceExpiresAt = undefined;
+  }
 }
 
 export function claimSwagCard(row, { cardReference, cardId, revision, reopen }) {

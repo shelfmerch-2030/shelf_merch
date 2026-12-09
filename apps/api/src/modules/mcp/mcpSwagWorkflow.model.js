@@ -11,6 +11,17 @@ const cardSchema = new mongoose.Schema({
   summary: { type: Map, of: String, default: undefined },
 }, { _id: false });
 
+const publishAttemptSchema = new mongoose.Schema({
+  collectionId: String,
+  shopId: String,
+  manifestHash: String,
+  idempotencyKey: String,
+  confirmationId: String,
+  status: { type: String, enum: ['prepared', 'publishing', 'published', 'uncertain', 'failed'] },
+  result: { type: mongoose.Schema.Types.Mixed, default: undefined },
+  updatedAt: Date,
+}, { _id: false });
+
 const conversationSchema = new mongoose.Schema({
   reference: { type: String, required: true },
   expiresAt: { type: Date, required: true },
@@ -20,6 +31,7 @@ const conversationSchema = new mongoose.Schema({
     type: new mongoose.Schema({ action: String, fingerprint: String, retryAfter: Date }, { _id: false }),
     default: undefined,
   },
+  publishAttempt: { type: publishAttemptSchema, default: undefined },
 }, { _id: false });
 
 const mcpSwagWorkflowSchema = new mongoose.Schema(

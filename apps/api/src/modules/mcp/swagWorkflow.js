@@ -6,6 +6,8 @@ import { rolesForTenantArea } from '../../middleware/tenantAccess.middleware.js'
 import { objectId } from '../users/users.validation.js';
 import { Shop } from '../shops/shop.model.js';
 import { Collection } from '../collections/collection.model.js';
+import { isCollectionLinkedToShop } from '../collections/collectionQueries.js';
+import { listingKeysFromCollection } from '../shops/listingKeys.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { loadMcpActor } from './mcpWriteSafety.js';
 import { listCatalogCategories } from './catalogRead.js';
@@ -19,7 +21,7 @@ import { actOnSwagPicker, prepareCollectionProductPicker } from './collectionPic
 import { storeChatArtwork } from './shopsAssetUpload.js';
 import {
   activeSwagCard, advanceSwagCard, claimSwagCard, newSwagConversation, refreshSwagHandoff, requireSwagCard,
-  requireSwagDraftAccess, swagCardStatus,
+  requireSwagDraftAccess, resumeSwagCard, swagCardStatus,
 } from './swagConversation.js';
 import {
   executeProductArtworkDesign,
@@ -504,7 +506,16 @@ export async function assertSwagWorkflowAllowsDraft({ tenantId, userId, name }) 
 }
 
 export async function assertSwagWorkflowAllowsPublish({ tenantId, userId, collectionId, shopId }) {
-  await requireSwagDraftAccess(tenantId, collectionId);
+  const managed = await McpSwagWorkflow.findOne({ tenantId, 'conversation.draftId': collectionId }).select('_id destinationShopId');
+  if (managed) {
+    if (!publishOpen.has(String(managed._id))) {
+      throw new ApiError(409, 'Use the active Swag Collection card for this draft.', 'WORKFLOW_STEP');
+    }
+    if (shopId && managed.destinationShopId && String(managed.destinationShopId) !== String(shopId)) {
+      throw new ApiError(409, 'Publish this collection to the store chosen in the swag workflow.', 'WORKFLOW_STEP');
+    }
+    return;
+  }
   const row = await McpSwagWorkflow.findOne({ tenantId, userId, status: 'active', conversation: { $exists: false } });
   if (!row) return;
   const collection = await Collection.findOne({ _id: collectionId, tenantId }).select('name');
@@ -688,9 +699,13 @@ const cardInputs = {
   recoverArtwork: z.object({ collectionId: objectId, artworkTicketId: ticketIdInput }).strict(),
   reviewMockups: z.object({ collectionId: objectId, shopId: objectId.optional() }).strict(),
   selectStore: z.object({ collectionId: objectId, shopId: objectId }).strict(),
+  reviewPublish: z.object({ collectionId: objectId, shopId: objectId }).strict(),
+  confirmPublish: z.object({ collectionId: objectId, shopId: objectId, manifestHash: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict(),
+  cancelPublish: z.object({ collectionId: objectId }).strict(),
+  verifyPublish: z.object({ collectionId: objectId }).strict(),
 };
-const writerActions = new Set(['preparePicker', 'stageSelection', 'confirmDraft', 'prepareArtwork', 'applyArtwork']);
-const uncertainDraftErrors = new Set(['IDEMPOTENT_REPLAY_IN_FLIGHT', 'IDEMPOTENCY_RECONCILIATION_REQUIRED', 'CONFIRMATION_REUSED']);
+const writerActions = new Set(['preparePicker', 'stageSelection', 'confirmDraft', 'prepareArtwork', 'applyArtwork', 'reviewPublish', 'confirmPublish']);
+const uncertainDraftErrors = new Set(['IDEMPOTENT_REPLAY_IN_FLIGHT', 'IDEMPOTENCY_RECONCILIATION_REQUIRED', 'CONFIRMATION_REUSED', 'PUBLISH_VERIFICATION_REQUIRED']);
 const CARD_OPERATION_LEASE_MS = 5 * 60 * 1000;
 
 async function conversationalActor(ctx, { artworkWrite = false } = {}) {
@@ -781,17 +796,141 @@ export async function renewSwagConversationHandoff(ctx, { reference, cardId }) {
   return conversationalState(row, cardId);
 }
 
+export const swagResumeSchema = z.object({
+  name: z.string().trim().min(1).max(160).optional(),
+  collectionId: objectId.optional(),
+}).strict();
+
+export async function resumeSwagConversation(ctx, input = {}) {
+  const actor = await conversationalActor(ctx);
+  const parsed = swagResumeSchema.safeParse(input);
+  if (!parsed.success) throw invalid();
+  const rows = await McpSwagWorkflow.find({
+    tenantId: actor.tenantId,
+    userId: actor.actorUserId,
+    conversation: { $exists: true },
+  }).sort({ updatedAt: -1 });
+  let matches = rows;
+  if (parsed.data.collectionId) {
+    matches = rows.filter(row =>
+      String(row.collectionId || '') === parsed.data.collectionId
+      || String(row.conversation?.draftId || '') === parsed.data.collectionId);
+  } else if (parsed.data.name) {
+    const wanted = normalize(parsed.data.name);
+    matches = rows.filter(row => normalize(row.name) === wanted);
+  } else {
+    matches = rows.filter(row => row.status !== 'published');
+  }
+  if (!matches.length) {
+    throw new ApiError(404, 'No matching saved Swag Collection workflow was found.', 'WORKFLOW_NOT_FOUND');
+  }
+  if (matches.length > 1) {
+    throw new ApiError(
+      409,
+      'Multiple saved Swag Collection workflows match. Provide the exact collection name to resume.',
+      'WORKFLOW_AMBIGUOUS',
+      { matches: matches.map(row => ({ name: row.name || 'Untitled collection', step: activeSwagCard(row).step })) },
+    );
+  }
+  const row = matches[0];
+  resumeSwagCard(row);
+  await saveSwagCard(row);
+  return readConversationState(row);
+}
+
+function computePublishManifestHash(collection, shop) {
+  const canonical = JSON.stringify({
+    collectionId: String(collection._id),
+    name: collection.name || '',
+    shopId: String(shop._id),
+    products: (collection.productRefs || []).map(ref => ({
+      catalogProductId: String(ref.catalogProductId || ''),
+      name: ref.name || '',
+      mockupUrl: String(ref.mockupUrl || ''),
+      designOnlyImageUrl: String(ref.designOnlyImageUrl || ''),
+    })),
+  });
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
+async function verifyCollectionPublished(tenantId, collectionId, shopId) {
+  if (!collectionId || !shopId) return { verified: false };
+  const [collection, shop] = await Promise.all([
+    Collection.findOne({ _id: collectionId, tenantId }),
+    Shop.findOne({ _id: shopId, tenantId }),
+  ]);
+  if (!collection || !shop) return { verified: false };
+  const keys = listingKeysFromCollection(collection);
+  const active = new Set((shop.activeListingKeys || []).map(String));
+  const visibleProducts = (collection.productRefs || [])
+    .filter(ref => active.has(`${collection._id}:${ref.catalogProductId}`))
+    .map(ref => ({ catalogProductId: String(ref.catalogProductId), name: ref.name || '' }));
+  const linked = isCollectionLinkedToShop(collection, shop._id);
+  const allVisible = keys.length > 0 && keys.every(key => active.has(key));
+  const verified = collection.status === 'ready' && linked && allVisible;
+  return {
+    verified,
+    collectionId: String(collection._id),
+    collectionName: collection.name || '',
+    status: collection.status,
+    shopId: String(shop._id),
+    shopName: shop.name || '',
+    shopSlug: shop.slug || '',
+    publishedProductCount: visibleProducts.length,
+    totalProductCount: (collection.productRefs || []).length,
+    visibleProducts,
+    ...(shop.slug ? { storeUrl: new URL(`/s/${shop.slug}`, catalogSiteOrigin()).href } : {}),
+  };
+}
+
 async function readConversationState(row, cardId) {
   const result = conversationalState(row, cardId);
-  if (result.card.completed) return result;
-  const [picker, artwork, draft, categories] = await Promise.all([
+  const step = result.card.step;
+  const needsStores = ['store', 'publish', 'confirmPublish', 'published'].includes(step);
+  if (result.card.completed && step !== 'published') return result;
+  const [picker, artwork, draft, categories, shopsResult] = await Promise.all([
     row.pickerTicketId && McpCollectionPickerTicket.findOne({ tenantId: row.tenantId, userId: row.userId,
       ticketId: row.pickerTicketId, swagWorkflowId: row._id }).select('status selectedProductIds expiresAt'),
     row.artworkTicketId && exactArtworkTicket(row),
     row.collectionId && loadCollection(row),
-    result.card.step === 'categories' && listCatalogCategories(),
+    step === 'categories' && listCatalogCategories(),
+    needsStores && listShops({ tenantId: row.tenantId, actorUserId: row.userId, input: {} }),
   ]);
+  const stores = shopsResult
+    ? (shopsResult.shops || []).map(shop => ({ id: shop.id, name: shop.name || '', status: shop.status || '', slug: shop.slug || '' }))
+    : undefined;
+  const selectedStore = stores && row.destinationShopId
+    ? stores.find(shop => shop.id === String(row.destinationShopId)) || null
+    : null;
+  let publishReview;
+  if (draft && selectedStore && ['publish', 'confirmPublish'].includes(step)) {
+    const products = presentProducts(draft, { lastError: row.lastError });
+    const missingMockups = products.filter(item => !item.designed).length;
+    const shopDoc = await Shop.findOne({ _id: row.destinationShopId, tenantId: row.tenantId }).select('_id name slug activeListingKeys');
+    const manifestHash = shopDoc ? computePublishManifestHash(draft, shopDoc) : '';
+    const attempt = row.conversation.publishAttempt;
+    publishReview = {
+      collectionName: draft.name,
+      collectionStatus: draft.status,
+      storeId: selectedStore.id,
+      storeName: selectedStore.name,
+      storeStatus: selectedStore.status,
+      totalProducts: products.length,
+      missingMockups,
+      readyToPublish: draft.status === 'draft' && products.length > 0 && missingMockups === 0,
+      manifestHash,
+      confirmationStale: Boolean(attempt?.manifestHash && manifestHash && attempt.manifestHash !== manifestHash),
+      warnings: [
+        ...(missingMockups > 0 ? [`${missingMockups} product${missingMockups === 1 ? '' : 's'} still need mockups.`] : []),
+        ...(draft.status !== 'draft' ? [`Collection status is ${draft.status}.`] : []),
+      ],
+    };
+  }
+  const publishReceipt = step === 'published' && row.collectionId && row.destinationShopId
+    ? await verifyCollectionPublished(row.tenantId, row.collectionId, row.destinationShopId)
+    : undefined;
   return { ...result, state: { ...result.state,
+    published: row.status === 'published',
     ...(row.pickerTicketId && { picker: {
       status: picker && picker.expiresAt > new Date() ? picker.status : 'expired',
       selectedProductIds: picker?.selectedProductIds || [],
@@ -801,6 +940,10 @@ async function readConversationState(row, cardId) {
     } }),
     ...(draft && { products: presentProducts(draft, { lastError: row.lastError }) }),
     ...(categories && { catalogCategories: [...new Set(flattenCategories(categories.categories).map(item => item.name))] }),
+    ...(stores && { stores }),
+    ...(selectedStore && { selectedStore }),
+    ...(publishReview && { publishReview }),
+    ...(publishReceipt && { publishReceipt }),
   } };
 }
 
@@ -818,11 +961,13 @@ async function managedDraft(row) {
   return draft;
 }
 
-async function checkSwagResources(row, input) {
+async function checkSwagResources(row, input, action) {
   if (input.ticketId) requireSwagResource(input.ticketId, row.pickerTicketId);
   if (input.collectionId) {
     requireSwagResource(input.collectionId, row.collectionId);
-    await managedDraft(row);
+    if (action !== 'confirmPublish' && action !== 'verifyPublish') {
+      await managedDraft(row);
+    }
   }
   if (input.artworkTicketId) requireSwagResource(input.artworkTicketId, row.artworkTicketId);
 }
@@ -927,11 +1072,141 @@ async function runSwagCardAction(row, action, input) {
       }
       const shop = input.shopId && await resolveShop(row.tenantId, { shopId: input.shopId });
       row.reviewed = true;
-      if (shop) row.destinationShopId = shop._id;
+      if (shop) {
+        row.destinationShopId = shop._id;
+        row.conversation.publishAttempt = undefined;
+      }
       if (activeSwagCard(row).step !== 'publish') {
         advanceSwagCard(row, shop ? 'publish' : 'store', { Collection: row.name, ...(shop && { Store: shop.name }) });
       }
       break;
+    }
+    case 'reviewPublish': {
+      const draft = await managedDraft(row);
+      if (!draft.productRefs.length || draft.productRefs.some(ref => !refDesigned(ref))) {
+        throw new ApiError(422, 'Finish the mockups before publishing this collection.', 'DESIGN_REQUIRED');
+      }
+      const shop = await resolveShop(row.tenantId, { shopId: input.shopId });
+      if (String(row.destinationShopId || '') !== String(shop._id)) {
+        throw new ApiError(409, 'The selected destination store changed. Choose the store again.', 'CONFIRMATION_STALE');
+      }
+      const manifestHash = computePublishManifestHash(draft, shop);
+      openSwagWorkflowPublish(row._id);
+      let preview;
+      try {
+        preview = await prepareCollectionPublish({
+          tenantId: row.tenantId,
+          actorUserId: row.userId,
+          input: { collectionId: String(draft._id), shopId: String(shop._id) },
+        });
+      } finally {
+        closeSwagWorkflowPublish(row._id);
+      }
+      const existing = row.conversation.publishAttempt;
+      const reuseKey = existing && existing.collectionId === String(draft._id)
+        && existing.shopId === String(shop._id) && existing.manifestHash === manifestHash
+        ? existing.idempotencyKey
+        : `swag-pub-${randomBytes(16).toString('hex')}`;
+      row.conversation.publishAttempt = {
+        collectionId: String(draft._id),
+        shopId: String(shop._id),
+        manifestHash,
+        idempotencyKey: reuseKey,
+        confirmationId: preview.confirmationId,
+        status: 'prepared',
+        updatedAt: new Date(),
+      };
+      advanceSwagCard(row, 'confirmPublish', {
+        Collection: row.name,
+        Store: shop.name,
+        Products: String(draft.productRefs.length),
+      });
+      return { manifestHash, storeName: shop.name, productCount: draft.productRefs.length };
+    }
+    case 'cancelPublish': {
+      row.conversation.publishAttempt = undefined;
+      advanceSwagCard(row, 'publish', { Status: 'Returned to review' });
+      break;
+    }
+    case 'confirmPublish': {
+      const shop = await resolveShop(row.tenantId, { shopId: input.shopId });
+      if (String(row.destinationShopId || '') !== String(shop._id)) {
+        throw new ApiError(409, 'The destination store changed. Review the collection again before publishing.', 'CONFIRMATION_STALE');
+      }
+      const alreadyVerified = await verifyCollectionPublished(row.tenantId, row.collectionId, shop._id);
+      if (alreadyVerified.verified) {
+        row.status = 'published';
+        row.lastError = '';
+        if (row.conversation.publishAttempt) {
+          row.conversation.publishAttempt.status = 'published';
+          row.conversation.publishAttempt.result = alreadyVerified;
+          row.conversation.publishAttempt.updatedAt = new Date();
+        }
+        advanceSwagCard(row, 'published', {
+          Collection: alreadyVerified.collectionName,
+          Store: alreadyVerified.shopName,
+          Products: String(alreadyVerified.publishedProductCount),
+          Status: 'Published',
+        });
+        return alreadyVerified;
+      }
+      const draft = await managedDraft(row);
+      if (!draft.productRefs.length || draft.productRefs.some(ref => !refDesigned(ref))) {
+        throw new ApiError(422, 'Finish the mockups before publishing this collection.', 'DESIGN_REQUIRED');
+      }
+      const attempt = row.conversation.publishAttempt;
+      const currentHash = computePublishManifestHash(draft, shop);
+      if (!attempt || attempt.collectionId !== String(draft._id) || attempt.shopId !== String(shop._id)
+        || attempt.manifestHash !== currentHash || (input.manifestHash && input.manifestHash !== currentHash)) {
+        throw new ApiError(409, 'Collection details changed after review. Review the collection again before publishing.', 'CONFIRMATION_STALE');
+      }
+      attempt.status = 'publishing';
+      attempt.updatedAt = new Date();
+      openSwagWorkflowPublish(row._id);
+      try {
+        await executeCollectionPublish({
+          tenantId: row.tenantId,
+          actorUserId: row.userId,
+          input: { collectionId: String(draft._id), shopId: String(shop._id) },
+          confirmationId: attempt.confirmationId,
+          idempotencyKey: attempt.idempotencyKey,
+        });
+      } finally {
+        closeSwagWorkflowPublish(row._id);
+      }
+      const verified = await verifyCollectionPublished(row.tenantId, draft._id, shop._id);
+      if (!verified.verified) {
+        attempt.status = 'uncertain';
+        attempt.result = verified;
+        attempt.updatedAt = new Date();
+        throw new ApiError(409, 'ShelfMerch could not verify publication yet. Check status before retrying.', 'PUBLISH_VERIFICATION_REQUIRED');
+      }
+      row.status = 'published';
+      row.lastError = '';
+      attempt.status = 'published';
+      attempt.result = verified;
+      attempt.updatedAt = new Date();
+      advanceSwagCard(row, 'published', {
+        Collection: verified.collectionName,
+        Store: verified.shopName,
+        Products: String(verified.publishedProductCount),
+        Status: 'Published',
+      });
+      return verified;
+    }
+    case 'verifyPublish': {
+      const verified = await verifyCollectionPublished(row.tenantId, row.collectionId, row.destinationShopId);
+      if (!verified.verified) {
+        throw new ApiError(409, 'Publication is still not verified. Check the store or retry later.', 'PUBLISH_VERIFICATION_REQUIRED');
+      }
+      row.status = 'published';
+      row.lastError = '';
+      if (row.conversation.publishAttempt) {
+        row.conversation.publishAttempt.status = 'published';
+        row.conversation.publishAttempt.result = verified;
+        row.conversation.publishAttempt.updatedAt = new Date();
+      }
+      return verified;
     }
   }
 }
@@ -967,7 +1242,7 @@ export async function submitSwagConversationAction(ctx, { reference, cardId, rev
   const card = requireSwagCard(row, { cardId, revision }, action);
   const parsed = cardInputs[action].safeParse(input);
   if (!parsed.success) throw invalid();
-  await checkSwagResources(row, parsed.data);
+  await checkSwagResources(row, parsed.data, action);
   if (action === 'listProducts' && !row.conversation.operation) return actOnSwagPicker(row, action, parsed.data);
   const writes = writerActions.has(action);
   if (writes) await beginSwagOperation(row, action, parsed.data);
@@ -977,7 +1252,7 @@ export async function submitSwagConversationAction(ctx, { reference, cardId, rev
   try {
     result = await runSwagCardAction(row, action, parsed.data);
   } catch (error) {
-    if (writes && error?.status < 500 && !(action === 'confirmDraft' && uncertainDraftErrors.has(error.code))) {
+    if (writes && error?.status < 500 && !((action === 'confirmDraft' || action === 'confirmPublish') && uncertainDraftErrors.has(error.code))) {
       row.conversation.operation = undefined;
       await saveSwagCard(row);
     }

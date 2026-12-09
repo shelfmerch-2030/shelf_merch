@@ -1,0 +1,402 @@
+import { CATALOG_PRODUCT_CARD_MIME } from './catalogProductCard.js';
+import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
+
+export const SWAG_STORE_URI = 'ui://shelfmerch/swag-store-v1.html';
+export const SWAG_PUBLISH_REVIEW_URI = 'ui://shelfmerch/swag-publish-review-v1.html';
+export const SWAG_PUBLISH_CONFIRM_URI = 'ui://shelfmerch/swag-publish-confirm-v1.html';
+export const SWAG_PUBLISHED_URI = 'ui://shelfmerch/swag-published-v1.html';
+
+function startSwagPhase4Card(step) {
+  const by = id => document.getElementById(id);
+  const status = by('status');
+  const retry = by('retry');
+  const pending = new Map();
+  let current;
+  let ordinal = 0;
+  let busy = false;
+  let uncertain = false;
+  let sentReference = '';
+  let selectedShopId = '';
+
+  function notify(method, params) {
+    window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
+  }
+
+  function rpc(method, params) {
+    const id = ++ordinal;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error('ShelfMerch did not respond in time.'));
+      }, 30000);
+      pending.set(id, message => {
+        clearTimeout(timer);
+        pending.delete(id);
+        if (message.error) reject(new Error(message.error.message || 'Action failed.'));
+        else resolve(message.result);
+      });
+      window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+    });
+  }
+
+  async function action(name, input) {
+    const args = { reference: current.reference, cardId: current.card.id, action: name,
+      ...(name !== 'status' && name !== 'renewHandoff' && { revision: current.card.revision, input }),
+    };
+    const result = await rpc('tools/call', { name: 'collections_swag_card_action', arguments: args });
+    if (result?.isError || result?._meta?.swagError || result?.structuredContent?.success === false) {
+      const error = new Error(result?._meta?.swagError?.message || result?.structuredContent?.message || result?.content?.[0]?.text || 'Action failed.');
+      error.code = result?._meta?.swagError?.code || result?.structuredContent?.code;
+      throw error;
+    }
+    return result._meta.swagResult;
+  }
+
+  function renderSummary(summary) {
+    const box = by('summary');
+    box.replaceChildren();
+    const rows = Object.entries(summary || {});
+    box.hidden = !rows.length;
+    for (const [label, value] of rows) {
+      const term = document.createElement('dt');
+      const desc = document.createElement('dd');
+      term.textContent = label;
+      desc.textContent = value;
+      box.append(term, desc);
+    }
+  }
+
+  function renderStores() {
+    const list = by('stores');
+    if (!list) return;
+    list.replaceChildren();
+    const stores = current?.state?.stores || [];
+    if (!selectedShopId && current?.state?.shopId) selectedShopId = current.state.shopId;
+    if (!stores.length) {
+      const note = document.createElement('p');
+      note.className = 'sm-muted';
+      note.textContent = 'No eligible swag stores are available yet. Create a store in ShelfMerch, then return to this saved draft.';
+      list.append(note);
+      return;
+    }
+    for (const store of stores) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'store-option';
+      btn.dataset.shopId = store.id;
+      btn.setAttribute('aria-pressed', String(selectedShopId === store.id));
+      const title = document.createElement('strong');
+      title.textContent = store.name || 'Unnamed store';
+      const meta = document.createElement('span');
+      meta.className = 'sm-muted';
+      meta.textContent = store.status || 'active';
+      btn.append(title, meta);
+      btn.addEventListener('click', () => {
+        if (busy || current?.card.completed) return;
+        selectedShopId = store.id;
+        renderStores();
+        renderControls();
+      });
+      list.append(btn);
+    }
+  }
+
+  function renderProducts() {
+    const grid = by('products');
+    if (!grid) return;
+    grid.replaceChildren();
+    for (const item of current?.state?.products || []) {
+      const card = document.createElement('article');
+      card.className = 'product';
+      if (item.mockupUrl || item.imageUrl) {
+        const img = document.createElement('img');
+        img.src = item.mockupUrl || item.imageUrl;
+        img.alt = item.name || 'Collection product';
+        card.append(img);
+      }
+      const name = document.createElement('h3');
+      name.textContent = item.name || 'Product';
+      const badge = document.createElement('p');
+      badge.className = 'badge';
+      badge.dataset.state = item.mockupStatus || (item.designed ? 'completed' : 'missing');
+      badge.textContent = item.designed ? 'Mockup ready' : item.mockupStatus === 'failed' ? 'Mockup failed' : 'Mockup missing';
+      card.append(name, badge);
+      grid.append(card);
+    }
+  }
+
+  function renderDetails() {
+    const details = by('details');
+    if (!details) return;
+    details.replaceChildren();
+    const review = current?.state?.publishReview;
+    const receipt = current?.state?.publishReceipt;
+    const rows = [];
+    if (step === 'publish' && review) {
+      rows.push(['Collection', review.collectionName], ['Destination store', review.storeName],
+        ['Products', String(review.totalProducts)], ['Status', review.collectionStatus]);
+      if (review.warnings?.length) rows.push(['Warnings', review.warnings.join(' ')]);
+    } else if (step === 'confirmPublish' && review) {
+      rows.push(['Collection', review.collectionName], ['Destination store', review.storeName],
+        ['Products', String(review.totalProducts)]);
+    } else if (step === 'published' && receipt) {
+      rows.push(['Collection', receipt.collectionName || current?.state?.name || ''],
+        ['Destination store', receipt.shopName || ''],
+        ['Published products', String(receipt.publishedProductCount ?? 0)],
+        ['Status', receipt.verified ? 'Published' : 'Verification needed']);
+      if (receipt.storeUrl && receipt.verified) rows.push(['Store link', receipt.storeUrl]);
+    }
+    details.hidden = !rows.length;
+    for (const [label, value] of rows) {
+      const term = document.createElement('dt');
+      const desc = document.createElement('dd');
+      term.textContent = label;
+      desc.textContent = value;
+      details.append(term, desc);
+    }
+  }
+
+  function renderControls() {
+    const primary = by('primary');
+    const secondary = by('secondary');
+    const complete = Boolean(current?.card.completed);
+    const panel = by('panel');
+    if (panel) panel.hidden = complete && step !== 'published';
+    retry.hidden = !(complete && current?.nextCard && (!sentReference || current.nextCard.reference !== sentReference));
+    retry.disabled = busy;
+    if (primary) {
+      if (step === 'store') {
+        primary.hidden = complete;
+        primary.disabled = busy || uncertain || !selectedShopId || !current?.card.allowedActions?.includes('selectStore');
+        primary.textContent = 'Continue to final review';
+      } else if (step === 'publish') {
+        const ready = Boolean(current?.state?.publishReview?.readyToPublish);
+        primary.hidden = complete;
+        primary.disabled = busy || uncertain || !ready || !current?.card.allowedActions?.includes('reviewPublish');
+        primary.textContent = 'Continue to publish confirmation';
+      } else if (step === 'confirmPublish') {
+        const stale = Boolean(current?.state?.publishReview?.confirmationStale);
+        primary.hidden = complete;
+        primary.disabled = busy || uncertain || stale || !current?.card.allowedActions?.includes('confirmPublish');
+        primary.textContent = 'Confirm & Publish';
+      } else if (step === 'published') {
+        const verified = Boolean(current?.state?.publishReceipt?.verified);
+        primary.hidden = verified;
+        primary.disabled = busy || !current?.card.allowedActions?.includes('verifyPublish');
+        primary.textContent = 'Verify publication';
+      }
+    }
+    if (secondary) {
+      secondary.hidden = complete || step !== 'confirmPublish';
+      secondary.disabled = busy || !current?.card.allowedActions?.includes('cancelPublish');
+    }
+  }
+
+  async function followUp() {
+    const next = current.nextCard;
+    const allowed = step === 'store' ? ['publish']
+      : step === 'publish' ? ['confirmPublish']
+      : step === 'confirmPublish' ? ['published', 'publish']
+      : [];
+    if (!next || !allowed.includes(next.step) || (next.reference === sentReference && sentReference)) return;
+    if (!next.reference) throw new Error('The next step needs a fresh link. Select Open next step.');
+    const prompt = next.step === 'publish' ? 'Review my swag collection before publishing.'
+      : next.step === 'confirmPublish' ? 'Continue to publication confirmation.'
+      : 'Show my published collection.';
+    await rpc('ui/update-model-context', {
+      structuredContent: { swagCollection: { reference: current.reference, cardReference: next.reference, step: next.step } },
+    });
+    const bridge = window.openai;
+    const sent = bridge && typeof bridge.sendFollowUpMessage === 'function'
+      ? await bridge.sendFollowUpMessage({ prompt })
+      : await rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] });
+    if (sent?.isError) throw new Error('Could not open the next step.');
+    sentReference = next.reference;
+    bridge?.setWidgetState?.({ swagHandoff: next.reference });
+    status.textContent = 'Next step requested.';
+  }
+
+  async function handoff() {
+    try { await followUp(); }
+    catch { status.textContent = 'This step is saved. Select Open next step to try again.'; }
+  }
+
+  function show(state, initialize = false) {
+    current = state;
+    const review = state.state?.publishReview;
+    const receipt = state.state?.publishReceipt;
+    if (step === 'confirmPublish' && !state.card.completed && review) {
+      by('title').textContent = `Publish ${review.collectionName} to ${review.storeName}?`;
+    } else if (step === 'published') {
+      by('title').textContent = receipt?.verified ? 'Collection published' : 'Publication verification needed';
+    } else if (state.card.completed) {
+      by('title').textContent = step === 'store' ? 'Store selected' : step === 'publish' ? 'Collection reviewed' : 'Publication confirmed';
+    }
+    by('collection').textContent = state.state?.name ? `Collection: ${state.state.name}` : '';
+    renderStores();
+    renderProducts();
+    renderDetails();
+    renderSummary(state.card.completed ? state.card.summary : {});
+    if (initialize && state.card.completed && state.nextCard) {
+      status.textContent = 'This step is saved. Select Open next step if the next card did not open.';
+    }
+    renderControls();
+  }
+
+  by('primary')?.addEventListener('click', async () => {
+    if (busy || !current) return;
+    busy = true;
+    uncertain = false;
+    renderControls();
+    status.textContent = step === 'confirmPublish' ? 'Publishing…' : 'Saving…';
+    try {
+      const collectionId = current.state.collectionId;
+      let saved;
+      if (step === 'store') {
+        saved = await action('selectStore', { collectionId, shopId: selectedShopId });
+      } else if (step === 'publish') {
+        saved = await action('reviewPublish', { collectionId, shopId: current.state.shopId });
+      } else if (step === 'confirmPublish') {
+        saved = await action('confirmPublish', {
+          collectionId,
+          shopId: current.state.shopId,
+          ...(current.state.publishReview?.manifestHash && { manifestHash: current.state.publishReview.manifestHash }),
+        });
+      } else {
+        saved = await action('verifyPublish', { collectionId });
+      }
+      show(saved);
+      status.textContent = saved.state.lastError || '';
+      if (saved.card.completed) await handoff();
+    } catch (error) {
+      status.textContent = error.message;
+      try { show(await action('status')); }
+      catch { uncertain = true; }
+    } finally {
+      busy = false;
+      renderControls();
+    }
+  });
+
+  by('secondary')?.addEventListener('click', async () => {
+    if (busy || !current || step !== 'confirmPublish') return;
+    busy = true;
+    renderControls();
+    status.textContent = 'Returning to review…';
+    try {
+      const saved = await action('cancelPublish', { collectionId: current.state.collectionId });
+      show(saved);
+      if (saved.card.completed) await handoff();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      busy = false;
+      renderControls();
+    }
+  });
+
+  retry.addEventListener('click', async () => {
+    if (busy || !current) return;
+    busy = true;
+    renderControls();
+    status.textContent = 'Opening the next step…';
+    try {
+      show(await action('renewHandoff'));
+      await followUp();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      busy = false;
+      renderControls();
+    }
+  });
+
+  async function boot(payload) {
+    const initial = payload?._meta?.swag || payload?.swag;
+    if (!initial || current) return;
+    const cached = window.openai?.widgetState?.swagHandoff;
+    if (typeof cached === 'string') sentReference = cached;
+    show(initial, true);
+    busy = true;
+    renderControls();
+    try { show(await action('status'), true); }
+    catch { uncertain = true; status.textContent = 'Check the saved step before continuing.'; }
+    finally { busy = false; renderControls(); }
+  }
+
+  function theme(context) {
+    const value = context?.theme || window.openai?.theme;
+    if (value === 'light' || value === 'dark') document.documentElement.dataset.theme = value;
+  }
+
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || event.data?.jsonrpc !== '2.0') return;
+    const { id, method, params } = event.data;
+    if (pending.has(id)) pending.get(id)(event.data);
+    else if (method === 'ui/notifications/tool-result') void boot(params);
+    else if (method === 'ui/notifications/host-context-changed') theme(params);
+  });
+  window.addEventListener('openai:set_globals', event => void boot(event.detail?.globals?.toolResponseMetadata));
+  rpc('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'shelfmerch-swag-' + step, version: '1.0.0' }, appCapabilities: {} })
+    .then(result => { theme(result?.hostContext); notify('ui/notifications/initialized'); }).catch(() => {});
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => notify('ui/notifications/size-changed', {
+    height: Math.ceil(document.body.getBoundingClientRect().height), width: document.documentElement.clientWidth,
+  })).observe(document.body);
+  theme();
+  void boot(window.openai?.toolResponseMetadata);
+}
+
+export function swagPhase4AppHtml(step) {
+  const titles = {
+    store: 'Select destination store',
+    publish: 'Final collection review',
+    confirmPublish: 'Confirm publication',
+    published: 'Collection published',
+  };
+  const body = step === 'store'
+    ? '<div id="stores" class="stores"></div>'
+    : step === 'publish'
+      ? '<dl id="details" class="sm-rows sm-section" hidden></dl><div id="products"></div>'
+      : '<dl id="details" class="sm-rows sm-section" hidden></dl>';
+  const actions = step === 'confirmPublish'
+    ? '<div class="actions"><button id="primary" class="sm-primary" type="button" disabled>Confirm &amp; Publish</button><button id="secondary" type="button">Go Back</button></div>'
+    : '<button id="primary" class="sm-primary" type="button" disabled>Continue</button>';
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>${mcpCardStyles}
+.sm-card{display:grid;gap:14px} [hidden]{display:none!important} p{margin:0}
+#panel{display:grid;gap:12px} .stores{display:grid;gap:8px}
+.store-option{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--sm-border);border-radius:10px;background:var(--sm-field);color:var(--sm-text);text-align:left;cursor:pointer}
+.store-option[aria-pressed=true]{border-color:var(--sm-accent);box-shadow:0 0 0 1px var(--sm-accent)}
+#products{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+.product{display:grid;gap:8px;padding:10px;border:1px solid var(--sm-border);border-radius:12px;background:var(--sm-field)}
+.product h3{margin:0;font-size:14px;font-weight:650} .product img{width:100%;height:120px;object-fit:contain;border-radius:8px;background:light-dark(#fff,#0b0b0b)}
+.badge{margin:0;font-size:12px;font-weight:650} .badge[data-state=completed]{color:var(--sm-success)} .badge[data-state=missing],.badge[data-state=failed]{color:light-dark(#a12626,#ffada7)}
+.actions{display:flex;gap:8px;flex-wrap:wrap} #secondary,#retry{border:1px solid var(--sm-border);background:var(--sm-field);color:var(--sm-text);border-radius:999px;padding:6px 14px;cursor:pointer}
+#status:empty{display:none}
+</style></head><body class="sm-widget"><main class="sm-card">
+<h1 id="title" class="sm-title">${titles[step]}</h1>
+<p id="collection" class="sm-muted"></p>
+<div id="panel" hidden>${body}${actions}</div>
+<dl id="summary" class="sm-rows sm-section" hidden></dl>
+<p id="status" class="sm-muted" role="status"></p>
+<button id="retry" type="button" hidden>Open next step</button>
+</main><script>${mcpCardTypographyScript}(${startSwagPhase4Card.toString()})(${JSON.stringify(step)});</script></body></html>`;
+}
+
+export function readSwagPhase4App(uri = SWAG_STORE_URI) {
+  const step = uri === SWAG_PUBLISH_REVIEW_URI ? 'publish'
+    : uri === SWAG_PUBLISH_CONFIRM_URI ? 'confirmPublish'
+    : uri === SWAG_PUBLISHED_URI ? 'published'
+    : 'store';
+  return {
+    contents: [{
+      uri,
+      mimeType: CATALOG_PRODUCT_CARD_MIME,
+      text: swagPhase4AppHtml(step),
+      _meta: {
+        ui: { prefersBorder: false },
+        'openai/ui': { availableDisplayModes: ['inline'], preferredDisplayMode: 'inline' },
+      },
+    }],
+  };
+}

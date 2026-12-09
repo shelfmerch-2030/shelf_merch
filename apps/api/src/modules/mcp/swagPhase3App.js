@@ -149,11 +149,12 @@ function startSwagPhase3Card(step) {
     const next = current.nextCard;
     const allowed = step === 'artwork' ? ['customize']
       : step === 'customize' ? ['review', 'artwork']
-      : [];
+      : ['store'];
     if (!next || !allowed.includes(next.step) || (next.reference === sentReference && sentReference)) return;
     if (!next.reference) throw new Error('The next step needs a fresh link. Select Open next step.');
     const prompt = next.step === 'customize' ? 'Continue to artwork customization.'
       : next.step === 'review' ? 'Review my saved product mockups.'
+      : next.step === 'store' ? 'Continue to store selection.'
       : next.step === 'artwork' ? 'Continue to artwork upload.'
       : 'Continue my swag collection.';
     const context = await rpc('ui/update-model-context', { structuredContent: { swagCollection: {
@@ -171,10 +172,6 @@ function startSwagPhase3Card(step) {
   }
 
   async function handoff() {
-    if (step === 'review') {
-      status.textContent = 'Mockups confirmed. You can stop here with this unpublished draft.';
-      return;
-    }
     try { await followUp(); }
     catch { status.textContent = 'This step is saved. Select Open next step to try again.'; }
   }
