@@ -142,9 +142,9 @@ export function startUpload(config, embedded) {
     submit.textContent = verifying ? 'Verifying…' : uploading ? 'Uploading…' : retry && !ticketClosed ? 'Try again' : config.button;
     submit.classList.toggle('is-busy', verifying || uploading);
     fallback.hidden = !fallbackAvailable || ready || active || ticketClosed || (canChoose() && !retry);
-    next.hidden = config.manualVerification
+    next.hidden = Boolean(embedded?.onVerified) || (config.manualVerification
       ? !ready || ticketClosed || continued || Boolean(topupStep)
-      : !ready || continued || continuing;
+      : !ready || continued || continuing);
     next.disabled = active || continuing;
     if (config.manualVerification) next.textContent = continuing ? 'Verifying…' : 'Verify upload and continue';
   }
@@ -357,6 +357,10 @@ export function startUpload(config, embedded) {
     if (config.documentTypes?.includes(docType)) verifiedDocType = docType;
     const expiresAt = Date.parse(result.structuredContent.expiresAt);
     if (Number.isFinite(expiresAt)) ticketExpiry = expiresAt;
+    if (embedded?.onVerified) {
+      embedded.onVerified();
+      return;
+    }
     if (config.manualVerification || embedded?.deferContinue) return;
     publishUploadContext();
     void continueInChat();
@@ -895,7 +899,9 @@ export function startUpload(config, embedded) {
   publish.addEventListener('click', () => {
     if (!publish.hidden && confirmShopId) void submitSwag({ confirmPublish: true, confirmShopId });
   });
-  next.addEventListener('click', () => void (config.manualVerification ? verifyAndContinue() : continueInChat()));
+  if (!embedded?.onVerified) {
+    next.addEventListener('click', () => void (config.manualVerification ? verifyAndContinue() : continueInChat()));
+  }
   purchaseOrder?.addEventListener('click', () => void startPurchaseOrder());
   onlinePayment?.addEventListener('click', event => {
     if (active || !choosingMethod) {

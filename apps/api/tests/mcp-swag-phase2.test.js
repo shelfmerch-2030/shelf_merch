@@ -207,6 +207,9 @@ describe('conversational swag collection cards', () => {
     expect((await tool(PICKER, request)).isError).toBe(true);
     const picker = await mount(SWAG_PICKER_URI, openedPicker);
     await waitFor(() => picker.by('list').querySelectorAll('.product-row').length === 2);
+    expect(picker.by('artwork')).toBeNull();
+    expect(picker.by('continue-artwork')).toBeNull();
+    expect(picker.win.document.querySelector('[data-upload]')).toBeNull();
     expect(picker.by('list').textContent).toContain('Desk Mug');
     expect(picker.by('list').textContent).not.toContain('Canvas Bag');
     expect(picker.by('name').readOnly).toBe(true);
@@ -230,9 +233,14 @@ describe('conversational swag collection cards', () => {
     expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'ready' })).toBe(0);
     await waitFor(() => reopened.messages.includes('Continue to artwork upload.'));
     expect(reopened.contexts.at(-1)).toMatchObject({ step: 'artwork' });
+    const { reference, cardReference } = reopened.contexts.at(-1);
+    const artwork = await tool('collections_open_swag_artwork', { reference, cardReference });
+    expect(artwork._meta.swag.card.step).toBe('artwork');
+    expect(artwork._meta.swag.state.collectionId).toBeTruthy();
     const completedPicker = await mount(SWAG_PICKER_URI, openedPicker);
     await waitFor(() => completedPicker.by('picker').classList.contains('swag-completed'));
     expect(completedPicker.by('confirm').hidden).toBe(true);
+    expect(completedPicker.by('artwork')).toBeNull();
   });
 
   it('keeps a completed card locked and retries a failed handoff without repeating the save', async () => {

@@ -9,6 +9,7 @@ import * as swagRenderer from '../src/modules/copilot/swagRenderer.service.js';
 import { McpShopAssetTicket } from '../src/modules/mcp/mcpShopAssetTicket.model.js';
 import { McpSwagWorkflow } from '../src/modules/mcp/mcpSwagWorkflow.model.js';
 import { SWAG_PICKER_URI } from '../src/modules/mcp/collectionPickerApp.js';
+import * as chatFileUpload from '../src/modules/mcp/chatFileUpload.js';
 import { registerSwagConversationTools } from '../src/modules/mcp/swagConversationTools.js';
 import { SWAG_ARTWORK_URI, SWAG_CUSTOMIZE_URI, SWAG_REVIEW_URI } from '../src/modules/mcp/swagPhase3App.js';
 import { prepareCollectionPublish } from '../src/modules/mcp/shopsCollectionWrite.js';
@@ -75,7 +76,7 @@ async function waitFor(match) {
   throw new Error('The card did not reach its expected state.');
 }
 
-async function mount(uri, toolResult, { failHandoff = false, alias = true } = {}) {
+async function mount(uri, toolResult, { failHandoff = false, alias = true, uploadBridge, failVerification = false } = {}) {
   const win = new Window({ url: 'https://chatgpt.com/swag' });
   windows.push(win);
   const messages = [];
@@ -98,7 +99,10 @@ async function mount(uri, toolResult, { failHandoff = false, alias = true } = {}
         if (data.method === 'tools/call') {
           const args = data.params.arguments;
           calls.push({ name: data.params.name, args });
-          result = await tool(data.params.name, args);
+          if (args.action === 'verifyArtwork' && failVerification) {
+            failVerification = false;
+            result = { isError: true, content: [{ type: 'text', text: 'Try verifying again.' }] };
+          } else result = await tool(data.params.name, args);
         }
         if (data.method === 'ui/initialize') result = { hostContext: { theme: 'dark' } };
         if (data.method === 'ui/update-model-context') contexts.push(data.params.structuredContent.swagCollection);
@@ -111,6 +115,7 @@ async function mount(uri, toolResult, { failHandoff = false, alias = true } = {}
   };
   Object.defineProperty(win, 'parent', { configurable: true, value: host });
   win.openai = {
+    ...uploadBridge,
     toolResponseMetadata: toolResult._meta,
     setWidgetState: state => { win.openai.widgetState = state; },
     ...(alias && { sendFollowUpMessage: async ({ prompt }) => send(prompt) }),
@@ -188,6 +193,52 @@ describe('conversational swag Phase 3 artwork and mockups', () => {
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(1);
   });
 
+  it('mounts the actual upload widget and recovers upload and verification failures without repeating a save', async () => {
+    const staged = await stagedDraft('Artwork card retry');
+    const saved = await action(staged, 'confirmDraft', { ticketId: staged.state.pickerTicketId });
+    const opened = await tool(ARTWORK, nextArgs(saved));
+    const file = { fileName: 'logo.png', mimeType: 'image/png', fileId: 'test-artwork' };
+    const image = dpi => ({ buffer: png(8, 8, [20, 40, 70, 255], dpi), originalname: file.fileName, mimetype: file.mimeType });
+    const download = vi.spyOn(chatFileUpload, 'downloadChatFile')
+      .mockResolvedValueOnce(image(72)).mockResolvedValueOnce(image(600));
+    try {
+      const widget = await mount(SWAG_ARTWORK_URI, opened, { failVerification: true, uploadBridge: {
+        selectFiles: async () => [file],
+        getFileDownloadUrl: async () => ({ downloadUrl: 'https://files.oaiusercontent.com/artwork' }),
+      } });
+      const control = name => widget.by('upload').querySelector(`[data-upload="${name}"]`);
+      await waitFor(() => !widget.by('upload').hidden && !control('choose').hidden);
+      control('choose').click();
+      await waitFor(() => !control('submit').disabled);
+      expect(control('filename').textContent).toBe('logo.png');
+      control('submit').click();
+      await waitFor(() => control('status').textContent.includes('300 DPI') && !control('submit').disabled);
+      expect(control('fallback').hidden).toBe(true);
+      expect(widget.messages).toEqual([]);
+      control('submit').click();
+      await waitFor(() => widget.by('status').textContent === 'Try verifying again.');
+      expect(control('next').hidden).toBe(true);
+      widget.by('retry').click();
+      await waitFor(() => widget.messages.length === 1);
+      expect(widget.messages).toEqual(['Continue to artwork customization.']);
+      expect(widget.by('panel').hidden).toBe(true);
+      expect(widget.calls.filter(call => call.name === STORE)).toHaveLength(2);
+      expect(download).toHaveBeenCalledTimes(2);
+      const artworkTicketId = widget.calls.find(call => call.name === STORE).args.ticketId;
+      const collectionId = saved.state.collectionId;
+      expect(await McpShopAssetTicket.countDocuments({ tenantId: tenant._id, userId: user.user._id,
+        draftCollectionId: collectionId, ticketId: artworkTicketId, status: 'ready' })).toBe(1);
+      const { reference, cardReference } = widget.contexts.at(-1);
+      const customize = await tool(CUSTOMIZE, { reference, cardReference });
+      expect(customize._meta.swag.state.artworkTicketId).toBe(artworkTicketId);
+      expect(widget.calls.some(call => call.args.action === 'applyArtwork')).toBe(false);
+      const draft = await Collection.findOne({ tenantId: tenant._id, _id: collectionId });
+      expect(draft).toMatchObject({ status: 'draft', shopId: null });
+    } finally {
+      download.mockRestore();
+    }
+  });
+
   it('binds the exact draft and artwork ticket, rejecting foreign tickets and publish bypasses', async () => {
     const staged = await stagedDraft('Bound artwork');
     const artwork = await claim(await action(staged, 'confirmDraft', { ticketId: staged.state.pickerTicketId }));
@@ -235,6 +286,8 @@ describe('conversational swag Phase 3 artwork and mockups', () => {
       expect(openedCustomize.structuredContent.reply).toMatch(/artwork|mockup/i);
       const customize = openedCustomize._meta.swag;
       const designed = await action(customize, 'applyArtwork', input);
+      await expect(action(customize, 'applyArtwork', input)).rejects.toMatchObject({ code: 'STALE_CARD' });
+      expect(render).toHaveBeenCalledTimes(1);
       expect(designed.state.lastError).toBe('');
       expect(designed.nextCard.step).toBe('review');
       const openedReview = await tool(REVIEW, nextArgs(designed));

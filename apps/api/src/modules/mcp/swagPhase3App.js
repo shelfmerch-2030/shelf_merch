@@ -11,7 +11,7 @@ export const SWAG_REVIEW_URI = 'ui://shelfmerch/swag-review-v1.html';
 
 const STORE_TOOL = 'collections_swag_store_artwork';
 
-function startSwagPhase3Card(step) {
+function startSwagPhase3Card(step, uploadConfig, mountUpload) {
   const by = id => document.getElementById(id);
   const status = by('status');
   const retry = by('retry');
@@ -213,56 +213,45 @@ function startSwagPhase3Card(step) {
       }
       const root = by('upload');
       root.hidden = false;
-      startUpload({
-        ...uploadWidgetConfig({ ...CHAT_UPLOADS.artwork, tool: STORE_TOOL, statusTool: 'products_get_artwork_upload',
-          next: 'Stay on this card. ShelfMerch verifies the upload and continues automatically.' }),
-        title: CHAT_UPLOADS.artwork.title,
-        hint: CHAT_UPLOADS.artwork.hint,
-        successTitle: 'Artwork uploaded',
-      }, {
+      mountUpload(uploadConfig, {
         root,
-        deferContinue: true,
+        onVerified: () => void finishArtworkUpload(),
         result: {
           structuredContent: { ticketId: upload.ticketId, expiresAt: upload.expiresAt, status: upload.status || 'pending' },
           _meta: { upload: {
             ticketId: upload.ticketId,
             expiresAt: upload.expiresAt,
-            fallbackUrl: upload.uploadPageUrl,
-            kind: STORE_TOOL,
+            kind: uploadConfig.tool,
           } },
         },
         request: (method, params, timeoutMs = 45_000) => rpc(method, params, timeoutMs),
       });
-      const finish = async () => {
-        if (busy || current.card.completed) return;
-        busy = true;
-        renderControls();
-        try {
-          const verified = await action('verifyArtwork', {
-            collectionId: current.state.collectionId, artworkTicketId: current.state.artworkTicketId,
-          });
-          show(verified);
-          status.textContent = '';
-          if (verified.card.completed) await handoff();
-        } catch (error) {
-          status.textContent = error.message;
-        } finally {
-          busy = false;
-          renderControls();
-        }
-      };
-      const observer = new MutationObserver(() => {
-        if (root.classList.contains('has-upload')) {
-          observer.disconnect();
-          void finish();
-        }
-      });
-      observer.observe(root, { attributes: true, attributeFilter: ['class'] });
-      status.textContent = '';
+      status.textContent = root.querySelector('[data-upload="choose"]').hidden
+        ? 'File uploads are unavailable in this ChatGPT session. Reopen this card in a session that supports file uploads.' : '';
     } catch (error) {
       uploadStarted = false;
       status.textContent = error.message;
       uncertain = true;
+      renderControls();
+    }
+  }
+
+  async function finishArtworkUpload() {
+    if (busy || current.card.completed) return;
+    busy = true;
+    renderControls();
+    try {
+      const verified = await action('verifyArtwork', {
+        collectionId: current.state.collectionId, artworkTicketId: current.state.artworkTicketId,
+      });
+      show(verified);
+      status.textContent = '';
+      if (verified.card.completed) await handoff();
+    } catch (error) {
+      uncertain = true;
+      status.textContent = error.message;
+    } finally {
+      busy = false;
       renderControls();
     }
   }
@@ -380,6 +369,9 @@ export function swagPhase3AppHtml(step) {
   ${uploadWidgetControls({ ...CHAT_UPLOADS.artwork, successTitle: 'Artwork uploaded' }, 'data-upload')}
 </section>`
     : '';
+  const uploadArgs = step === 'artwork' ? `, ${JSON.stringify(uploadWidgetConfig({
+    ...CHAT_UPLOADS.artwork, tool: STORE_TOOL, statusTool: 'products_get_artwork_upload',
+  }))}, (${startUpload.toString()})` : '';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${mcpCardStyles}
 ${uploadCardStyles}
@@ -398,7 +390,7 @@ ${step === 'artwork' ? '' : '<button id="primary" class="sm-primary" type="butto
 <dl id="summary" class="sm-rows sm-section" hidden></dl>
 <p id="status" class="sm-muted" role="status"></p>
 <button id="retry" type="button" hidden>Open next step</button>
-</main><script>${mcpCardTypographyScript}(${startSwagPhase3Card.toString()})(${JSON.stringify(step)});</script></body></html>`;
+</main><script>${mcpCardTypographyScript}(${startSwagPhase3Card.toString()})(${JSON.stringify(step)}${uploadArgs});</script></body></html>`;
 }
 
 export function readSwagPhase3App(uri = SWAG_ARTWORK_URI) {

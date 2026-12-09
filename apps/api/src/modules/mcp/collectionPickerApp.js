@@ -833,7 +833,7 @@ function startCollectionProductPicker() {
     persist();
   });
   document.getElementById('confirm').addEventListener('click', () => confirmDraft());
-  document.getElementById('continue-artwork').addEventListener('click', () => void openArtwork());
+  if (!SWAG_MODE) document.getElementById('continue-artwork').addEventListener('click', () => void openArtwork());
   document.getElementById('name').addEventListener('input', () => {
     paint(true);
     persist();
@@ -877,11 +877,10 @@ export function collectionPickerAppHtml(swag = false) {
   const script = [
     officialCatalogImageUrl.toString(),
     rupeeLabel.toString(),
-    startUpload.toString(),
-    'const ARTWORK_UPLOAD = ' + JSON.stringify({
+    ...(!swag ? [startUpload.toString(), 'const ARTWORK_UPLOAD = ' + JSON.stringify({
       ...uploadWidgetConfig(CHAT_UPLOADS.artwork),
       next: 'Resume the saved swag collection. Check collections_get_swag_workflow, use this verified artwork ticket, then continue to apply it to all selected products and show their saved mockups for review. Do not publish.',
-    }) + ';',
+    }) + ';'] : []),
     'const SWAG_MODE = ' + JSON.stringify(swag) + ';',
     PICKER_APP_SOURCE,
     'startCollectionProductPicker();',
@@ -965,6 +964,7 @@ export function collectionPickerAppHtml(swag = false) {
     .product-row .product-description { display: none; }
   }
   #artwork.upload-card { padding: 0; }
+  #artwork[hidden] { display: none; }
   #search-form { display: flex; gap: 8px; }
   #search-form[hidden] { display: none; }
   .swag-completed { height: auto; }
@@ -986,16 +986,16 @@ export function collectionPickerAppHtml(swag = false) {
   <div id="list" role="region" aria-label="Products" tabindex="0"></div>
   <div id="review" hidden></div>
   <p id="done" hidden></p>
-  <section id="artwork" class="upload-card" aria-labelledby="artwork-title" hidden>
+  ${swag ? '' : `<section id="artwork" class="upload-card" aria-labelledby="artwork-title" hidden>
     ${uploadWidgetHeader(CHAT_UPLOADS.artwork, 'h2', 'artwork-title')}
     ${uploadWidgetControls(CHAT_UPLOADS.artwork, 'data-upload')}
-  </section>
+  </section>`}
   <p id="status" aria-live="polite"></p>
   <div class="actions">
     <button id="review-button" class="sm-primary" type="button" disabled>Review selection</button>
     <button id="back" type="button" hidden>Back</button>
     <button id="confirm" class="sm-primary" type="button" hidden>Confirm and save draft</button>
-    <button id="continue-artwork" type="button" hidden>Continue to artwork</button>
+    ${swag ? '' : '<button id="continue-artwork" type="button" hidden>Continue to artwork</button>'}
     <button id="fallback" type="button" hidden>Open in browser</button>
     ${swag ? '<button id="recover-swag" type="button" hidden>Check status</button>' : ''}
   </div>
