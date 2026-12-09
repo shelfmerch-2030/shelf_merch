@@ -7,8 +7,9 @@ import { Category } from '../src/modules/catalog/category.model.js';
 import { Collection } from '../src/modules/collections/collection.model.js';
 import { McpCollectionPickerTicket } from '../src/modules/mcp/mcpCollectionPickerTicket.model.js';
 import { McpSwagWorkflow } from '../src/modules/mcp/mcpSwagWorkflow.model.js';
-import { SWAG_PICKER_URI } from '../src/modules/mcp/collectionPickerApp.js';
+import { PREVIOUS_SWAG_PICKER_URI, SWAG_PICKER_URI } from '../src/modules/mcp/collectionPickerApp.js';
 import { registerSwagConversationTools } from '../src/modules/mcp/swagConversationTools.js';
+import { PREVIOUS_SWAG_ARTWORK_URI, SWAG_ARTWORK_URI } from '../src/modules/mcp/swagPhase3App.js';
 import { SWAG_CATEGORIES_URI, SWAG_SETUP_URI } from '../src/modules/mcp/swagSetupApp.js';
 import { continueSwagWorkflowForCaller, getSwagWorkflowForCaller } from '../src/modules/mcp/swagWorkflow.js';
 import { makeTenant, makeUser } from './helpers.js';
@@ -132,6 +133,20 @@ beforeEach(async () => {
 });
 
 describe('conversational swag collection cards', () => {
+  it('advertises fresh picker and artwork resources and serves corrected markup at the previous URLs', async () => {
+    expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-products-v3.html');
+    expect(tools.get('collections_open_swag_artwork').spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-artwork-v2.html');
+    for (const uri of [SWAG_PICKER_URI, PREVIOUS_SWAG_PICKER_URI]) {
+      const { contents: [card] } = await resources.get(uri).read();
+      expect(card.text).toContain('const SWAG_MODE = true;');
+      expect(card.text).not.toContain('data-upload=');
+    }
+    for (const uri of [SWAG_ARTWORK_URI, PREVIOUS_SWAG_ARTWORK_URI]) {
+      const { contents: [card] } = await resources.get(uri).read();
+      expect(card.text).toContain('data-upload="choose"');
+    }
+  });
+
   it('advertises the new templates over /mcp, retains the legacy tool, and requests the existing publish scope', async () => {
     function rpc(method, params = {}) {
       const call = request(app).post('/mcp').set('Authorization', 'Bearer ' + token)
@@ -226,6 +241,10 @@ describe('conversational swag collection cards', () => {
     expect(await McpCollectionPickerTicket.countDocuments({ tenantId: tenant._id })).toBe(1);
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
     reopened.by('review-button').click();
+    expect(reopened.by('review').hidden).toBe(false);
+    expect(reopened.by('confirm').hidden).toBe(false);
+    expect(reopened.win.document.querySelector('[data-upload]')).toBeNull();
+    expect(reopened.messages).toEqual([]);
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
     reopened.by('confirm').click();
     await waitFor(() => reopened.by('done').textContent.includes('Starter kit'));

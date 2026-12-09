@@ -5,7 +5,8 @@ import {
 } from './chatFileUploadApp.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const SWAG_ARTWORK_URI = 'ui://shelfmerch/swag-artwork-v1.html';
+export const SWAG_ARTWORK_URI = 'ui://shelfmerch/swag-artwork-v2.html';
+export const PREVIOUS_SWAG_ARTWORK_URI = 'ui://shelfmerch/swag-artwork-v1.html';
 export const SWAG_CUSTOMIZE_URI = 'ui://shelfmerch/swag-customize-v1.html';
 export const SWAG_REVIEW_URI = 'ui://shelfmerch/swag-review-v1.html';
 

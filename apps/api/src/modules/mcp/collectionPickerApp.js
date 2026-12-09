@@ -4,7 +4,8 @@ import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadWidgetHead
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v10.html';
-export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v2.html';
+export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v3.html';
+export const PREVIOUS_SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v2.html';
 export const COLLECTION_PICKER_LEGACY_URIS = [
   'ui://shelfmerch/collection-product-picker-v1.html',
   'ui://shelfmerch/collection-product-picker-v2.html',
@@ -1011,7 +1012,7 @@ export function readCollectionPickerApp(uri = COLLECTION_PICKER_APP_URI) {
       {
         uri,
         mimeType: COLLECTION_PICKER_APP_MIME,
-        text: collectionPickerAppHtml(uri === SWAG_PICKER_URI),
+        text: collectionPickerAppHtml(uri === SWAG_PICKER_URI || uri === PREVIOUS_SWAG_PICKER_URI),
         _meta: collectionPickerAppResourceMeta(),
       },
     ],
