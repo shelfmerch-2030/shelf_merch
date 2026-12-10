@@ -95,11 +95,13 @@ export const SHOPS_PREPARE_ASSET_UPLOAD_DESCRIPTION = [
 ].join(' ');
 
 export const SHOPS_GET_ASSET_UPLOAD_DESCRIPTION = [
-  'Check whether the user finished uploading a store logo or banner via the external uploadPageUrl.',
+  'Check whether the user finished uploading a store logo or banner via the upload card or external uploadPageUrl.',
   'Use this tool in external MCP / ChatGPT after shops_prepare_logo_upload or shops_prepare_asset_upload.',
   'In the Embedded Copilot, logo and banner tickets are created automatically when the user attaches via the + button — do not call this tool for inline chat attachments.',
-  'Poll with ticketId until status is ready, then pass logoTicketId or bannerTicketId into shops_prepare_create or shops_prepare_update.',
-  'If status is still pending, ask the user to open uploadPageUrl and upload the image in their browser.',
+  'Pass ticketId when available, or pass kind="logo" / kind="banner" to recover the authenticated user’s latest ready upload if ticketId is unavailable from context.',
+  'Then pass logoTicketId or bannerTicketId into shops_prepare_create or shops_prepare_update.',
+  'Never mention tool names, parameter names, ticket IDs, or confirmation IDs in user-facing messages, and never ask the user to copy an internal ID.',
+  'If status is still pending, ask the user to finish uploading the image.',
 ].join(' ');
 
 export const shopsPrepareAssetUploadInputSchema = z.object({
@@ -118,8 +120,11 @@ export const shopsPrepareAssetUploadOutputSchema = z.object({
 });
 
 export const shopsGetAssetUploadInputSchema = z.object({
-  ticketId: z.string().trim().min(8).max(80),
-}).strict();
+  ticketId: z.string().trim().min(8).max(80).optional(),
+  kind: z.enum(['logo', 'banner']).optional(),
+}).strict().refine((value) => Boolean(value.ticketId || value.kind), {
+  message: 'Provide a ticketId or asset kind',
+});
 
 export const shopsGetAssetUploadOutputSchema = z.object({
   ticketId: z.string(),
@@ -186,12 +191,29 @@ export async function prepareShopAssetUpload({ tenantId, actorUserId, input }) {
   };
 }
 
-export async function getShopAssetUpload({ tenantId, actorUserId, ticketId }) {
+export async function getShopAssetUpload({ tenantId, actorUserId, ticketId, kind }) {
   await ensureIndexes();
   const actor = await loadMcpActor({ tenantId, actorUserId });
   assertWriter(actor);
-  const ticket = await McpShopAssetTicket.findOne({ tenantId, ticketId, userId: actorUserId });
-  if (!ticket) throw new ApiError(404, 'Upload ticket not found', 'NOT_FOUND');
+  let ticket;
+  if (ticketId) {
+    ticket = await McpShopAssetTicket.findOne({ tenantId, ticketId, userId: actorUserId });
+  } else if (kind) {
+    ticket = await McpShopAssetTicket.findOne({
+      tenantId,
+      userId: actorUserId,
+      kind,
+      status: 'ready',
+      expiresAt: { $gt: new Date() },
+    }).sort({ updatedAt: -1 });
+  }
+  if (!ticket) {
+    throw new ApiError(
+      404,
+      ticketId ? 'Upload ticket not found' : `No recent uploaded store ${kind || 'asset'} was found. Upload it again to continue.`,
+      'NOT_FOUND',
+    );
+  }
   if (ticket.status === 'pending' && ticket.expiresAt <= new Date()) {
     ticket.status = 'expired';
     await ticket.save();
@@ -434,6 +456,7 @@ export async function getShopAssetUploadForCaller(ctx, args) {
     tenantId: caller.tenantId,
     actorUserId: caller.user.userId,
     ticketId: parsed.data.ticketId,
+    kind: parsed.data.kind,
   });
 }
 
@@ -445,7 +468,7 @@ export function shopAssetUploadText(output, heading) {
       'Open this link in your browser to upload the image:',
       output.uploadPageUrl,
       `Expires ${output.expiresAt}`,
-      'After upload succeeds, continue with shops_get_asset_upload.',
+      'After upload succeeds, return to chat to review your store details before continuing.',
     ].join('\n');
   }
   if (output.uploadUrl) {

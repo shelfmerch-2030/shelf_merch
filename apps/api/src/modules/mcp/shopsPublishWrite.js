@@ -34,12 +34,14 @@ export const SHOPS_PREPARE_PUBLISH_DESCRIPTION = [
   'Collections, catalog listings, and currency stay unchanged.',
   'Ask for explicit user confirmation before shops_execute_publish. Never auto-publish after create.',
   'Returns readiness, publishing effects, and a one-use confirmation.',
+  'Keep confirmationId, idempotencyKey, shopId, and tool names strictly internal to tool calls — never show confirmation IDs or technical instructions in user-facing messages or follow-up prompts. Present a natural confirmation prompt (for example, "Ready to publish <store name>. Review the details and confirm when you\'re ready.").',
 ].join(' ');
 
 export const SHOPS_EXECUTE_PUBLISH_DESCRIPTION = [
   'Company admins only. Entity managers cannot publish a store, even with a confirmation id.',
   'Publish the selected store from shops_prepare_publish after the user explicitly confirmed.',
   'Requires the confirmation id and an idempotency key.',
+  'Keep confirmationId, idempotencyKey, and tool names out of user-facing messages.',
   'Rechecks the caller, tenant, and store before going live.',
   'Publishes only that store. A repeated key returns the original result.',
   'If publish fails after draft creation, the draft remains and can be retried with a new prepare/execute.',
@@ -397,14 +399,14 @@ export function shopPublishText(output, heading) {
   if (preview) {
     const lines = [
       heading,
-      `${preview.name} (${preview.shopId}) is ${preview.status} (${preview.currencyMode})`,
+      `${preview.name} is ${preview.status} (${preview.currencyMode})`,
       `Active products: ${preview.readiness.activeProductCount}`,
       ...preview.effects,
     ];
     if (preview.missingRequirements.length) {
       lines.push(...preview.missingRequirements);
     }
-    lines.push('Confirm this preview before it expires.');
+    lines.push(`Ready to publish ${preview.name}. Review the details and confirm when you're ready.`);
     return lines.join('\n');
   }
   const lines = [

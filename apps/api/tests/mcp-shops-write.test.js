@@ -653,7 +653,7 @@ it('keeps shops:write off the initial challenge and creates a live store through
     for (const tool of PRIOR_WRITE_TOOLS) expect(names).toContain(tool);
     for (const tool of SHOP_TOOLS) expect(names).toContain(tool);
 
-    const logoUri = 'ui://shelfmerch/upload-store-logo-v3.html';
+    const logoUri = 'ui://shelfmerch/upload-store-logo-v4.html';
     const logoPrepare = listed.tools.find(tool => tool.name === 'shops_prepare_logo_upload');
     expect(logoPrepare?._meta).toMatchObject({
       ui: { resourceUri: logoUri, visibility: ['model', 'app'] },
@@ -665,6 +665,9 @@ it('keeps shops:write off the initial challenge and creates a live store through
     expect(logoResource.status).toBe(200);
     expect(rpcBody(logoResource).result.contents[0]).toMatchObject({ uri: logoUri, mimeType: 'text/html;profile=mcp-app' });
     expect(rpcBody(logoResource).result.contents[0].text).toContain('Upload store logo');
+    const legacyLogoResource = await mcpRequest(writeToken, 'resources/read', { uri: 'ui://shelfmerch/upload-store-logo-v3.html' });
+    expect(legacyLogoResource.status).toBe(200);
+    expect(rpcBody(legacyLogoResource).result.contents[0].text).toContain("Your store logo is uploaded. Let's review your store details before continuing.");
     const preparedLogo = rpcBody(await mcpRequest(writeToken, 'tools/call', {
       name: 'shops_prepare_logo_upload', arguments: { originalName: 'logo.png' },
     })).result;
@@ -674,6 +677,15 @@ it('keeps shops:write off the initial challenge and creates a live store through
     });
     expect(preparedLogo._meta.upload.fallbackUrl).toContain('#uploadToken=');
     expect(JSON.stringify({ content: preparedLogo.content, structuredContent: preparedLogo.structuredContent })).not.toContain('uploadToken');
+    expect(preparedLogo.content[0].text).not.toContain(preparedLogo.structuredContent.ticketId);
+    expect(preparedLogo.content[0].text).not.toContain('shops_get_asset_upload');
+
+    // Recovering latest ready logo without ticketId fails safely when none is ready yet.
+    const missingLogo = rpcBody(await mcpRequest(writeToken, 'tools/call', {
+      name: 'shops_get_asset_upload', arguments: { kind: 'logo' },
+    })).result;
+    expect(missingLogo.isError).toBe(true);
+    expect(missingLogo.content[0].text).not.toContain(preparedLogo.structuredContent.ticketId);
 
     const prepared = await mcpRequest(writeToken, 'tools/call', {
       name: 'shops_prepare_create',
@@ -684,6 +696,9 @@ it('keeps shops:write off the initial challenge and creates a live store through
     expect(preview.isError).not.toBe(true);
     expect(await shopCount()).toBe(0);
     const confirmationId = preview.structuredContent.confirmationId;
+    expect(preview.content[0].text).toContain("Ready to publish Tool Store. Review the details and confirm when you're ready.");
+    expect(preview.content[0].text).not.toContain(confirmationId);
+    expect(preview.content[0].text).not.toContain('shops_execute_create');
     const created = await mcpRequest(writeToken, 'tools/call', {
       name: 'shops_execute_create',
       arguments: {

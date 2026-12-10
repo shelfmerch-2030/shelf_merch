@@ -47,7 +47,7 @@ function uploadPageCopy(kind) {
       accept: '.png,.webp,.jpeg,.jpg,image/png,image/webp,image/jpeg',
       hint: 'PNG, JPEG, or WebP · max 10 MB. Recommended 960 × 240 px (4:1).',
       label: 'Store banner image',
-      success: 'Return to your assistant and continue. It should call shops_get_asset_upload next (then shops_prepare_create or shops_prepare_update).',
+      success: "Your store banner is uploaded. Return to your assistant to review your store details before continuing.",
     };
   }
   return {
@@ -55,7 +55,7 @@ function uploadPageCopy(kind) {
     accept: '.png,image/png',
     hint: 'PNG only · at least 300 DPI on both axes · max 5 MB.',
     label: 'Store logo PNG',
-    success: 'Return to your assistant and continue. It should call shops_get_asset_upload next (then shops_prepare_create or shops_prepare_update).',
+    success: "Your store logo is uploaded. Return to your assistant to review your store details before continuing.",
   };
 }
 

@@ -477,4 +477,20 @@ describe('store publish MCP tools and dashboard publish', () => {
     expect(ok.body.activeListingKeys).toEqual(['col1:prod1', 'col1:prod2']);
     expect((await Shop.findOne({ _id: otherShop._id, tenantId: tenant._id })).status).toBe('draft');
   });
+
+  it('uses natural confirmation copy without exposing confirmationId, shopId, or tool names in publish preview text', async () => {
+    const token = await issueOauth(admin, 'shops:publish');
+    const prepared = rpcBody(await mcpRequest(token, 'tools/call', {
+      name: 'shops_prepare_publish',
+      arguments: { shopId: String(shop._id) },
+    })).result;
+    expect(prepared.isError).not.toBe(true);
+    const confirmationId = prepared.structuredContent.confirmationId;
+    expect(confirmationId).toBeTruthy();
+    const text = prepared.content[0].text;
+    expect(text).toContain(`Ready to publish ${shop.name}. Review the details and confirm when you're ready.`);
+    expect(text).not.toContain(confirmationId);
+    expect(text).not.toContain(String(shop._id));
+    expect(text).not.toContain('shops_execute_publish');
+  });
 });

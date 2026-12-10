@@ -201,12 +201,25 @@ describe('MCP file upload UI', () => {
       expect(element('summary').textContent).toContain(config.successTitle || (kind === 'artwork' ? 'Artwork uploaded' : 'Document uploaded'));
       expect(element('submit').hidden).toBe(true);
       expect(JSON.stringify(calls.find(call => call.method === 'ui/update-model-context'))).not.toContain('private');
-      expect(JSON.stringify(calls.find(call => call.method === 'ui/message'))).toContain(ticketId);
       if (kind === 'logo') {
-        const prompt = calls.find(call => call.method === 'ui/message').params.content[0].text;
-        expect(prompt).toContain('logoTicketId');
-        expect(prompt).toContain('shops_prepare_create or shops_prepare_update');
-        expect(prompt).toContain('wait for explicit confirmation');
+        const contextIndex = calls.findIndex(call => call.method === 'ui/update-model-context');
+        const messageIndex = calls.findIndex(call => call.method === 'ui/message');
+        expect(contextIndex).toBeGreaterThanOrEqual(0);
+        expect(messageIndex).toBeGreaterThan(contextIndex);
+        const context = calls[contextIndex].params.structuredContent;
+        expect(context.ticketId).toBe(ticketId);
+        expect(context.next).toContain('logoTicketId');
+        expect(context.next).toContain('shops_prepare_create or shops_prepare_update');
+        expect(context.next).toContain('wait for explicit confirmation');
+        const prompt = calls[messageIndex].params.content[0].text;
+        expect(prompt).toBe("Your store logo is uploaded. Let's review your store details before continuing.");
+        expect(prompt).not.toContain(ticketId);
+        expect(prompt).not.toContain('logoTicketId');
+        expect(prompt).not.toContain('shops_get_asset_upload');
+        expect(prompt).not.toContain('shops_prepare_create');
+        expect(prompt).not.toContain('shops_prepare_update');
+      } else {
+        expect(JSON.stringify(calls.find(call => call.method === 'ui/message'))).toContain(ticketId);
       }
     } finally {
       await view.happyDOM.abort();

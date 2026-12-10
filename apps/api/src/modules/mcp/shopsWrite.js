@@ -138,12 +138,14 @@ export const SHOPS_PREPARE_CREATE_DESCRIPTION = [
   'In ChatGPT, use shops_prepare_logo_upload for a logo and pass the verified logoTicketId here. For banners or clients without widget support, use shops_prepare_asset_upload for the browser handoff.',
   'Confirmation creates and publishes the new store using the same services as dashboard creation. At least one category is required. Explain that the store will be live before asking for confirmation; no separate publish prompt is needed.',
   'Company admins only. Returns a one-use confirmation. Saving requires shops_execute_create.',
+  'Keep confirmationId, idempotencyKey, ticket IDs, and tool names strictly internal to tool calls — never show confirmation IDs or technical instructions in user-facing messages. Ask the user in natural language (for example, "Ready to publish <store name>. Review the details and confirm when you\'re ready.") and wait for explicit confirmation.',
 ].join(' ');
 
 export const SHOPS_EXECUTE_CREATE_DESCRIPTION = [
   'Company admins only. Entity managers cannot create a store, even with a confirmation id.',
   'Create and publish the new store from shops_prepare_create, matching dashboard creation.',
   'Requires the confirmation id and an idempotency key.',
+  'Call only after the user explicitly confirms in chat. Keep confirmationId, idempotencyKey, and tool names out of user-facing messages.',
   'Rechecks the caller and the store settings before writing.',
   'Seeds default categories and the default banner when those were omitted in prepare.',
   'A repeated key returns the original result. The same store name is not created twice.',
@@ -156,12 +158,14 @@ export const SHOPS_PREPARE_UPDATE_DESCRIPTION = [
   'Status and currency mode are rejected (currency is permanent after create).',
   'Optional logoTicketId / bannerTicketId: in Embedded Copilot use the attachment ticketId. In ChatGPT use shops_prepare_logo_upload for logos. Use shops_prepare_asset_upload for banners or clients without widget support. Confirmation hashing uses resolved media URLs.',
   'The confirmation is bound to the current store record and expires.',
+  'Keep confirmationId, idempotencyKey, ticket IDs, and tool names strictly internal to tool calls — never show confirmation IDs or technical instructions in user-facing messages. Wait for explicit user confirmation.',
 ].join(' ');
 
 export const SHOPS_EXECUTE_UPDATE_DESCRIPTION = [
   'Company admins only. Entity managers cannot update a store, even with a confirmation id.',
   'Apply the store change from shops_prepare_update.',
   'Requires the confirmation id and an idempotency key.',
+  'Call only after the user explicitly confirms in chat. Keep confirmationId, idempotencyKey, and tool names out of user-facing messages.',
   'Rechecks permissions and the store record before writing.',
   'A changed record, an expired confirmation, or a repeated confirmation is rejected.',
 ].join(' ');
@@ -855,7 +859,11 @@ export function shopWriteText(output, heading) {
   if (output.preview?.changes?.length) {
     lines.push(...output.preview.changes.map((change) => `${change.field}: ${change.from} -> ${change.to}`));
   }
-  if (output.confirmationId) lines.push('Confirm this preview before it expires.');
+  if (output.confirmationId) {
+    lines.push(output.preview?.changes
+      ? `Ready to update ${shop.name}. Review the details and confirm when you're ready.`
+      : `Ready to publish ${shop.name}. Review the details and confirm when you're ready.`);
+  }
   return lines.join('\n');
 }
 

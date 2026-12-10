@@ -362,13 +362,12 @@ export function startUpload(config, embedded) {
       return;
     }
     if (config.manualVerification || embedded?.deferContinue) return;
-    publishUploadContext();
-    void continueInChat();
+    void publishUploadContext().then(() => continueInChat());
   }
   function publishUploadContext() {
     const context = { ticketId: ticket, status: 'ready', next: continuationInstructions(),
       ...(verifiedDocType ? { docType: verifiedDocType } : {}) };
-    request('ui/update-model-context', { structuredContent: context }).catch(() => {});
+    return request('ui/update-model-context', { structuredContent: context }, 5000).catch(() => {});
   }
   function closeTicket(message) {
     ticketClosed = true;
@@ -803,7 +802,7 @@ export function startUpload(config, embedded) {
     if (continued || continuing) return;
     continuing = true;
     sync();
-    const prompt = continuationInstructions() + ' Ticket: ' + ticket;
+    const prompt = config.followUpPrompt || (continuationInstructions() + ' Ticket: ' + ticket);
     try {
       if (collectionId) {
         showStatus('Creating mockups…');
@@ -962,8 +961,9 @@ export function startUpload(config, embedded) {
   }
 }
 
-export function uploadWidgetConfig({ tool, statusTool, button, mime, extension, maxMb, next }) {
+export function uploadWidgetConfig({ tool, statusTool, button, mime, extension, maxMb, next, followUpPrompt }) {
   return { tool, statusTool, button, mime, extension, maxMb, next,
+    ...(followUpPrompt ? { followUpPrompt } : {}),
     ...(tool === 'wallets_store_chat_document' ? {
       documentTypes: WALLET_DOCUMENT_TYPES, manualVerification: appEnv() !== 'production',
       topupOrigin: env.CLIENT_URL || (appEnv() === 'staging' ? env.APP_URL : 'http://localhost:8080'),
@@ -987,7 +987,7 @@ export function uploadWidgetControls({ mime, extension, button, successTitle }, 
 </button>
 <button type="button" ${attribute}="submit" class="upload-primary sm-primary" disabled hidden>${button}</button>
 <div ${attribute}="summary" class="upload-summary" hidden>
-  <span class="upload-summary-icon" aria-hidden="true">✓</span>
+  <span class="upload-summary-icon" aria-hidden="true"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg></span>
   <div class="upload-summary-copy">
     <div ${attribute}="summary-title" class="upload-summary-title">${successTitle || (mime === 'image/png' ? 'Artwork uploaded' : 'Document uploaded')}</div>
     <div ${attribute}="selected" class="upload-filename" hidden></div>
@@ -1060,11 +1060,11 @@ export const uploadCardStyles = `
 .upload-chooser.has-file{border-style:solid}
 .upload-chooser span,.upload-filename{overflow-wrap:anywhere}
 .upload-filename{color:var(--upload-muted);font-size:13px}
-.upload-summary{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--upload-border);border-radius:12px;background:var(--upload-surface)}
-.upload-summary-icon{background:light-dark(#e2f3e8,#19392a);color:light-dark(#17633c,#a0dfb5)}
+.upload-summary{display:flex;align-items:center;gap:14px;padding:2px 0}
+.upload-summary-icon{width:34px;border-radius:999px;background:#16c656;color:#0b0b0b}
 .upload-summary-copy{min-width:0}
-.upload-summary-title{font-weight:600;line-height:1.35}
-.upload-summary .upload-filename{margin-top:2px}
+.upload-summary-title{font-size:17px;font-weight:700;line-height:1.3;letter-spacing:-.015em}
+.upload-summary .upload-filename{font-size:13.5px;line-height:1.4;margin-top:2px}
 .upload-card .upload-primary{justify-self:start;min-height:38px;max-width:100%;padding:8px 16px;border:0;border-radius:999px;background:light-dark(#171717,#f4f4f4);color:light-dark(#fff,#171717);font-weight:600;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
 .upload-card .upload-primary:hover:not(:disabled){opacity:.85}
 .upload-primary.is-busy::before{content:"";display:inline-block;width:.8em;height:.8em;margin-inline-end:.55em;border:1.5px solid currentColor;border-inline-end-color:transparent;border-radius:50%;animation:upload-spin .7s linear infinite}
