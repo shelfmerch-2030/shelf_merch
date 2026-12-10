@@ -1,8 +1,12 @@
 import { mcpCardStyles, mcpCardTypographyScript, mcpCatalogLayout } from './mcpCardStyles.js';
 import { env } from '../../config/env.js';
 
-export const CATALOG_PRODUCT_CARD_URI = 'ui://shelfmerch/catalog-product-card-v9.html';
-export const CATALOG_PRODUCT_CARD_LEGACY_URIS = ['ui://shelfmerch/catalog-product-card-v7.html', 'ui://shelfmerch/catalog-product-card-v8.html'];
+export const CATALOG_PRODUCT_CARD_URI = 'ui://shelfmerch/catalog-product-card-v10.html';
+export const CATALOG_PRODUCT_CARD_LEGACY_URIS = [
+  'ui://shelfmerch/catalog-product-card-v7.html',
+  'ui://shelfmerch/catalog-product-card-v8.html',
+  'ui://shelfmerch/catalog-product-card-v9.html',
+];
 
 export const CATALOG_PRODUCT_CARD_MIME = 'text/html;profile=mcp-app';
 
@@ -157,6 +161,12 @@ export function catalogCardSession(result) {
       ? source.structuredContent
       : source;
   const pagination = body.pagination && typeof body.pagination === 'object' ? body.pagination : null;
+  const filters = body.appliedFilters && typeof body.appliedFilters === 'object' ? body.appliedFilters : null;
+  const categories = Array.isArray(body.availableCategories)
+    ? body.availableCategories
+        .filter((entry) => entry && typeof entry.name === 'string' && entry.name.trim())
+        .map((entry) => ({ name: entry.name.trim(), count: Number(entry.count) || 0 }))
+    : null;
   return {
     mode: Array.isArray(body.items) ? 'grid' : 'detail',
     views: catalogProductCards(result),
@@ -168,7 +178,46 @@ export function catalogCardSession(result) {
           totalPages: Number(pagination.totalPages),
         }
       : null,
+    appliedFilters: {
+      query: filters && typeof filters.query === 'string' ? filters.query.trim() : '',
+      category: filters && typeof filters.category === 'string' ? filters.category.trim() : '',
+      minSellingPriceInr: filters && Number.isFinite(Number(filters.minSellingPriceInr)) && filters.minSellingPriceInr != null
+        ? Number(filters.minSellingPriceInr)
+        : null,
+      maxSellingPriceInr: filters && Number.isFinite(Number(filters.maxSellingPriceInr)) && filters.maxSellingPriceInr != null
+        ? Number(filters.maxSellingPriceInr)
+        : null,
+    },
+    availableCategories: categories,
   };
+}
+
+/** Accurate loaded vs total product count label. */
+export function catalogCountLabel(loadedCount, totalCount) {
+  const loaded = Math.max(0, Math.round(Number(loadedCount) || 0));
+  const total = Math.max(0, Math.round(Number(totalCount) || 0));
+  if (total > 0) {
+    return `Showing ${Math.min(loaded, total)} of ${total} ${total === 1 ? 'product' : 'products'}`;
+  }
+  if (loaded > 0) {
+    return `Showing ${loaded} ${loaded === 1 ? 'product' : 'products'}`;
+  }
+  return 'No matching products.';
+}
+
+/** Deduplicated page merge so retries or overlapping pages never duplicate products. */
+export function mergeCatalogPage(existingViews, existingIds, incomingViews) {
+  const base = Array.isArray(existingViews) ? existingViews : [];
+  const seen = existingIds instanceof Set ? existingIds : new Set();
+  const added = [];
+  for (const view of Array.isArray(incomingViews) ? incomingViews : []) {
+    if (!view || typeof view !== 'object') continue;
+    const key = view.productId || `${view.name}|${view.priceLabel}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    added.push(view);
+  }
+  return { views: base.concat(added), added };
 }
 
 /** Groups come from the loaded page. They are not a second catalog search. */
@@ -208,37 +257,71 @@ export function catalogPageNote(loadedCount, pagination) {
 function startCatalogProductCard() {
   const message = document.getElementById('message');
   const cards = document.getElementById('cards');
-  let session = { mode: 'grid', views: [], pagination: null };
-  let filterId = 'all';
-  function initialVisibleCount(session) {
-    const requested = Number(session?.pagination?.limit);
-    if (Number.isFinite(requested) && requested > 0 && requested <= CATALOG_GRID_PAGE) return Math.round(requested);
-    return CATALOG_GRID_PAGE;
-  }
-  let shown = CATALOG_GRID_PAGE;
+  const SEARCH_PAGE_LIMIT = 25;
+  let session = {
+    mode: 'grid',
+    views: [],
+    pagination: null,
+    appliedFilters: { query: '', category: '', minSellingPriceInr: null, maxSellingPriceInr: null },
+    availableCategories: null,
+  };
+  let loadedIds = new Set();
+  let activeQuery = '';
+  let activeCategory = '';
+  let minPrice = null;
+  let maxPrice = null;
+  let nextPage = 2;
+  let pageLimit = 10;
+  let totalCount = 0;
+  let totalPages = 1;
+  let loadingInitial = false;
+  let loadingMore = false;
+  let loadError = '';
+  let requestGeneration = 0;
   let detailId = '';
+  let savedScrollTop = 0;
+  let searchTimer = null;
+  let observer = null;
+
+  // Persistent grid DOM references so appending pages is O(pageSize) without full re-renders.
+  let listEl = null;
+  let itemsEl = null;
+  let footerEl = null;
+  let sentinelEl = null;
+  let countEl = null;
+  let filtersEl = null;
+  let searchInputEl = null;
+  let clearSearchBtn = null;
+
+  function disconnectObserver() {
+    if (observer) {
+      observer.disconnect();
+      observer = null;
+    }
+  }
 
   function showMessage(value) {
+    disconnectObserver();
+    listEl = null;
+    itemsEl = null;
+    footerEl = null;
+    sentinelEl = null;
+    countEl = null;
+    filtersEl = null;
     message.hidden = false;
     message.textContent = value;
     cards.hidden = true;
     cards.replaceChildren();
   }
 
-  function groupLabel(view) {
-    const filters = catalogBrowseFilters(session.views);
-    if (!filters.field) return '';
-    return view[filters.field] || 'Other';
-  }
-
-  function filteredViews() {
-    const filters = catalogBrowseFilters(session.views);
-    if (!filters.field || filterId === 'all') return session.views;
-    return session.views.filter((view) => groupLabel(view) === filterId);
-  }
-
   function layoutMode() {
     return 'list';
+  }
+
+  function hasMorePages() {
+    if (totalPages > 0 && nextPage <= totalPages) return true;
+    if (totalCount > 0 && session.views.length < totalCount) return true;
+    return false;
   }
 
   function paintImage(media, view) {
@@ -255,6 +338,8 @@ function startCatalogProductCard() {
     }
     const image = document.createElement('img');
     image.alt = view.name;
+    image.loading = 'lazy';
+    image.decoding = 'async';
     image.addEventListener('error', unavailable, { once: true });
     image.src = view.imageUrl;
     media.append(image);
@@ -299,6 +384,7 @@ function startCatalogProductCard() {
     action.className = detailsClass === 'details' ? 'details linkish' : detailsClass;
     action.textContent = 'View details';
     action.addEventListener('click', () => {
+      if (listEl) savedScrollTop = listEl.scrollTop;
       detailId = view.productId;
       paintDetail();
     });
@@ -317,6 +403,7 @@ function startCatalogProductCard() {
   function paintSummary(view) {
     const article = document.createElement('article');
     article.className = 'row';
+    article.setAttribute('role', 'listitem');
     const media = document.createElement('div');
     media.className = 'media row-media';
     paintImage(media, view);
@@ -334,74 +421,363 @@ function startCatalogProductCard() {
     return article;
   }
 
-  function paintGrid() {
-    const rows = filteredViews();
-    message.hidden = true;
-    cards.hidden = false;
-        cards.className = 'stage list-stage';
-    cards.replaceChildren();
-    const filters = catalogBrowseFilters(session.views);
-    const bar = document.createElement('div');
-    bar.className = 'toolbar';
-    if (filters.options.length > 1) {
-      const group = document.createElement('div');
-      group.className = 'filters';
-      group.setAttribute('role', 'group');
-      group.setAttribute('aria-label', 'Filter loaded products');
-      for (const option of filters.options) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'chip';
-        button.textContent = option.label + ' (' + option.count + ')';
-        button.setAttribute('aria-pressed', option.id === filterId ? 'true' : 'false');
-        button.addEventListener('click', () => {
-          filterId = option.id;
-          shown = CATALOG_GRID_PAGE;
-          paintGrid();
-        });
-        group.append(button);
-      }
-      bar.append(group);
+  function buildCategoryOptions() {
+    if (Array.isArray(session.availableCategories) && session.availableCategories.length > 1) {
+      const allCount = session.availableCategories.reduce((sum, item) => sum + (Number(item.count) || 0), 0);
+      return [
+        { id: '', label: 'All', count: allCount || totalCount || session.views.length },
+        ...session.availableCategories.map((item) => ({
+          id: item.name,
+          label: item.name,
+          count: item.count,
+        })),
+      ];
     }
-    const pageNote = catalogPageNote(session.views.length, session.pagination);
-    if (pageNote) {
-      const note = document.createElement('p');
-      note.className = 'note';
-      note.textContent = pageNote;
-      bar.append(note);
-    }
-    if (bar.childNodes.length) cards.append(bar);
-    if (!session.views.length) {
-      showMessage('No matching products.');
+    const fallback = catalogBrowseFilters(session.views);
+    if (fallback.options.length <= 1) return [];
+    return fallback.options.map((opt) => ({
+      id: opt.id === 'all' ? '' : opt.id,
+      label: opt.label,
+      count: opt.count,
+    }));
+  }
+
+  function updateCountBar() {
+    if (!countEl) return;
+    if (loadingInitial) {
+      countEl.textContent = 'Searching catalog…';
       return;
     }
-    if (!rows.length) {
-      const empty = document.createElement('p');
-      empty.className = 'note';
-      empty.textContent = 'No products in this group on the loaded page.';
-      cards.append(empty);
+    countEl.textContent = catalogCountLabel(session.views.length, totalCount || session.views.length);
+  }
+
+  function renderCategoryChips() {
+    if (!filtersEl) return;
+    filtersEl.replaceChildren();
+    const options = buildCategoryOptions();
+    if (options.length <= 1) {
+      filtersEl.hidden = true;
       return;
     }
-        const visible = rows.slice(0, shown);
-    for (const view of visible) cards.append(paintSummary(view));
-    const status = document.createElement('p');
-    status.className = 'note';
-    status.textContent = 'Showing ' + Math.min(shown, rows.length) + ' of ' + rows.length + ' loaded.';
-    cards.append(status);
-    if (rows.length > shown) {
-      const more = document.createElement('button');
-      more.type = 'button';
-      more.className = 'more';
-      more.textContent = 'Show more';
-      more.addEventListener('click', () => {
-        shown += CATALOG_GRID_PAGE;
-        paintGrid();
+    filtersEl.hidden = false;
+    for (const option of options) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'chip';
+      button.textContent = option.label + ' (' + option.count + ')';
+      button.setAttribute('aria-pressed', option.id === activeCategory ? 'true' : 'false');
+      button.addEventListener('click', () => {
+        if (option.id === activeCategory && !loadError) return;
+        runFreshSearch(activeQuery, option.id);
       });
-      cards.append(more);
+      filtersEl.append(button);
     }
   }
-
+
+  function updateFooter() {
+    if (!footerEl) return;
+    footerEl.replaceChildren();
+    if (loadingInitial) {
+      const status = document.createElement('p');
+      status.className = 'status-line';
+      status.textContent = 'Searching catalog…';
+      footerEl.append(status);
+      return;
+    }
+    if (loadingMore) {
+      const status = document.createElement('p');
+      status.className = 'status-line';
+      status.textContent = 'Loading more products…';
+      footerEl.append(status);
+      return;
+    }
+    if (loadError) {
+      const errBox = document.createElement('div');
+      errBox.className = 'error-row';
+      const errText = document.createElement('p');
+      errText.className = 'error-text';
+      errText.textContent = loadError;
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'retry';
+      retry.textContent = 'Retry';
+      retry.addEventListener('click', () => {
+        if (!session.views.length) runFreshSearch(activeQuery, activeCategory);
+        else loadNextPage();
+      });
+      errBox.append(errText, retry);
+      footerEl.append(errBox);
+      return;
+    }
+    if (!session.views.length) {
+      const empty = document.createElement('p');
+      empty.className = 'note';
+      empty.textContent = 'No matching products.';
+      footerEl.append(empty);
+      return;
+    }
+    if (!hasMorePages() && totalCount > 0) {
+      const done = document.createElement('p');
+      done.className = 'note end-note';
+      done.textContent = catalogCountLabel(session.views.length, totalCount);
+      footerEl.append(done);
+    }
+  }
+
+  function setupInfiniteScroll() {
+    disconnectObserver();
+    if (!listEl || !sentinelEl) return;
+    if (typeof IntersectionObserver === 'function') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            loadNextPage();
+          }
+        },
+        { root: listEl, rootMargin: '200px 0px' },
+      );
+      observer.observe(sentinelEl);
+    }
+    listEl.addEventListener('scroll', () => {
+      if (!listEl || loadingMore || loadingInitial || loadError || !hasMorePages()) return;
+      const remaining = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight;
+      if (remaining < 220) loadNextPage();
+    }, { passive: true });
+  }
+
+  function maybeAutoFill() {
+    if (!listEl || loadingMore || loadingInitial || loadError || !hasMorePages()) return;
+    if (listEl.clientHeight > 0 && listEl.scrollHeight <= listEl.clientHeight + 80) {
+      loadNextPage();
+    }
+  }
+
+  function buildSearchArgs(page, limit) {
+    const args = { page, limit };
+    if (activeQuery) args.query = activeQuery;
+    if (activeCategory) args.category = activeCategory;
+    if (minPrice != null) args.minSellingPriceInr = minPrice;
+    if (maxPrice != null) args.maxSellingPriceInr = maxPrice;
+    return args;
+  }
+
+  async function callCatalogSearch(args) {
+    let raw = null;
+    let bridgeError = null;
+    try {
+      raw = await request('tools/call', { name: 'catalog_search', arguments: args }, 15000);
+    } catch (err) {
+      bridgeError = err;
+    }
+    if (!raw && window.openai && typeof window.openai.callTool === 'function') {
+      raw = await Promise.race([
+        window.openai.callTool('catalog_search', args),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Request timed out')), 15000)),
+      ]);
+    }
+    if (!raw) throw bridgeError || new Error('Unable to load catalog products.');
+    if (raw.isError) {
+      const block = Array.isArray(raw.content)
+        ? raw.content.find((item) => item && item.type === 'text' && item.text)
+        : null;
+      throw new Error(block ? block.text : 'Catalog search failed.');
+    }
+    return raw;
+  }
+
+  async function loadNextPage() {
+    if (loadingMore || loadingInitial || loadError || !hasMorePages()) return;
+    const gen = requestGeneration;
+    const pageToFetch = nextPage;
+    loadingMore = true;
+    loadError = '';
+    updateFooter();
+    try {
+      const raw = await callCatalogSearch(buildSearchArgs(pageToFetch, pageLimit));
+      if (gen !== requestGeneration) return;
+      const nextSession = catalogCardSession(raw);
+      const merged = mergeCatalogPage(session.views, loadedIds, nextSession.views);
+      session.views = merged.views;
+      if (nextSession.pagination) {
+        session.pagination = nextSession.pagination;
+        totalCount = Number.isFinite(nextSession.pagination.total) ? nextSession.pagination.total : session.views.length;
+        totalPages = Number.isFinite(nextSession.pagination.totalPages) ? nextSession.pagination.totalPages : pageToFetch;
+        nextPage = nextSession.pagination.page + 1;
+      } else {
+        nextPage = pageToFetch + 1;
+        totalCount = session.views.length;
+        totalPages = pageToFetch;
+      }
+      if (!nextSession.views.length) {
+        totalPages = pageToFetch;
+      }
+      if (itemsEl && merged.added.length) {
+        const frag = document.createDocumentFragment();
+        for (const view of merged.added) frag.append(paintSummary(view));
+        itemsEl.append(frag);
+      }
+      loadingMore = false;
+      updateCountBar();
+      updateFooter();
+      if (merged.added.length) requestAnimationFrame(maybeAutoFill);
+    } catch {
+      if (gen !== requestGeneration) return;
+      loadingMore = false;
+      loadError = 'Could not load more products.';
+      updateFooter();
+    }
+  }
+
+  async function runFreshSearch(query, category) {
+    requestGeneration += 1;
+    const gen = requestGeneration;
+    activeQuery = typeof query === 'string' ? query.trim() : '';
+    activeCategory = typeof category === 'string' ? category.trim() : '';
+    if (clearSearchBtn) clearSearchBtn.hidden = !activeQuery;
+    loadingInitial = true;
+    loadingMore = false;
+    loadError = '';
+    session.views = [];
+    loadedIds = new Set();
+    nextPage = 1;
+    pageLimit = SEARCH_PAGE_LIMIT;
+    totalCount = 0;
+    totalPages = 1;
+    savedScrollTop = 0;
+    if (itemsEl) itemsEl.replaceChildren();
+    if (listEl) listEl.scrollTop = 0;
+    renderCategoryChips();
+    updateCountBar();
+    updateFooter();
+    try {
+      const raw = await callCatalogSearch(buildSearchArgs(1, SEARCH_PAGE_LIMIT));
+      if (gen !== requestGeneration) return;
+      const nextSession = catalogCardSession(raw);
+      const merged = mergeCatalogPage([], loadedIds, nextSession.views);
+      session.views = merged.views;
+      session.pagination = nextSession.pagination;
+      if (Array.isArray(nextSession.availableCategories)) {
+        session.availableCategories = nextSession.availableCategories;
+      }
+      totalCount = nextSession.pagination && Number.isFinite(nextSession.pagination.total)
+        ? nextSession.pagination.total
+        : session.views.length;
+      totalPages = nextSession.pagination && Number.isFinite(nextSession.pagination.totalPages)
+        ? nextSession.pagination.totalPages
+        : 1;
+      pageLimit = nextSession.pagination && Number.isFinite(nextSession.pagination.limit) && nextSession.pagination.limit > 0
+        ? nextSession.pagination.limit
+        : SEARCH_PAGE_LIMIT;
+      nextPage = (nextSession.pagination && Number.isFinite(nextSession.pagination.page) ? nextSession.pagination.page : 1) + 1;
+      loadingInitial = false;
+      if (itemsEl && merged.added.length) {
+        const frag = document.createDocumentFragment();
+        for (const view of merged.added) frag.append(paintSummary(view));
+        itemsEl.append(frag);
+      }
+      renderCategoryChips();
+      updateCountBar();
+      updateFooter();
+      requestAnimationFrame(maybeAutoFill);
+    } catch {
+      if (gen !== requestGeneration) return;
+      loadingInitial = false;
+      loadError = 'Could not load catalog products.';
+      updateCountBar();
+      updateFooter();
+    }
+  }
+
+  function paintGrid({ restoreScroll = false } = {}) {
+    message.hidden = true;
+    cards.hidden = false;
+    cards.className = 'stage list-stage';
+    cards.replaceChildren();
+
+    const bar = document.createElement('div');
+    bar.className = 'toolbar';
+
+    const searchWrap = document.createElement('div');
+    searchWrap.className = 'search';
+    searchInputEl = document.createElement('input');
+    searchInputEl.type = 'search';
+    searchInputEl.placeholder = 'Search catalog by name, SKU, or brand…';
+    searchInputEl.setAttribute('aria-label', 'Search catalog');
+    searchInputEl.value = activeQuery;
+    searchInputEl.addEventListener('input', () => {
+      const value = searchInputEl.value;
+      if (clearSearchBtn) clearSearchBtn.hidden = !value.trim();
+      if (searchTimer) clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        if (value.trim() !== activeQuery) runFreshSearch(value, activeCategory);
+      }, 300);
+    });
+    searchInputEl.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (searchTimer) clearTimeout(searchTimer);
+        runFreshSearch(searchInputEl.value, activeCategory);
+      }
+    });
+    clearSearchBtn = document.createElement('button');
+    clearSearchBtn.type = 'button';
+    clearSearchBtn.className = 'chip clear-btn';
+    clearSearchBtn.textContent = 'Clear';
+    clearSearchBtn.hidden = !activeQuery;
+    clearSearchBtn.addEventListener('click', () => {
+      if (searchTimer) clearTimeout(searchTimer);
+      searchInputEl.value = '';
+      clearSearchBtn.hidden = true;
+      runFreshSearch('', activeCategory);
+    });
+    searchWrap.append(searchInputEl, clearSearchBtn);
+    bar.append(searchWrap);
+
+    filtersEl = document.createElement('div');
+    filtersEl.className = 'filters';
+    filtersEl.setAttribute('role', 'group');
+    filtersEl.setAttribute('aria-label', 'Filter catalog by category');
+    bar.append(filtersEl);
+
+    countEl = document.createElement('p');
+    countEl.className = 'note count-bar';
+    countEl.setAttribute('aria-live', 'polite');
+    bar.append(countEl);
+
+    cards.append(bar);
+
+    listEl = document.createElement('div');
+    listEl.className = 'catalog-list';
+    itemsEl = document.createElement('div');
+    itemsEl.className = 'catalog-items';
+    itemsEl.setAttribute('role', 'list');
+    if (session.views.length) {
+      const frag = document.createDocumentFragment();
+      for (const view of session.views) frag.append(paintSummary(view));
+      itemsEl.append(frag);
+    }
+    footerEl = document.createElement('div');
+    footerEl.className = 'list-footer';
+    sentinelEl = document.createElement('div');
+    sentinelEl.className = 'scroll-sentinel';
+    sentinelEl.setAttribute('aria-hidden', 'true');
+    listEl.append(itemsEl, footerEl, sentinelEl);
+    cards.append(listEl);
+
+    renderCategoryChips();
+    updateCountBar();
+    updateFooter();
+    setupInfiniteScroll();
+
+    if (restoreScroll && savedScrollTop > 0) {
+      listEl.scrollTop = savedScrollTop;
+    } else {
+      requestAnimationFrame(maybeAutoFill);
+    }
+  }
+
   function paintDetail() {
+    disconnectObserver();
     const view = session.views.find((item) => item.productId === detailId) || session.views[0];
     if (!view) {
       showMessage('Product not found.');
@@ -416,7 +792,7 @@ function startCatalogProductCard() {
       back.type = 'button';
       back.className = 'back';
       back.textContent = 'Back';
-      back.addEventListener('click', () => paintGrid());
+      back.addEventListener('click', () => paintGrid({ restoreScroll: true }));
       cards.append(back);
     }
     const article = document.createElement('article');
@@ -510,16 +886,39 @@ function startCatalogProductCard() {
       showMessage(block ? block.text : 'Product not found.');
       return;
     }
-    session = catalogCardSession(result);
-    filterId = 'all';
-    shown = CATALOG_GRID_PAGE;
+    requestGeneration += 1;
+    loadingInitial = false;
+    loadingMore = false;
+    loadError = '';
+    savedScrollTop = 0;
+    const parsed = catalogCardSession(result);
+    loadedIds = new Set();
+    const merged = mergeCatalogPage([], loadedIds, parsed.views);
+    session = { ...parsed, views: merged.views };
+    activeQuery = parsed.appliedFilters.query || '';
+    activeCategory = parsed.appliedFilters.category || '';
+    minPrice = parsed.appliedFilters.minSellingPriceInr;
+    maxPrice = parsed.appliedFilters.maxSellingPriceInr;
+    totalCount = parsed.pagination && Number.isFinite(parsed.pagination.total)
+      ? parsed.pagination.total
+      : session.views.length;
+    totalPages = parsed.pagination && Number.isFinite(parsed.pagination.totalPages)
+      ? parsed.pagination.totalPages
+      : 1;
+    pageLimit = parsed.pagination && Number.isFinite(parsed.pagination.limit) && parsed.pagination.limit > 0
+      ? parsed.pagination.limit
+      : 10;
+    nextPage = (parsed.pagination && Number.isFinite(parsed.pagination.page) ? parsed.pagination.page : 1) + 1;
     detailId = session.mode === 'detail' && session.views[0] ? session.views[0].productId : '';
-    if (!session.views.length) {
-      showMessage('No matching products.');
-      return;
+    if (session.mode === 'detail') {
+      if (!session.views.length) {
+        showMessage('Product not found.');
+        return;
+      }
+      paintDetail();
+    } else {
+      paintGrid();
     }
-    if (session.mode === 'detail') paintDetail();
-    else paintGrid();
   }
 
   const pending = new Map();
@@ -530,6 +929,7 @@ function startCatalogProductCard() {
     if (data.id != null && pending.has(data.id)) {
       const waiter = pending.get(data.id);
       pending.delete(data.id);
+      if (waiter.timer) clearTimeout(waiter.timer);
       if (data.error) waiter.reject(data.error);
       else waiter.resolve(data.result);
       return;
@@ -537,12 +937,19 @@ function startCatalogProductCard() {
     if (data.method === 'ui/notifications/tool-result') renderResult(data.params);
   });
 
-  function request(method, params) {
+  function request(method, params, timeoutMs = 15000) {
     const id = nextId;
     nextId += 1;
     window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
     return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
+      const timer = timeoutMs > 0
+        ? setTimeout(() => {
+            if (!pending.has(id)) return;
+            pending.delete(id);
+            reject(new Error('Request timed out'));
+          }, timeoutMs)
+        : null;
+      pending.set(id, { resolve, reject, timer });
     });
   }
 
@@ -553,7 +960,7 @@ function startCatalogProductCard() {
 
   request('ui/initialize', {
     protocolVersion: '2026-01-26',
-    appInfo: { name: 'shelfmerch-catalog-product-card', version: '0.8.0' },
+    appInfo: { name: 'shelfmerch-catalog-product-card', version: '0.9.0' },
     appCapabilities: { availableDisplayModes: ['inline'] },
   }).then((result) => {
     const variables = result?.hostContext?.styles?.variables;
@@ -586,6 +993,8 @@ export function catalogProductCardHtml() {
     catalogProductCardView.toString(),
     catalogProductCards.toString(),
     catalogCardSession.toString(),
+    catalogCountLabel.toString(),
+    mergeCatalogPage.toString(),
     catalogBrowseFilters.toString(),
     catalogColorPreview.toString(),
     catalogPageNote.toString(),
@@ -606,13 +1015,20 @@ export function catalogProductCardHtml() {
   button { cursor: pointer; }
   button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid #3D5FD9; outline-offset: 2px; }
   .stage { display: grid; gap: 0; padding: 4px 2px 8px; container-type: inline-size; }
-  .toolbar, .note, .more { grid-column: 1 / -1; }
-  .toolbar { display: grid; gap: 8px; padding: 4px 4px 10px; }
-  .filters, .search { display: flex; flex-wrap: wrap; gap: 6px; }
-  .search input { flex: 1 1 140px; min-width: 0; border: 1px solid var(--color-border-primary, #d5dbe8); background: var(--color-background-primary, #fff); color: inherit; border-radius: 999px; padding: 7px 11px; }
-  .chip, .more, .back { border: 1px solid var(--color-border-primary, #d5dbe8); background: var(--color-background-primary, #fff); color: inherit; border-radius: 999px; padding: 5px 10px; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
-  .chip:hover, .more:hover, .back:hover { background: var(--color-background-secondary, #eef2fb); }
+  .toolbar, .note, .catalog-list { grid-column: 1 / -1; }
+  .toolbar { display: grid; gap: 8px; padding: 4px 4px 10px; border-bottom: 1px solid var(--color-border-primary, #e7ebf3); }
+  .filters, .search { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .search input { flex: 1 1 140px; min-width: 0; border: 1px solid var(--color-border-primary, #d5dbe8); background: var(--color-background-primary, #fff); color: inherit; border-radius: 999px; padding: 7px 12px; font-size: 13px; }
+  .chip, .back, .retry { border: 1px solid var(--color-border-primary, #d5dbe8); background: var(--color-background-primary, #fff); color: inherit; border-radius: 999px; padding: 5px 10px; font-size: 12px; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+  .chip:hover, .back:hover, .retry:hover { background: var(--color-background-secondary, #eef2fb); }
   .chip[aria-pressed="true"] { background: #3D5FD9; color: #fff; border-color: #3D5FD9; }
+  .count-bar { margin-top: 0; font-weight: 500; }
+  .catalog-list { max-height: 520px; overflow-y: auto; overscroll-behavior: contain; padding: 0 2px; }
+  .list-footer { padding: 10px 4px 4px; text-align: center; }
+  .scroll-sentinel { width: 100%; height: 1px; }
+  .status-line { margin: 0; font-size: 12px; color: var(--color-text-secondary, #5c6370); }
+  .error-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+  .error-text { margin: 0; font-size: 12px; color: #b42318; }
   .row, .card, .kit, .product, .kit-product { min-width: 0; }
   .row, .kit-product { display: flex; align-items: flex-start; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--color-border-primary, #e7ebf3); background: transparent; }
   .row:last-of-type, .kit-product:last-of-type { border-bottom: 0; }
@@ -638,7 +1054,7 @@ export function catalogProductCardHtml() {
   .details:hover, .external:hover, .linkish:hover { color: #243ea8; background: rgba(61, 95, 217, 0.1); }
   .details:active, .external:active, .linkish:active { color: #1c3186; background: rgba(61, 95, 217, 0.16); }
   .external::after { content: " ↗"; }
-  .more, .back { margin-top: 8px; min-height: 34px; }
+  .back { margin-top: 8px; min-height: 34px; }
   .list-stage { grid-template-columns: 1fr; }
   .colors { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
   .colors button { border: 1px solid var(--color-border-primary, #d5dbe8); background: var(--color-background-primary, #fff); color: inherit; border-radius: 999px; padding: 4px 9px; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
@@ -651,15 +1067,17 @@ export function catalogProductCardHtml() {
   }
   @media (prefers-color-scheme: dark) {
     body { color: var(--color-text-primary, #f4f4f5); background: var(--color-background-primary, #111114); }
-    .chip, .more, .back, .search input, .colors button { background: var(--color-background-primary, #1c1c1f); border-color: var(--color-border-primary, #3a3a40); }
-    .chip:hover, .more:hover, .back:hover, .colors button:hover { background: #2a2a30; }
+    .toolbar { border-bottom-color: var(--color-border-primary, #2f2f35); }
+    .chip, .back, .retry, .search input, .colors button { background: var(--color-background-primary, #1c1c1f); border-color: var(--color-border-primary, #3a3a40); }
+    .chip:hover, .back:hover, .retry:hover, .colors button:hover { background: #2a2a30; }
     .chip[aria-pressed="true"], .colors button[aria-pressed="true"] { background: #3D5FD9; color: #fff; }
     .row, .kit-product { border-bottom-color: var(--color-border-primary, #2f2f35); }
     .media { background: #111114; border-color: #2f2f35; }
     .badge { background: #22232a; color: #c9cdd8; }
     .badge.curated { background: #16361f; color: #b6f0c6; }
     .badge.customized { background: #222846; color: #c9d4ff; }
-    .meta-line, .stock, .swatches, .hint, .note, .information, .variants p, .meta p, .image-fallback, .section-title { color: var(--color-text-secondary, #c4c4cc); }
+    .meta-line, .stock, .swatches, .hint, .note, .status-line, .information, .variants p, .meta p, .image-fallback, .section-title { color: var(--color-text-secondary, #c4c4cc); }
+    .error-text { color: #fda29b; }
     .details, .external, .linkish { color: #8fa4ff; }
     .details:hover, .external:hover, .linkish:hover { color: #b6c4ff; background: rgba(143, 164, 255, 0.12); }
   }

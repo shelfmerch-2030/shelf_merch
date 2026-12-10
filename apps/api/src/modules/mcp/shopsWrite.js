@@ -150,6 +150,7 @@ export const SHOPS_EXECUTE_CREATE_DESCRIPTION = [
   'Seeds default categories and the default banner when those were omitted in prepare.',
   'A repeated key returns the original result. The same store name is not created twice.',
   'Uses the existing publish service and its category rule. Existing stores are not updated or published by creation.',
+  'After successful publication, use the returned live message to congratulate the user and offer creating a swag collection or sending points without automatically starting either action.',
 ].join(' ');
 
 export const SHOPS_PREPARE_UPDATE_DESCRIPTION = [
@@ -848,6 +849,15 @@ export async function executeShopUpdateForCaller(ctx, args) {
 
 export function shopWriteText(output, heading) {
   const shop = output.preview?.shop || output.preview || output;
+  if (!output.preview && !output.confirmationId && heading === 'Create store' && shop.status === 'live') {
+    return [
+      `🎉 Your **${shop.name}** is now live!`,
+      '',
+      'You can now create a swag collection, customize products with your logo, and publish them to your store. You can also send reward points to your employees.',
+      '',
+      'Would you like to create a swag collection or send points?',
+    ].join('\n');
+  }
   const lines = [
     heading,
     `${shop.name} (${shop.slug}) ${shop.status} ${shop.currencyMode}`,

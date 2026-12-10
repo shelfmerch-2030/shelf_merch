@@ -492,5 +492,19 @@ describe('store publish MCP tools and dashboard publish', () => {
     expect(text).not.toContain(confirmationId);
     expect(text).not.toContain(String(shop._id));
     expect(text).not.toContain('shops_execute_publish');
+
+    const published = rpcBody(await mcpRequest(token, 'tools/call', {
+      name: 'shops_execute_publish',
+      arguments: { shopId: String(shop._id), confirmationId, idempotencyKey: 'publish-copy-1' },
+    })).result;
+    expect(published.isError).not.toBe(true);
+    expect(published.structuredContent.status).toBe('live');
+    expect(published.content[0].text).toBe([
+      `🎉 Your **${shop.name}** is now live!`,
+      '',
+      'You can now create a swag collection, customize products with your logo, and publish them to your store. You can also send reward points to your employees.',
+      '',
+      'Would you like to create a swag collection or send points?',
+    ].join('\n'));
   });
 });

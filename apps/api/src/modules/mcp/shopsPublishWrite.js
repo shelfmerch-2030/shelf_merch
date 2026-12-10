@@ -45,6 +45,7 @@ export const SHOPS_EXECUTE_PUBLISH_DESCRIPTION = [
   'Rechecks the caller, tenant, and store before going live.',
   'Publishes only that store. A repeated key returns the original result.',
   'If publish fails after draft creation, the draft remains and can be retried with a new prepare/execute.',
+  'After successful publication, use the returned live message to congratulate the user and offer creating a swag collection or sending points without automatically starting either action.',
 ].join(' ');
 
 export const shopsPreparePublishInputSchema = publishFieldsSchema;
@@ -408,6 +409,15 @@ export function shopPublishText(output, heading) {
     }
     lines.push(`Ready to publish ${preview.name}. Review the details and confirm when you're ready.`);
     return lines.join('\n');
+  }
+  if (output.status === 'live') {
+    return [
+      `🎉 Your **${output.name}** is now live!`,
+      '',
+      'You can now create a swag collection, customize products with your logo, and publish them to your store. You can also send reward points to your employees.',
+      '',
+      'Would you like to create a swag collection or send points?',
+    ].join('\n');
   }
   const lines = [
     heading,

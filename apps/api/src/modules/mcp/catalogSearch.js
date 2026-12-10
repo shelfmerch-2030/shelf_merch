@@ -31,7 +31,7 @@ export const CATALOG_SEARCH_DESCRIPTION = [
   'Search the ShelfMerch selling catalog.',
   'When the user asks for top/first/show N products, pass limit=N. Results follow existing name order and are not popularity-ranked.',
   'When the host shows the catalog product card, that card is the only product presentation. Reply with one short sentence and do not repeat the product list, prices, images, or variants.',
-  'That card has no Select control and each call returns at most one page. pagination.total is the full match count, not the number of cards on screen.',
+  'The interactive catalog product card supports automatic pagination, search, and category filtering across the full matching catalog, and has no Select control. pagination.total is the full match count.',
   'To choose products for a collection, call collections_prepare_product_picker. That picker opens inside ChatGPT when MCP Apps UI is available. Do not ask the user to type product ids.',
   'A new swag collection starts with collections_get_swag_workflow. Follow its step before searching or publishing.',
   'Clients without that card should use the text result, which lists every product returned on this page and quotes each primaryImageUrl.',
@@ -207,10 +207,42 @@ export const catalogSearchOutputSchema = z.object({
     total: z.number().int(),
     totalPages: z.number().int(),
   }),
+  appliedFilters: z
+    .object({
+      query: z.string(),
+      category: z.string(),
+      minSellingPriceInr: z.number().int().nullable(),
+      maxSellingPriceInr: z.number().int().nullable(),
+    })
+    .optional(),
+  availableCategories: z
+    .array(
+      z.object({
+        name: z.string(),
+        count: z.number().int(),
+      }),
+    )
+    .optional(),
 });
 
 const PUBLIC_PRODUCT_FIELDS =
   'sku name brand category subcategory childCategory basePriceInr gstRate moq description primaryImageUrl variants status source';
+
+async function loadAvailableCategories(input = {}) {
+  const facetFilter = catalogSearchMongoFilter({
+    query: input.query,
+    minSellingPriceInr: input.minSellingPriceInr,
+    maxSellingPriceInr: input.maxSellingPriceInr,
+  });
+  const rows = await CatalogProduct.aggregate([
+    { $match: facetFilter },
+    { $group: { _id: '$category', count: { $sum: 1 } } },
+    { $sort: { _id: 1 } },
+  ]);
+  return rows
+    .filter((row) => typeof row._id === 'string' && row._id.trim())
+    .map((row) => ({ name: row._id.trim(), count: Number(row.count) || 0 }));
+}
 
 export async function searchCatalog(input = {}) {
   const filter = catalogSearchMongoFilter(input);
@@ -218,14 +250,15 @@ export async function searchCatalog(input = {}) {
     { page: input.page, limit: input.limit },
     { defaultLimit: DEFAULT_LIMIT, maxLimit: MAX_LIMIT },
   );
-  const [rows, total] = await Promise.all([
+  const [rows, total, availableCategories] = await Promise.all([
     CatalogProduct.find(filter)
       .select(PUBLIC_PRODUCT_FIELDS)
-      .sort({ name: 1, sku: 1 })
+      .sort({ name: 1, sku: 1, _id: 1 })
       .skip(skip)
       .limit(limit)
       .lean(),
     CatalogProduct.countDocuments(filter),
+    page === 1 ? loadAvailableCategories(input) : Promise.resolve(undefined),
   ]);
   const items = rows
     .map((row) =>
@@ -236,7 +269,17 @@ export async function searchCatalog(input = {}) {
       ),
     )
     .filter(Boolean);
-  return paginatedResponse(items, total, { page, limit });
+  const response = paginatedResponse(items, total, { page, limit });
+  response.appliedFilters = {
+    query: typeof input.query === 'string' ? input.query.trim() : '',
+    category: typeof input.category === 'string' ? input.category.trim() : '',
+    minSellingPriceInr: input.minSellingPriceInr ?? null,
+    maxSellingPriceInr: input.maxSellingPriceInr ?? null,
+  };
+  if (Array.isArray(availableCategories)) {
+    response.availableCategories = availableCategories;
+  }
+  return response;
 }
 
 export function officialImageNote(url) {
@@ -267,7 +310,7 @@ export function catalogSearchSummary(output) {
     'The catalog product card is the only product presentation.',
     'Reply with one short sentence.',
     'Do not add a product card, image preview, variant table, price list, or repeated product details.',
-    'The card shows this page only and has no Select button. To choose products for a collection, call collections_prepare_product_picker. The picker opens in this chat when MCP Apps UI is available.',
+    'The interactive card lets the user browse, search, and filter across all matching products and has no Select button. To choose products for a collection, call collections_prepare_product_picker. The picker opens in this chat when MCP Apps UI is available.',
   ].join(' ');
 }
 

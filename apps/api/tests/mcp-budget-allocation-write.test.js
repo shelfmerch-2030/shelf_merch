@@ -15,6 +15,11 @@ import { clearTenantLimitCache } from '../src/services/tenantGuardrails.service.
 import * as ledger from '../src/services/ledger.service.js';
 import { authHeader, makeEntity, makeFundedWallet, makeTenant, makeUser } from './helpers.js';
 import {
+  BUDGET_EXECUTE_DESCRIPTION,
+  BUDGET_PREPARE_DESCRIPTION,
+  budgetError,
+  budgetExecuteInputSchema,
+  budgetPrepareInputSchema,
   executeBudgetAllocation,
   prepareBudgetAllocation,
 } from '../src/modules/mcp/budgetsWrite.js';
@@ -196,7 +201,7 @@ describe('department budget allocation', () => {
     expect(JSON.stringify(prepared)).not.toContain('manager-budget@test.io');
   });
 
-  it('allocates and returns budget once, and blocks spent funds', async () => {
+  it('allocates budget once and rejects unsupported negative return amounts', async () => {
     const prepared = await prepareBudgetAllocation({
       tenantId: tenant._id,
       actorUserId: admin.user._id,
@@ -255,34 +260,42 @@ describe('department budget allocation', () => {
     expect(await WalletTransaction.countDocuments({ tenantId: tenant._id, type: 'allocation_to_entity' })).toBe(2);
     expect(budgetEmails).toEqual(['manager-budget@test.io']);
 
-    const release = await prepareBudgetAllocation({
-      tenantId: tenant._id,
-      actorUserId: admin.user._id,
-      input: input([{ entityId: sales._id, amount: -40 }]),
-    });
-    const released = await executeBudgetAllocation({
-      tenantId: tenant._id,
-      actorUserId: admin.user._id,
-      input: input([{ entityId: sales._id, amount: -40 }]),
-      confirmationId: release.confirmationId,
-      idempotencyKey: 'budget-return',
-    });
-    expect(released.allocatedAmount).toBe(460);
-    expect((await Entity.findOne({ _id: sales._id, tenantId: tenant._id })).allocatedAmount).toBe(60);
-
-    await ledger.createTransaction({
-      tenantId: tenant._id,
-      walletId: wallet._id,
-      type: 'campaign_spend',
-      amount: -50,
-      relatedEntityId: marketing._id,
-    });
     await expect(prepareBudgetAllocation({
       tenantId: tenant._id,
       actorUserId: admin.user._id,
-      input: input([{ entityId: marketing._id, amount: -360 }]),
-    })).rejects.toMatchObject({ code: 'ALLOCATION_EXCEEDS_UNSPENT' });
+      input: input([{ entityId: sales._id, amount: -40 }]),
+    })).rejects.toMatchObject({ code: 'UNSUPPORTED_BUDGET_RETURN' });
+    await expect(executeBudgetAllocation({
+      tenantId: tenant._id,
+      actorUserId: admin.user._id,
+      input: input([{ entityId: sales._id, amount: -40 }]),
+      confirmationId: prepared.confirmationId,
+      idempotencyKey: 'budget-return',
+    })).rejects.toMatchObject({ code: 'UNSUPPORTED_BUDGET_RETURN' });
+    expect((await Entity.findOne({ _id: sales._id, tenantId: tenant._id })).allocatedAmount).toBe(100);
     expect((await Entity.findOne({ _id: marketing._id, tenantId: tenant._id })).allocatedAmount).toBe(400);
+  });
+
+  it('tool descriptions and schemas only allow positive top-up allocations and block returns', () => {
+    expect(BUDGET_PREPARE_DESCRIPTION).toMatch(/positive INR deltas/i);
+    expect(BUDGET_PREPARE_DESCRIPTION).toMatch(/not supported/i);
+    expect(BUDGET_PREPARE_DESCRIPTION).not.toMatch(/negative returns unspent/i);
+    expect(BUDGET_EXECUTE_DESCRIPTION).toMatch(/positive/i);
+    expect(BUDGET_EXECUTE_DESCRIPTION).toMatch(/not supported/i);
+    expect(BUDGET_EXECUTE_DESCRIPTION).not.toMatch(/signed allocation deltas/i);
+
+    const negativePayload = input([{ entityId: sales._id, amount: -40 }]);
+    const zeroPayload = input([{ entityId: sales._id, amount: 0 }]);
+    const positivePayload = input([{ entityId: sales._id, amount: 40 }]);
+    expect(budgetPrepareInputSchema.safeParse(negativePayload).success).toBe(false);
+    expect(budgetPrepareInputSchema.safeParse(zeroPayload).success).toBe(false);
+    expect(budgetPrepareInputSchema.safeParse(positivePayload).success).toBe(true);
+    expect(budgetExecuteInputSchema.safeParse({
+      ...negativePayload,
+      confirmationId: 'c'.repeat(24),
+      idempotencyKey: 'idem-neg-1',
+    }).success).toBe(false);
+    expect(budgetError({ code: 'UNSUPPORTED_BUDGET_RETURN' }, 'fallback')).toMatch(/not supported/i);
   });
 
   it('prepares against ledger truth without repairing dirty wallet caches', async () => {
@@ -432,7 +445,7 @@ describe('department budget allocation', () => {
     const prepared = await prepareBudgetAllocation({
       tenantId: tenant._id,
       actorUserId: admin.user._id,
-      input: input([{ entityId: marketing._id, amount: -100 }]),
+      input: input([{ entityId: marketing._id, amount: 100 }]),
     });
     await ledger.createTransaction({
       tenantId: tenant._id,
@@ -444,7 +457,7 @@ describe('department budget allocation', () => {
     await expect(executeBudgetAllocation({
       tenantId: tenant._id,
       actorUserId: admin.user._id,
-      input: input([{ entityId: marketing._id, amount: -100 }]),
+      input: input([{ entityId: marketing._id, amount: 100 }]),
       confirmationId: prepared.confirmationId,
       idempotencyKey: 'spend-stale',
     })).rejects.toMatchObject({ code: 'CONFIRMATION_STALE' });

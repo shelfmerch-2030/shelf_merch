@@ -5,7 +5,6 @@ import { writeAudit } from '../../services/audit.service.js';
 import { User } from '../users/user.model.js';
 import { Entity } from '../entities/entity.model.js';
 import { Wallet } from '../wallets/wallet.model.js';
-import { allocateSchema } from '../wallets/wallets.validation.js';
 import { allocate } from '../wallets/wallets.service.js';
 import {
   readEntityLedgerTotals,
@@ -16,24 +15,31 @@ import { executeMcpWrite, prepareMcpWrite, readMcpWriteCompletion } from './mcpW
 
 const WRITE_ROLES = new Set(rolesForTenantArea('wallets', 'write'));
 
+const allocationLineSchema = z.object({
+  entityId: z.string().trim().regex(/^[a-fA-F0-9]{24}$/),
+  amount: z.number().finite().positive().describe('Positive INR top-up amount to allocate to this department.'),
+}).strict();
+
 const requestSchema = z.object({
   walletId: z.string().trim().regex(/^[a-fA-F0-9]{24}$/),
-  allocations: allocateSchema.shape.allocations,
+  allocations: z.array(allocationLineSchema).min(1),
 }).strict();
 
 export const BUDGET_PREPARE_DESCRIPTION = [
-  'Preview a company wallet allocation to one or more existing departments (dashboard Allocate Budget edit / top-up flow).',
-  'Company admins only. Amounts are signed INR deltas: positive assigns unallocated cash, negative returns unspent department budget.',
+  'Preview a company wallet budget top-up / allocation to one or more existing departments (dashboard Allocate Budget top-up flow).',
+  'Company admins only. Amounts must be positive INR deltas assigning unallocated organization wallet cash to a department.',
+  'Returning, reclaiming, or withdrawing department budget back to the organization wallet is not supported — do not offer or attempt negative amounts.',
   'Use wallet_list_balances for unallocatedAmount and entities_list for entityId and current allocatedAmount.',
   'For Split evenly across N selected departments: floor(unallocatedAmount / N) per department, put any remainder on the last department, matching the dashboard.',
-  'Spent budget cannot be withdrawn. The preview shows balances, department allocations before and after, the net change, remaining unallocated, and who would be notified.',
+  'The preview shows balances, department allocations before and after, the net change, remaining unallocated, and who would be notified.',
   'Nothing is saved. Applying it requires budget_execute_allocation.',
 ].join(' ');
 
 export const BUDGET_EXECUTE_DESCRIPTION = [
   'Apply the department budget allocation from budget_prepare_allocation.',
-  'Pass the same walletId and the same signed allocation deltas as the prepare call, plus confirmationId and a unique idempotencyKey (at least 8 characters).',
-  'Do not convert preview afterAllocated totals into amount — amount stays the delta (for example +2000, not 7000).',
+  'Pass the same walletId and the same positive allocation deltas as the prepare call, plus confirmationId and a unique idempotencyKey (at least 8 characters).',
+  'Returning department budget back to the organization wallet is not supported; amounts must be positive.',
+  'Do not convert preview afterAllocated totals into amount — amount stays the positive top-up delta (for example 2000, not 7000).',
   'Rechecks the caller, wallet, departments, and balances. Each line is stored once.',
   'A repeated key returns the original result and does not move the budget again.',
   'If the confirmation expired or balances changed, prepare again before execute.',
@@ -100,13 +106,21 @@ function businessInput(input) {
 }
 
 function parseAllocation(input) {
-  const parsed = requestSchema.safeParse(businessInput(input));
+  const raw = businessInput(input);
+  if (Array.isArray(raw.allocations) && raw.allocations.some((line) => typeof line?.amount === 'number' && line.amount < 0)) {
+    throw new ApiError(
+      400,
+      'Returning department budget to the organization wallet is not supported. Allocation amounts must be positive.',
+      'UNSUPPORTED_BUDGET_RETURN',
+    );
+  }
+  const parsed = requestSchema.safeParse(raw);
   if (!parsed.success) throw invalidDetails();
   const lines = parsed.data.allocations.map((line) => ({
     entityId: String(line.entityId),
     amount: line.amount,
   }));
-  if (lines.some((line) => !Number.isFinite(line.amount))) throw invalidDetails();
+  if (lines.some((line) => !Number.isFinite(line.amount) || line.amount <= 0)) throw invalidDetails();
   if (new Set(lines.map((line) => line.entityId)).size !== lines.length) throw invalidDetails();
   return { walletId: parsed.data.walletId, allocations: lines };
 }
@@ -411,6 +425,7 @@ const WRITE_ERRORS = {
   FORBIDDEN: 'You cannot allocate budget.',
   NOT_FOUND: 'That wallet or department was not found.',
   VALIDATION: 'Allocation details are not valid.',
+  UNSUPPORTED_BUDGET_RETURN: 'Returning department budget to the organization wallet is not supported. Allocation amounts must be positive.',
   ALLOCATION_EXCEEDS_BALANCE: 'This allocation exceeds the unallocated wallet balance.',
   ALLOCATION_EXCEEDS_UNSPENT: 'Cannot withdraw budget that has already been spent.',
   ALLOCATION_KEY_CONFLICT: 'This allocation was already recorded with different details.',

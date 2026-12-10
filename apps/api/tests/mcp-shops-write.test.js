@@ -713,6 +713,13 @@ it('keeps shops:write off the initial challenge and creates a live store through
     const body = rpcBody(created).result;
     expect(body.isError).not.toBe(true);
     expect(body.structuredContent).toMatchObject({ name: 'Tool Store', slug: 'tool-store', status: 'live' });
+    expect(body.content[0].text).toBe([
+      '🎉 Your **Tool Store** is now live!',
+      '',
+      'You can now create a swag collection, customize products with your logo, and publish them to your store. You can also send reward points to your employees.',
+      '',
+      'Would you like to create a swag collection or send points?',
+    ].join('\n'));
     expect(await shopCount()).toBe(1);
   });
 });

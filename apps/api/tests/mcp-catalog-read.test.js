@@ -13,8 +13,10 @@ import {
   catalogBrowseFilters,
   catalogCardSession,
   catalogColorPreview,
+  catalogCountLabel,
   catalogPageNote,
   catalogProductCardHtml,
+  mergeCatalogPage,
   publicCatalogProductUrl,
   catalogProductCards,
   catalogProductCardView,
@@ -174,7 +176,7 @@ describe('catalog read tools', () => {
     expect(productTool.description).toContain('primaryImageUrl');
     expect(productTool.description).toContain('web search');
     expect(productTool.description).toContain('inspiration');
-    expect(CATALOG_PRODUCT_CARD_URI).toBe('ui://shelfmerch/catalog-product-card-v9.html');
+    expect(CATALOG_PRODUCT_CARD_URI).toBe('ui://shelfmerch/catalog-product-card-v10.html');
     expect(productTool._meta.ui.resourceUri).toBe(CATALOG_PRODUCT_CARD_URI);
     expect(productTool._meta['openai/outputTemplate']).toBe(CATALOG_PRODUCT_CARD_URI);
     const searchTool = listed.result.tools.find((entry) => entry.name === 'catalog_search');
@@ -375,8 +377,14 @@ describe('catalog read tools', () => {
     expect(content.text).toContain('Image unavailable');
     expect(content.text).toContain('Product Information');
     expect(content.text).toContain('View details');
-    expect(content.text).toContain('Show more');
+    expect(content.text).toContain('IntersectionObserver');
+    expect(content.text).toContain('scroll-sentinel');
+    expect(content.text).toContain('catalog_search');
+    expect(content.text).toContain('Retry');
     expect(content.text).toContain('Back');
+    expect(content.text).not.toContain('Show more');
+    expect(content.text).not.toContain('Load more');
+    expect(content.text).not.toContain('loaded.');
     expect(content.text).toContain('ui/notifications/tool-result');
     expect(content.text.toLowerCase()).not.toContain('gst');
     expect(content.text).not.toContain('Polo');
@@ -487,8 +495,8 @@ describe('catalog read tools', () => {
     expect(catalogProductCardHtml()).toContain('list-stage');
     expect(catalogProductCardHtml()).not.toContain('hero-stage');
     expect(catalogProductCardHtml()).toContain('.details:hover');
-    expect(catalogProductCardHtml()).toContain('initialVisibleCount');
-    expect(catalogProductCardHtml()).toContain('rows.slice(0, shown)');
+    expect(catalogProductCardHtml()).toContain('mergeCatalogPage');
+    expect(catalogProductCardHtml()).toContain('catalogCountLabel');
     expect(catalogProductCardHtml()).toContain('linkish');
     expect(catalogProductCardHtml()).toContain('row-media');
     expect(catalogProductCardHtml()).toContain('list-stage');
@@ -496,7 +504,7 @@ describe('catalog read tools', () => {
     expect(catalogProductCardHtml()).toContain('.row-media, .kit-product-media { width: 100px;');
     expect(catalogProductCardHtml()).toContain('height: 110px');
     expect(catalogProductCardHtml()).toContain('linkish');
-    expect(catalogProductCardHtml()).toContain("version: '0.8.0'");
+    expect(catalogProductCardHtml()).toContain("version: '0.9.0'");
     expect(officialCatalogImageUrl('http://cdn.shopify.com/a.jpg')).toBe('');
     expect(officialCatalogImageUrl('javascript:alert(1)')).toBe('');
     expect(officialCatalogImageUrl('https://user:token@cdn.shopify.com/a.jpg')).toBe('');
@@ -549,9 +557,102 @@ describe('catalog read tools', () => {
     expect(catalogCardSession({ id: 'only-1', name: 'Only Bottle', sellingPriceInr: 500 }).mode).toBe('detail');
     expect(catalogCardSession({ items: [] }).views).toEqual([]);
     expect(CATALOG_GRID_PAGE).toBe(6);
-    const visible = session.views.slice(0, CATALOG_GRID_PAGE);
-    expect(visible).toHaveLength(6);
-    expect(session.views.slice(0, CATALOG_GRID_PAGE * 2)).toHaveLength(12);
-    expect(session.views.slice(0, CATALOG_GRID_PAGE * 4)).toHaveLength(19);
+    expect(catalogCountLabel(10, 109)).toBe('Showing 10 of 109 products');
+    expect(catalogCountLabel(109, 109)).toBe('Showing 109 of 109 products');
+    expect(catalogCountLabel(1, 1)).toBe('Showing 1 of 1 product');
+    expect(catalogCountLabel(0, 0)).toBe('No matching products.');
+
+    const seen = new Set();
+    const firstBatch = mergeCatalogPage([], seen, session.views.slice(0, 10));
+    expect(firstBatch.views).toHaveLength(10);
+    expect(firstBatch.added).toHaveLength(10);
+    // Retry / overlapping page never duplicates or drops items.
+    const retryBatch = mergeCatalogPage(firstBatch.views, seen, session.views.slice(8, 19));
+    expect(retryBatch.added).toHaveLength(9);
+    expect(retryBatch.views).toHaveLength(19);
+    expect(new Set(retryBatch.views.map((item) => item.productId)).size).toBe(19);
+  });
+
+  it('paginates across the full authorized catalog without duplicates or skipped products and returns full-catalog categories', async () => {
+    const categories = ['Apparel', 'Drinkware', 'Accessories'];
+    const docs = Array.from({ length: 35 }, (_, index) => ({
+      sku: `CAT-${String(index + 1).padStart(3, '0')}`,
+      name: `Catalog Item ${String(index + 1).padStart(3, '0')}`,
+      category: categories[index % categories.length],
+      basePriceInr: 200 + index,
+      gstRate: 18,
+      status: 'active',
+      source: { provider: 'manual' },
+      variants: [{ sku: `CAT-V-${index + 1}`, color: 'Black', size: 'M', stock: 5, enabled: true }],
+    }));
+    // Unauthorized / hidden rows that must never appear in pagination or category counts.
+    docs.push(
+      {
+        sku: 'DRAFT-EXCLUDED',
+        name: 'Draft Hidden Item',
+        category: 'SecretCategory',
+        basePriceInr: 500,
+        status: 'draft',
+        source: { provider: 'manual' },
+      },
+      {
+        sku: 'KIT-EXCLUDED',
+        name: 'Kit Hidden Item',
+        category: 'SecretCategory',
+        basePriceInr: 500,
+        status: 'active',
+        source: { provider: 'manual', kindOverride: 'kit' },
+      },
+      {
+        sku: 'INTERNAL-EXCLUDED',
+        name: 'Internal Hidden Item',
+        category: 'SecretCategory',
+        basePriceInr: 500,
+        status: 'active',
+        source: { provider: 'internal_import' },
+      },
+    );
+    await CatalogProduct.insertMany(docs);
+
+    const tenant = await makeTenant();
+    const { token } = await makeUser(tenant, 'company_admin', 'tenant');
+
+    const seenIds = new Set();
+    let page = 1;
+    let totalPages = 1;
+    let firstPageCategories = null;
+    while (page <= totalPages) {
+      const res = await callTool(token, 'catalog_search', { page, limit: 10 });
+      expect(res.isError).not.toBe(true);
+      expect(res.structuredContent.pagination.total).toBe(35);
+      expect(res.structuredContent.pagination.totalPages).toBe(4);
+      totalPages = res.structuredContent.pagination.totalPages;
+      if (page === 1) {
+        firstPageCategories = res.structuredContent.availableCategories;
+      }
+      for (const item of res.structuredContent.items) {
+        expect(seenIds.has(item.id)).toBe(false);
+        seenIds.add(item.id);
+      }
+      page += 1;
+    }
+    expect(seenIds.size).toBe(35);
+    expect(firstPageCategories).toEqual([
+      { name: 'Accessories', count: 11 },
+      { name: 'Apparel', count: 12 },
+      { name: 'Drinkware', count: 12 },
+    ]);
+
+    // Full-catalog category filter returns all 12 Apparel items across pages, not just page 1 matches.
+    const apparel = await callTool(token, 'catalog_search', { category: 'Apparel', page: 1, limit: 25 });
+    expect(apparel.structuredContent.pagination.total).toBe(12);
+    expect(apparel.structuredContent.items).toHaveLength(12);
+    expect(apparel.structuredContent.appliedFilters.category).toBe('Apparel');
+
+    // Full-catalog search finds items beyond the first 10 products.
+    const lateItem = await callTool(token, 'catalog_search', { query: 'Catalog Item 035', page: 1, limit: 25 });
+    expect(lateItem.structuredContent.pagination.total).toBe(1);
+    expect(lateItem.structuredContent.items[0].sku).toBe('CAT-035');
+    expect(lateItem.structuredContent.appliedFilters.query).toBe('Catalog Item 035');
   });
 });
