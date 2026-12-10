@@ -2,9 +2,13 @@ import { CATALOG_PRODUCT_CARD_MIME } from './catalogProductCard.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const SWAG_SETUP_URI = 'ui://shelfmerch/swag-setup-v1.html';
-export const SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v3.html';
-export const PREVIOUS_SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v2.html';
-export const SWAG_CATEGORIES_LEGACY_URIS = ['ui://shelfmerch/swag-categories-v2.html', 'ui://shelfmerch/swag-categories-v1.html'];
+export const SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v4.html';
+export const PREVIOUS_SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v3.html';
+export const SWAG_CATEGORIES_LEGACY_URIS = [
+  'ui://shelfmerch/swag-categories-v3.html',
+  'ui://shelfmerch/swag-categories-v2.html',
+  'ui://shelfmerch/swag-categories-v1.html',
+];
 
 function startSwagSetupCard(step) {
   const by = id => document.getElementById(id);
@@ -18,6 +22,8 @@ function startSwagSetupCard(step) {
   let busy = false;
   let uncertain = false;
   let sentReference;
+  let handoffFailed = false;
+  let handoffJustSent = false;
 
   function notify(method, params) {
     window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
@@ -65,16 +71,29 @@ function startSwagSetupCard(step) {
     by('fields').disabled = busy || uncertain || !allowed;
     by('continue').disabled = by('fields').disabled || (step === 'name' ? !by('name').value.trim() : !selected.size);
     const next = current?.nextCard;
-    retry.hidden = !uncertain && (!complete || !next);
-    retry.textContent = uncertain ? 'Check status' : sentReference && next?.reference === sentReference ? 'Check next step' : 'Open next step';
+    if (step === 'categories' && complete) {
+      const showRecovery = uncertain || handoffFailed || (Boolean(next) && !handoffJustSent);
+      retry.hidden = !showRecovery;
+      retry.textContent = uncertain ? 'Check status' : 'Open next step';
+    } else {
+      retry.hidden = !uncertain && (!complete || !next);
+      retry.textContent = uncertain ? 'Check status' : sentReference && next?.reference === sentReference ? 'Check next step' : 'Open next step';
+    }
     retry.disabled = busy;
   }
 
   function show(state, initialize = false) {
     current = state;
     const complete = state.card.completed;
-    if (complete) {
-      by('title').textContent = step === 'name' ? 'Collection setup complete' : 'Categories selected';
+    const cardRoot = document.querySelector('.sm-card');
+    if (complete && step === 'categories') {
+      cardRoot?.classList.add('sm-compact');
+      by('title').textContent = '✓ Categories selected';
+      by('summary').replaceChildren();
+      by('summary').hidden = true;
+    } else if (complete) {
+      cardRoot?.classList.remove('sm-compact');
+      by('title').textContent = 'Collection setup complete';
       const rows = Object.entries(state.card.summary).flatMap(([label, value]) => {
         const term = document.createElement('dt');
         const detail = document.createElement('dd');
@@ -202,13 +221,21 @@ function startSwagSetupCard(step) {
       : await rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }, 8000);
     if (result?.isError) throw new Error('ChatGPT could not open the next step.');
     sentReference = next.reference;
+    handoffFailed = false;
+    handoffJustSent = true;
     try { bridge?.setWidgetState?.({ ...bridge.widgetState, swagHandoff: { cardId: current.card.id, reference: sentReference } }); } catch { /* The server claims each next card once. */ }
-    status.textContent = 'Next step requested.';
+    status.textContent = step === 'categories' ? '' : 'Next step requested.';
   }
 
   async function handoff() {
     try { await followUp(); }
-    catch { status.textContent = 'This step is saved. Select Open next step to try again.'; }
+    catch {
+      handoffFailed = true;
+      handoffJustSent = false;
+      status.textContent = step === 'categories'
+        ? 'Categories saved. Select Open next step to try again.'
+        : 'This step is saved. Select Open next step to try again.';
+    }
   }
 
   form.addEventListener('submit', async event => {
@@ -310,6 +337,7 @@ label{display:flex;align-items:center;gap:8px} input[type=text]{box-sizing:borde
 .category-children{display:grid;gap:4px;margin:0 8px 8px 12px;padding:6px 0 0 8px;border-top:1px solid var(--sm-border);border-inline-start:1px solid var(--sm-border)}
 .category-branch .category-row label{padding:4px 6px;font-size:12.5px}
 input[type=checkbox]{accent-color:var(--sm-text);margin:0} p{margin:0} #status:empty{display:none} #retry{justify-self:start;border:1px solid var(--sm-border);background:var(--sm-field);color:var(--sm-text);border-radius:999px;padding:5px 12px}
+.sm-card.sm-compact{gap:6px;padding:10px 14px} .sm-card.sm-compact .sm-title{font-size:14px;font-weight:600}
 </style></head><body class="sm-widget"><main class="sm-card"><h1 id="title" class="sm-title">${setup ? 'Set up a swag collection' : 'Select categories'}</h1>
 <form id="setup" class="sm-section" hidden><fieldset id="fields" disabled>${setup
     ? '<label for="name">Collection name</label><input id="name" type="text" maxlength="160" required>'

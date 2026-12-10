@@ -11,7 +11,7 @@ import { listingKeysFromCollection } from '../shops/listingKeys.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { loadMcpActor } from './mcpWriteSafety.js';
 import { listCatalogCategories } from './catalogRead.js';
-import { indexSwagCategories, resolveSwagCategories } from './swagCategories.js';
+import { formatSelectedCategoryNames, indexSwagCategories, resolveSwagCategories } from './swagCategories.js';
 import { listShops } from './shopsRead.js';
 import { catalogSiteOrigin } from './catalogProductCard.js';
 import { McpCollectionPickerTicket } from './mcpCollectionPickerTicket.model.js';
@@ -1014,7 +1014,7 @@ async function runSwagCardAction(row, action, input) {
       break;
     case 'setCategories':
       await acceptCategories(row, input.categories);
-      if (!row.lastError) advanceSwagCard(row, 'products', { Categories: row.categories.join(', ') });
+      if (!row.lastError) advanceSwagCard(row, 'products', { Categories: formatSelectedCategoryNames(row.categories).join(', ') });
       break;
     case 'preparePicker': {
       if (await McpCollectionPickerTicket.exists({ tenantId: row.tenantId, userId: row.userId,

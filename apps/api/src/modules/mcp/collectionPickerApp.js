@@ -4,8 +4,13 @@ import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadWidgetHead
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v10.html';
-export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v5.html';
-export const SWAG_PICKER_LEGACY_URIS = ['ui://shelfmerch/swag-products-v4.html', 'ui://shelfmerch/swag-products-v3.html', 'ui://shelfmerch/swag-products-v2.html'];
+export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v6.html';
+export const SWAG_PICKER_LEGACY_URIS = [
+  'ui://shelfmerch/swag-products-v5.html',
+  'ui://shelfmerch/swag-products-v4.html',
+  'ui://shelfmerch/swag-products-v3.html',
+  'ui://shelfmerch/swag-products-v2.html',
+];
 export const COLLECTION_PICKER_LEGACY_URIS = [
   'ui://shelfmerch/collection-product-picker-v1.html',
   'ui://shelfmerch/collection-product-picker-v2.html',
@@ -55,6 +60,7 @@ export function collectionPickerAppResourceMeta() {
 
 const PICKER_APP_SOURCE = String.raw`
 const ROW_HEIGHT = 114;
+const SWAG_BATCH_SIZE = 6;
 const PICKER_HEIGHT = ${PICKER_HEIGHT};
 const LOAD_CAP = 500;
 const ARTWORK_CLAIM_WAIT_MS = 10_000;
@@ -62,6 +68,7 @@ const pending = new Map();
 let nextId = 1;
 let ticketId = '';
 let products = [];
+let visibleCount = SWAG_BATCH_SIZE;
 let pagination = { page: 0, limit: 24, total: 0, totalPages: 0 };
 let shops = [];
 let shopLocked = false;
@@ -205,7 +212,7 @@ function applyTheme(result) {
 
 function reportSize() {
   const width = document.documentElement.clientWidth || 360;
-  const height = SWAG_MODE && mode === 'done'
+  const height = SWAG_MODE
     ? Math.ceil(document.getElementById('picker').getBoundingClientRect().height) || PICKER_HEIGHT
     : PICKER_HEIGHT;
   post({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { width, height } });
@@ -253,6 +260,13 @@ function setStatus(message) {
 
 function progressText() {
   const total = Number(pagination.total) || products.length;
+  if (SWAG_MODE) {
+    const shown = Math.min(visibleCount, products.length);
+    document.getElementById('progress').textContent = total > 0
+      ? shown + ' of ' + total + (total === 1 ? ' product shown' : ' products shown')
+      : '0 products';
+    return;
+  }
   const visibleTotal = products.length < total ? products.length + ' of ' + total : total;
   document.getElementById('progress').textContent = visibleTotal + (total === 1 ? ' product' : ' products');
 }
@@ -386,19 +400,20 @@ function visibleRange() {
 function productCard(product) {
   const article = document.createElement('article');
   article.className = 'card product-row';
-  article.style.height = ROW_HEIGHT + 'px';
+  if (!SWAG_MODE) article.style.height = ROW_HEIGHT + 'px';
   const media = document.createElement('div');
   media.className = 'media';
   if (product.primaryImageUrl) {
     const image = document.createElement('img');
     image.alt = '';
     image.loading = 'lazy';
+    image.decoding = 'async';
     image.src = product.primaryImageUrl;
     media.append(image);
   } else {
     const empty = document.createElement('p');
     empty.className = 'image-fallback';
-    empty.textContent = 'No catalog image';
+    empty.textContent = SWAG_MODE ? 'No image' : 'No catalog image';
     media.append(empty);
   }
   const body = document.createElement('div');
@@ -406,27 +421,58 @@ function productCard(product) {
   const name = document.createElement('h2');
   name.className = 'name';
   name.textContent = product.name;
-  const category = document.createElement('p');
-  category.className = 'category';
-  category.textContent = [product.category, product.subcategory].filter((entry, index, entries) =>
+  const categoryText = [product.category, product.subcategory].filter((entry, index, entries) =>
     entry && (index === 0 || entry.toLowerCase() !== entries[0].toLowerCase())).join(' · ');
-  const price = document.createElement('p');
-  price.className = 'price';
-  price.textContent = priceLabel(product.sellingPriceInr);
+  const priceText = priceLabel(product.sellingPriceInr);
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'select';
+  button.className = SWAG_MODE ? 'select swag-toggle' : 'select';
   const chosen = selected.has(product.id);
-  button.textContent = chosen ? 'Selected' : 'Select';
-  button.setAttribute('aria-label', (chosen ? 'Selected: ' : 'Select ') + product.name);
-  button.setAttribute('aria-pressed', String(chosen));
-  button.addEventListener('click', () => toggle(product, button));
-  body.append(name, price, category);
-  if (product.description) {
-    const description = document.createElement('p');
-    description.className = 'product-description';
-    description.textContent = product.description;
-    body.append(description);
+  if (SWAG_MODE) {
+    button.textContent = chosen ? '−' : '+';
+    button.setAttribute('aria-label', (chosen ? 'Remove ' : 'Select ') + product.name);
+    button.setAttribute('aria-pressed', String(chosen));
+    button.addEventListener('click', () => toggle(product, button));
+    const meta = document.createElement('div');
+    meta.className = 'row-meta';
+    if (priceText) {
+      const price = document.createElement('span');
+      price.className = 'price';
+      price.textContent = priceText;
+      meta.append(price);
+    }
+    if (priceText && categoryText) {
+      const dot = document.createElement('span');
+      dot.className = 'meta-sep';
+      dot.setAttribute('aria-hidden', 'true');
+      dot.textContent = '•';
+      meta.append(dot);
+    }
+    if (categoryText) {
+      const category = document.createElement('span');
+      category.className = 'category';
+      category.textContent = categoryText;
+      meta.append(category);
+    }
+    body.append(name, meta);
+  } else {
+    const category = document.createElement('p');
+    category.className = 'category';
+    category.textContent = categoryText;
+    const price = document.createElement('p');
+    price.className = 'price';
+    price.textContent = priceText;
+    button.textContent = chosen ? 'Selected' : 'Select';
+    button.setAttribute('aria-label', (chosen ? 'Selected: ' : 'Select ') + product.name);
+    button.setAttribute('aria-pressed', String(chosen));
+    button.addEventListener('click', () => toggle(product, button));
+    body.append(name, price, category);
+    if (product.description) {
+      const description = document.createElement('p');
+      description.className = 'product-description';
+      description.textContent = product.description;
+      body.append(description);
+    }
   }
   article.append(media, body, button);
   return article;
@@ -483,6 +529,7 @@ function paint(force) {
   const review = document.getElementById('review');
   const list = document.getElementById('list');
   const reviewButton = document.getElementById('review-button');
+  const viewMoreButton = document.getElementById('view-more');
   const back = document.getElementById('back');
   const confirm = document.getElementById('confirm');
   reviewButton.hidden = mode !== 'grid';
@@ -491,9 +538,21 @@ function paint(force) {
   confirm.hidden = mode !== 'review';
   confirm.disabled = !canConfirm() || loading;
   reviewButton.disabled = selected.size === 0 || SWAG_MODE && startingSwag;
-  if (SWAG_MODE) document.getElementById('search-form').hidden = mode !== 'grid';
+  if (SWAG_MODE && viewMoreButton) {
+    const total = Number(pagination.total) || products.length;
+    const hasMore = mode === 'grid' && (
+      visibleCount < products.length
+      || (products.length < total && products.length < LOAD_CAP && !stalled)
+    );
+    viewMoreButton.hidden = !hasMore;
+    viewMoreButton.disabled = loading || startingSwag;
+    viewMoreButton.textContent = loading ? 'Loading…' : 'View more';
+  }
   if (mode === 'done') {
-    if (SWAG_MODE) back.disabled = confirm.disabled = reviewButton.disabled = true;
+    if (SWAG_MODE) {
+      back.disabled = confirm.disabled = reviewButton.disabled = true;
+      if (viewMoreButton) viewMoreButton.hidden = true;
+    }
     list.hidden = true;
     review.hidden = true;
     const done = document.getElementById('done');
@@ -506,15 +565,27 @@ function paint(force) {
     review.hidden = false;
     review.replaceChildren();
     const heading = document.createElement('h2');
-    heading.textContent = 'Review ' + selected.size + ' products';
+    heading.textContent = 'Review ' + selected.size + (selected.size === 1 ? ' product' : ' products');
     const note = document.createElement('p');
     note.textContent = 'Confirming saves a draft collection. It is not published.';
     review.append(heading, note);
     for (const product of selected.values()) review.append(reviewCard(product));
+    if (SWAG_MODE) reportSize();
     return;
   }
   review.hidden = true;
   list.hidden = false;
+  if (SWAG_MODE) {
+    const shown = Math.min(visibleCount, products.length);
+    const key = 'swag:' + shown + ':' + selected.size + ':' + products.length + ':' + (loading ? 1 : 0);
+    if (!force && key === paintedKey) return;
+    paintedKey = key;
+    const frag = document.createDocumentFragment();
+    for (const product of products.slice(0, shown)) frag.append(productCard(product));
+    list.replaceChildren(frag);
+    reportSize();
+    return;
+  }
   const range = visibleRange();
   const key = range.start + ':' + range.end + ':' + selected.size + ':' + products.length + ':' + (loading ? 1 : 0);
   if (!force && key === paintedKey) return;
@@ -536,6 +607,16 @@ function paint(force) {
     more.addEventListener('click', () => loadNext());
     list.append(more);
   }
+}
+
+async function viewMoreSwagProducts() {
+  if (!SWAG_MODE || loading || startingSwag || mode !== 'grid') return;
+  visibleCount += SWAG_BATCH_SIZE;
+  if (visibleCount <= products.length || stalled || (pagination.total > 0 && products.length >= pagination.total)) {
+    paint(true);
+    return;
+  }
+  await loadNext();
 }
 
 async function loadNext() {
@@ -562,11 +643,12 @@ async function loadNext() {
   } finally {
     loading = false;
     paint(true);
-    if (!stalled) maybeLoadMore();
+    if (!stalled && !SWAG_MODE) maybeLoadMore();
   }
 }
 
 function maybeLoadMore() {
+  if (SWAG_MODE) return;
   if (loading || stalled) return;
   if ((pagination.total > 0 && products.length >= pagination.total) || products.length >= LOAD_CAP) return;
   const list = document.getElementById('list');
@@ -769,7 +851,14 @@ async function refreshSwagPicker() {
     const name = document.getElementById('name');
     name.value = swag.state.name;
     name.readOnly = true;
+    const titleEl = document.getElementById('picker').querySelector('h1');
+    if (titleEl) {
+      titleEl.textContent = swag.state.name
+        ? 'Select products for ' + swag.state.name
+        : 'Select products';
+    }
     products = [];
+    visibleCount = SWAG_BATCH_SIZE;
     pagination = { page: 0, limit: 24, total: 0, totalPages: 0 };
     stalled = false;
     restore();
@@ -785,11 +874,10 @@ async function refreshSwagPicker() {
       const body = await swagAction('listProducts', { ticketId, page: 1, query });
       applyPage(body);
       for (const item of body.selectedProducts || []) if (!selected.has(item.id)) selected.set(item.id, item);
-      setStatus(products.length ? '' : 'No products match your selected categories and search.');
+      setStatus(products.length ? '' : 'No products match your selected categories.');
     }
     paint(true);
     reportSize();
-    maybeLoadMore();
   } catch (error) {
     if (!document.getElementById('message').hidden) {
       document.getElementById('message').hidden = true;
@@ -885,18 +973,13 @@ function boot(params) {
 
 function startCollectionProductPicker() {
   if (SWAG_MODE) {
+    document.documentElement.classList.add('swag-mode');
     document.getElementById('recover-swag').addEventListener('click', () => void (
       mode === 'done' ? recoverArtworkHandoff() : refreshSwagPicker()));
+    document.getElementById('view-more')?.addEventListener('click', () => void viewMoreSwagProducts());
     if (typeof ResizeObserver === 'function') new ResizeObserver(() => {
-      if (mode === 'done') reportSize();
+      reportSize();
     }).observe(document.getElementById('picker'), { box: 'border-box' });
-    document.getElementById('search-form').addEventListener('submit', event => {
-      event.preventDefault();
-      if (loading || startingSwag || mode !== 'grid') return;
-      query = document.getElementById('query').value.trim();
-      document.getElementById('list').scrollTop = 0;
-      void refreshSwagPicker();
-    });
     window.addEventListener('openai:set_globals', event => boot(event.detail?.globals?.toolResponseMetadata));
     boot(window.openai?.toolResponseMetadata);
   }
@@ -1045,9 +1128,37 @@ export function collectionPickerAppHtml(swag = false) {
   }
   #artwork.upload-card { padding: 0; }
   #artwork[hidden] { display: none; }
-  #search-form { display: flex; gap: 8px; }
-  #search-form[hidden] { display: none; }
-  html.swag-summary, html.swag-summary body { height: auto; }
+  html.swag-mode, html.swag-mode body, html.swag-summary, html.swag-summary body { height: auto; }
+  .app.swag-picker { height: auto; max-height: none; gap: 10px; padding: 6px 0 2px; }
+  .swag-picker .picker-header { gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--sm-border); }
+  .swag-picker .fields { display: none; }
+  .swag-picker .sm-title { font-size: 15px; font-weight: 600; line-height: 1.3; }
+  .swag-picker .picker-meta { font-size: 12px; gap: 6px; color: var(--sm-muted); }
+  .swag-picker #list { flex: none; overflow: visible; scrollbar-gutter: auto; }
+  .swag-picker #review { overflow: visible; }
+  .swag-picker .product-row { grid-template-columns: 48px minmax(0, 1fr) auto; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--sm-border); }
+  .swag-picker .product-row:last-child { border-bottom: 0; }
+  .swag-picker .product-row .media { width: 48px; height: 48px; border-radius: 8px; background: var(--sm-field); }
+  .swag-picker .product-row .body { gap: 2px; }
+  .swag-picker .product-row .name { font-size: 13.5px; font-weight: 550; line-height: 1.3; -webkit-line-clamp: 1; }
+  .swag-picker .row-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; min-width: 0; }
+  .swag-picker .row-meta .price { font-size: 12.5px; font-weight: 600; color: var(--sm-text); flex: none; }
+  .swag-picker .row-meta .meta-sep { color: var(--sm-muted); flex: none; }
+  .swag-picker .row-meta .category { color: var(--sm-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .swag-picker .swag-toggle { width: 30px; height: 30px; min-height: 30px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 16px; line-height: 1; font-weight: 500; border: 1px solid var(--sm-border); background: transparent; color: var(--sm-text); transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+  .swag-picker .swag-toggle:hover { background: var(--sm-field); }
+  .swag-picker .swag-toggle[aria-pressed="true"] { background: var(--sm-field); border-color: var(--sm-text); color: var(--sm-text); }
+  .swag-picker .swag-toggle[aria-pressed="true"]::before { content: none; }
+  .swag-picker .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; }
+  .swag-picker #view-more { border: 1px solid var(--sm-border); background: transparent; color: var(--sm-text); border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 500; }
+  .swag-picker #view-more:hover { background: var(--sm-field); }
+  .swag-picker #view-more:disabled { opacity: 0.55; }
+  .swag-picker #review-button { min-height: 36px; padding: 7px 16px; font-size: 13px; margin-inline-start: auto; }
+  @media (max-width: 380px) {
+    .swag-picker .product-row { grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-rows: auto; gap: 8px; padding: 7px 2px; }
+    .swag-picker .product-row .media { grid-row: auto; width: 44px; height: 44px; }
+    .swag-picker .product-row .swag-toggle { grid-column: auto; justify-self: auto; min-height: 30px; padding: 0; }
+  }
   .app.swag-completed { height: auto; max-height: none; min-width: 0; }
   .swag-completed .actions[hidden] { display: none; }
   .swag-completed #recover-swag { max-width: 100%; white-space: normal; padding: 5px 12px; border: 1px solid var(--sm-border); border-radius: 999px; background: var(--sm-field); color: var(--sm-text); }
@@ -1056,16 +1167,15 @@ export function collectionPickerAppHtml(swag = false) {
 </head>
 <body class="sm-widget">
 <p id="message">Loading ShelfMerch products…</p>
-<div id="picker" class="app sm-card" hidden>
+<div id="picker" class="app sm-card${swag ? ' swag-picker' : ''}" hidden>
   <header class="picker-header">
     <h1 class="sm-title">Select products</h1>
     <div class="fields">
       <input id="name" type="text" maxlength="160" placeholder="Collection name" aria-label="Collection name">
       <div id="shop-slot"></div>
     </div>
-    <div class="picker-meta" aria-live="polite"><span id="progress"></span><span aria-hidden="true">·</span><span id="count">0 selected</span></div>
+    <div class="picker-meta" aria-live="polite"><span id="progress"></span><span aria-hidden="true">${swag ? '•' : '·'}</span><span id="count">0 selected</span></div>
   </header>
-  ${swag ? '<form id="search-form" role="search"><input id="query" type="search" maxlength="120" placeholder="Search products" aria-label="Search products"><button type="submit">Search</button></form>' : ''}
   <div id="list" role="region" aria-label="Products" tabindex="0"></div>
   <div id="review" hidden></div>
   <p id="done" hidden></p>
@@ -1075,6 +1185,7 @@ export function collectionPickerAppHtml(swag = false) {
   </section>`}
   <p id="status" aria-live="polite"></p>
   <div class="actions">
+    ${swag ? '<button id="view-more" type="button" hidden>View more</button>' : ''}
     <button id="review-button" class="sm-primary" type="button" disabled>Review selection</button>
     <button id="back" type="button" hidden>Back</button>
     <button id="confirm" class="sm-primary" type="button" hidden>Confirm and save draft</button>

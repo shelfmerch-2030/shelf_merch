@@ -3,6 +3,60 @@ import { categoryFilter, categoryFilterNames } from '../catalog/catalogFilters.j
 const normalize = value => String(value).trim().toLowerCase().replace(/\s+/g, ' ');
 const pathLabel = path => path.join(' > ');
 
+/**
+ * Turn stored category paths (e.g. "Apparel > Apparel > Polo") into clean,
+ * user-facing category names without duplicate parent segments.
+ * Preserves selection order and disambiguates only when two distinct paths share a leaf name.
+ */
+export function formatSelectedCategoryNames(categories) {
+  const parsed = (Array.isArray(categories) ? categories : [])
+    .map(raw => {
+      const parts = String(raw || '')
+        .split('>')
+        .map(part => part.trim())
+        .filter(Boolean);
+      const deduped = [];
+      for (const part of parts) {
+        if (!deduped.length || normalize(deduped.at(-1)) !== normalize(part)) {
+          deduped.push(part);
+        }
+      }
+      return deduped;
+    })
+    .filter(parts => parts.length > 0);
+
+  const leafPaths = new Map();
+  for (const parts of parsed) {
+    const leafKey = normalize(parts.at(-1));
+    const pathKey = parts.map(normalize).join('>');
+    if (!leafPaths.has(leafKey)) leafPaths.set(leafKey, new Set());
+    leafPaths.get(leafKey).add(pathKey);
+  }
+
+  const seen = new Set();
+  const names = [];
+  for (const parts of parsed) {
+    const leaf = parts.at(-1);
+    const ambiguousLeaf = leafPaths.get(normalize(leaf)).size > 1;
+    const display = ambiguousLeaf ? parts.join(' › ') : leaf;
+    const key = normalize(display);
+    if (!seen.has(key)) {
+      seen.add(key);
+      names.push(display);
+    }
+  }
+  return names;
+}
+
+/** Format display category names as a natural English list with an Oxford comma. */
+export function formatNaturalCategoryList(names) {
+  const list = (Array.isArray(names) ? names : []).map(item => String(item || '').trim()).filter(Boolean);
+  if (!list.length) return '';
+  if (list.length === 1) return list[0];
+  if (list.length === 2) return `${list[0]} and ${list[1]}`;
+  return `${list.slice(0, -1).join(', ')}, and ${list.at(-1)}`;
+}
+
 export function indexSwagCategories(nodes, ancestors = [], entries = []) {
   for (const node of nodes) {
     const path = [...ancestors, node.name];

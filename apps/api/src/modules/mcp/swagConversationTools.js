@@ -16,6 +16,7 @@ import {
   SWAG_PUBLISH_CONFIRM_URI, SWAG_PUBLISH_REVIEW_URI, SWAG_STORE_URI,
 } from './swagPhase4App.js';
 import { uploadAppResourceMeta } from './chatFileUploadApp.js';
+import { formatNaturalCategoryList, formatSelectedCategoryNames } from './swagCategories.js';
 import {
   openSwagConversationCard, readSwagConversation, renewSwagConversationHandoff, resumeSwagConversation,
   startSwagConversation, submitSwagConversationAction, swagResumeSchema, swagSetupPrefillSchema,
@@ -41,6 +42,7 @@ const actionSchema = z.object({
 const storeArtworkSchema = chatUploadInput;
 
 const currentCardGuidance = 'The card is shown above your reply. Use the reply from ShelfMerch in one short sentence. Keep internal references and tool names out of the conversation. Never confirm or publish from chat text.';
+const productsCardGuidance = 'The product picker card is shown above your reply. Present the reply from ShelfMerch naturally as returned, keeping the selected category names intact. Keep internal references, category IDs, and tool names out of the conversation. Never confirm or publish from chat text.';
 const handoffGuidance = 'Use the exact reference and cardReference from swagCollection model context. If the context is missing, ask the user to return to the saved card to retry. Never guess references or start another collection in response to a follow-up.';
 
 function swagReply({ card, state }) {
@@ -50,6 +52,16 @@ function swagReply({ card, state }) {
     const count = Number(card.summary?.Products);
     if (card.completed && Number.isFinite(count) && count > 0) {
       return `Your collection draft is saved with ${count} product${count === 1 ? '' : 's'}.`;
+    }
+    const categoryNames = formatSelectedCategoryNames(state.categories);
+    if (categoryNames.length) {
+      return [
+        '✅ **Categories selected!**',
+        '',
+        `I've added **${formatNaturalCategoryList(categoryNames)}** to your collection.`,
+        '',
+        "Now, let's choose the products you'd like to include.",
+      ].join('\n');
     }
     return 'Browse products in your selected categories and choose what to include in your collection.';
   }
@@ -150,7 +162,7 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
       server.registerResource(`${item.tool}_previous_${index}`, uri, resource, async () => item.read(uri));
     }
     server.registerTool(item.tool, {
-      title: item.title, description: item.description + ' ' + currentCardGuidance, inputSchema: item.inputSchema,
+      title: item.title, description: item.description + ' ' + (item.tool === 'collections_open_swag_products' ? productsCardGuidance : currentCardGuidance), inputSchema: item.inputSchema,
       outputSchema: z.object({ reply: z.string() }),
       scopeChallenge: requireScopes(...item.scopes),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
