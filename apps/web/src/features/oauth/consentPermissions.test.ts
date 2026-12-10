@@ -1,91 +1,42 @@
 import { describe, expect, it } from "vitest";
-import { permissionLines, READ_PERMISSION_LABELS } from "./consentPermissions";
+import { requestedPermissions } from "./consentPermissions";
 
-const READ_SCOPES = [
-  "catalog:read",
-  "orders:read",
-  "campaigns:read",
-  "wallets:read",
-  "employees:read",
-  "gifts:read",
-];
-
-describe("permissionLines", () => {
-  it("shows the six read permissions and hides offline_access", () => {
-    const lines = permissionLines(`${READ_SCOPES.join(" ")} offline_access openid`);
-    expect(lines).toEqual(READ_SCOPES.map((scope) => READ_PERMISSION_LABELS[scope]));
-    expect(lines.join(" ")).not.toContain("offline_access");
-    expect(lines.join(" ")).not.toContain("openid");
-  });
-
-  it("keeps a catalog-only grant on the catalog permission", () => {
-    expect(permissionLines("catalog:read")).toEqual([READ_PERMISSION_LABELS["catalog:read"]]);
-  });
-  it("shows employee write only when that scope was requested", () => {
-    const lines = permissionLines("employees:read employees:write offline_access");
-    expect(lines).toEqual([
-      "Read employees (employees:read)",
-      "Manage employees (employees:write)",
+describe("requestedPermissions", () => {
+  it("groups requested read access and omits protocol scopes and unrequested write access", () => {
+    expect(requestedPermissions("catalog:read orders:read campaigns:read wallets:read employees:read gifts:read offline_access openid")).toEqual([
+      { label: "View workspace information", description: "including your product catalog, orders, campaigns, wallets, employee records, and gifts." },
     ]);
-    expect(permissionLines(READ_SCOPES.join(" ")).join(" ")).not.toContain("employees:write");
-  });
-  it("shows campaign drafts only when that scope was requested", () => {
-    const lines = permissionLines("campaigns:read campaigns:draft offline_access");
-    expect(lines).toEqual([
-      "Read campaigns (campaigns:read)",
-      "Create campaign drafts (campaigns:draft)",
-    ]);
-    expect(permissionLines(READ_SCOPES.join(" ")).join(" ")).not.toContain("campaigns:draft");
+    expect(requestedPermissions("openid offline_access")).toEqual([]);
   });
 
-  it("shows store write only when that scope was requested", () => {
-    const lines = permissionLines("catalog:read shops:write offline_access");
-    expect(lines).toEqual([
-      "Read the product catalog (catalog:read)",
-      "Manage company stores (shops:write)",
+  it.each([
+    ["employees:write", "create and update employee records"],
+    ["campaigns:draft", "save campaign drafts"],
+    ["shops:write", "manage company stores"],
+    ["shops:catalog", "choose products for store catalogs"],
+    ["wallets:allocate", "allocate department budgets"],
+    ["wallets:setup", "set up organisation wallets and submit top-up requests"],
+    ["campaigns:send", "send campaign rewards"],
+    ["campaigns:merchandise", "create and launch kit campaigns"],
+    ["shops:publish", "publish swag collections"],
+    ["entities:write", "set up departments"],
+  ])("describes %s without implying any other actions", (scope, action) => {
+    expect(requestedPermissions(`${scope} ${scope} offline_access`)).toEqual([
+      { label: "Take actions on your behalf", description: `with permission to ${action}.` },
     ]);
-    expect(permissionLines(READ_SCOPES.join(" ")).join(" ")).not.toContain("shops:write");
   });
 
-  it("shows store catalog only when that scope was requested", () => {
-    const lines = permissionLines("catalog:read shops:catalog offline_access");
-    expect(lines).toEqual([
-      "Read the product catalog (catalog:read)",
-      "Choose store products (shops:catalog)",
+  it("keeps department views and unfamiliar permissions distinct", () => {
+    expect(requestedPermissions("entities:read partner:access")).toEqual([
+      { label: "View workspace information", description: "including departments." },
+      { label: "Request additional permissions", description: "partner:access." },
     ]);
-    expect(permissionLines(READ_SCOPES.join(" ")).join(" ")).not.toContain("shops:catalog");
   });
 
-  it("shows budget allocation only when that scope was requested", () => {
-    const lines = permissionLines("catalog:read wallets:allocate offline_access");
-    expect(lines).toEqual([
-      "Read the product catalog (catalog:read)",
-      "Allocate department budgets (wallets:allocate)",
+  it("summarises several write areas together without adding employee access", () => {
+    expect(requestedPermissions("catalog:read shops:write campaigns:draft wallets:allocate shops:publish")).toEqual([
+      { label: "View workspace information", description: "including your product catalog." },
+      { label: "Take actions on your behalf", description: "with permission to manage company stores, save campaign drafts, allocate department budgets, and publish swag collections." },
     ]);
-    expect(permissionLines(READ_SCOPES.join(" ")).join(" ")).not.toContain("wallets:allocate");
   });
-
-  it("shows campaign send only when that scope was requested", () => {
-    const lines = permissionLines("catalog:read campaigns:send offline_access");
-    expect(lines).toEqual([
-      "Read the product catalog (catalog:read)",
-      "Send campaign rewards (campaigns:send)",
-    ]);
-    expect(permissionLines(READ_SCOPES.join(" ")).join(" ")).not.toContain("campaigns:send");
-  });
-
-  it("shows kit campaigns and collection publishing only when those scopes were requested", () => {
-    expect(permissionLines("catalog:read campaigns:merchandise offline_access")).toEqual([
-      "Read the product catalog (catalog:read)",
-      "Send kit campaigns (campaigns:merchandise)",
-    ]);
-    expect(permissionLines("catalog:read shops:publish offline_access")).toEqual([
-      "Read the product catalog (catalog:read)",
-      "Publish store collections (shops:publish)",
-    ]);
-    const reads = permissionLines(READ_SCOPES.join(" ")).join(" ");
-    expect(reads).not.toContain("campaigns:merchandise");
-    expect(reads).not.toContain("shops:publish");
-  });
-
 });

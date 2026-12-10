@@ -1,30 +1,45 @@
 const PROTOCOL_SCOPES = new Set(["openid", "offline_access"]);
 
-export const READ_PERMISSION_LABELS: Record<string, string> = {
-  "catalog:read": "Read the product catalog (catalog:read)",
-  "orders:read": "Read orders (orders:read)",
-  "campaigns:read": "Read campaigns (campaigns:read)",
-  "wallets:read": "Read wallets (wallets:read)",
-  "employees:read": "Read employees (employees:read)",
-  "gifts:read": "Read gifts (gifts:read)",
-  "employees:write": "Manage employees (employees:write)",
-  "campaigns:draft": "Create campaign drafts (campaigns:draft)",
-  "shops:write": "Manage company stores (shops:write)",
-  "shops:catalog": "Choose store products (shops:catalog)",
-  "wallets:allocate": "Allocate department budgets (wallets:allocate)",
-  "wallets:setup": "Set up organization budget wallets (wallets:setup)",
-  "campaigns:send": "Send campaign rewards (campaigns:send)",
-  "campaigns:merchandise": "Send kit campaigns (campaigns:merchandise)",
-  "shops:publish": "Publish store collections (shops:publish)",
-  "entities:read": "Read departments (entities:read)",
-  "entities:write": "Set up departments (entities:write)",
-};
+const READ_PERMISSIONS = new Map([
+  ["catalog:read", "your product catalog"],
+  ["orders:read", "orders"],
+  ["campaigns:read", "campaigns"],
+  ["wallets:read", "wallets"],
+  ["employees:read", "employee records"],
+  ["gifts:read", "gifts"],
+  ["entities:read", "departments"],
+]);
 
-/** Workspace permissions shown on the consent screen. Protocol scopes are omitted. */
-export function permissionLines(scope: string) {
-  const lines = String(scope || "")
-    .split(/\s+/)
-    .filter((item) => item && !PROTOCOL_SCOPES.has(item))
-    .map((item) => READ_PERMISSION_LABELS[item] || item);
-  return lines.length ? lines : [READ_PERMISSION_LABELS["catalog:read"]];
+const WRITE_PERMISSIONS = new Map([
+  ["employees:write", "create and update employee records"],
+  ["campaigns:draft", "save campaign drafts"],
+  ["shops:write", "manage company stores"],
+  ["shops:catalog", "choose products for store catalogs"],
+  ["wallets:allocate", "allocate department budgets"],
+  ["wallets:setup", "set up organisation wallets and submit top-up requests"],
+  ["campaigns:send", "send campaign rewards"],
+  ["campaigns:merchandise", "create and launch kit campaigns"],
+  ["shops:publish", "publish swag collections"],
+  ["entities:write", "set up departments"],
+]);
+
+const list = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
+
+export function requestedPermissions(scope: string) {
+  const reads: string[] = [];
+  const writes: string[] = [];
+  const other: string[] = [];
+  for (const item of new Set(scope.split(/\s+/).filter(Boolean))) {
+    const read = READ_PERMISSIONS.get(item);
+    const write = WRITE_PERMISSIONS.get(item);
+    if (read) reads.push(read);
+    else if (write) writes.push(write);
+    else if (!PROTOCOL_SCOPES.has(item)) other.push(item);
+  }
+
+  const permissions: { label: string; description: string }[] = [];
+  if (reads.length) permissions.push({ label: "View workspace information", description: `including ${list.format(reads)}.` });
+  if (writes.length) permissions.push({ label: "Take actions on your behalf", description: `with permission to ${list.format(writes)}.` });
+  if (other.length) permissions.push({ label: "Request additional permissions", description: `${list.format(other)}.` });
+  return permissions;
 }

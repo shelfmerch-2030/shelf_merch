@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { AuthLayout } from "@/features/auth/views/AuthLayout";
 import { clearSession, getAccessToken, isAuthenticated } from "@/services/auth-store";
-import { permissionLines } from "./consentPermissions";
+import { requestedPermissions } from "./consentPermissions";
 import { isSafeResumeUrl } from "./safeOauthReturn";
-import { ShieldCheck } from "lucide-react";
+import { Link2 } from "lucide-react";
 import "./oauth-consent.css";
 
 type ConsentSession = {
@@ -91,68 +91,55 @@ export function OauthConsentPage() {
   }
 
   const canAllow = Boolean(session && workspaceId && session.workspaces.some((workspace) => workspace.id === workspaceId));
+  const permissions = session ? requestedPermissions(session.scope) : [];
 
   return (
-    <AuthLayout variant="welcome" className="oauth-consent" showDivider={false} title="Allow access" subtitle="Review the application, permissions and workspace before you connect.">
+    <AuthLayout
+      variant="welcome"
+      className="oauth-consent"
+      showDivider={false}
+      title={session ? `${session.client.name} would like to access ShelfMerch` : "Connect to ShelfMerch"}
+      cardIcon={<span className="oauth-consent-icon" aria-hidden="true"><Link2 size={24} /></span>}
+    >
       {!session && !error ? <p className="auth-simple-subtitle">Checking your ShelfMerch session…</p> : null}
       {session ? (
         <div className="oauth-consent-form">
-          <div className="oauth-consent-badge"><ShieldCheck size={17} aria-hidden="true" /> APPLICATION ACCESS REQUEST</div>
-          <dl className="oauth-consent-details">
-            <div>
-              <dt className="auth-simple-label">Application</dt>
-              <dd>{session.client.name}</dd>
-            </div>
-            <div>
-              <dt className="auth-simple-label">ShelfMerch account</dt>
-              <dd>
-                {session.account.name} ({session.account.email})
-              </dd>
-            </div>
-            <div>
-              <dt className="auth-simple-label">Requested permissions</dt>
-              <dd>
-                <ul className="oauth-consent-permissions">
-                {permissionLines(session.scope).map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-                </ul>
-              </dd>
-            </div>
-          </dl>
-          {session.workspaces.length ? (
-            <fieldset className="oauth-consent-workspaces">
-              <legend className="auth-simple-label">Choose a workspace</legend>
-              {session.workspaces.map((workspace) => (
-                <label key={workspace.id} className="oauth-consent-workspace">
-                  <input
-                    type="radio"
-                    name="workspace"
-                    value={workspace.id}
-                    checked={workspaceId === workspace.id}
-                    onChange={() => setWorkspaceId(workspace.id)}
-                  />{" "}
-                  {workspace.name}
-                </label>
-              ))}
-            </fieldset>
-          ) : (
+          <div className="oauth-consent-context">
+            {session.workspaces.length > 1 ? (
+              <div className="oauth-consent-workspace">
+                <label htmlFor="oauth-workspace">Workspace</label>
+                <select id="oauth-workspace" value={workspaceId} disabled={busy} onChange={(event) => setWorkspaceId(event.target.value)}>
+                  <option value="" disabled>Choose a workspace</option>
+                  {session.workspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+                </select>
+              </div>
+            ) : session.workspaces.length === 1 ? (
+              <p><strong>Workspace:</strong> {session.workspaces[0].name}</p>
+            ) : null}
+            <p className="oauth-consent-account">Signed in as {session.account.name} ({session.account.email})</p>
+          </div>
+          {!session.workspaces.length ? (
             <p className="auth-simple-error" role="status">
               This account has no company workspace you can connect. An admin or entity manager role is required.
             </p>
-          )}
+          ) : null}
+          {permissions.length ? (
+            <ul className="oauth-consent-permissions" aria-label="Requested permissions">
+              {permissions.map(({ label, description }) => <li key={label}><strong>{label}</strong> {description}</li>)}
+            </ul>
+          ) : <p>No workspace permissions were requested.</p>}
           {error ? (
             <p className="auth-simple-error" role="alert">
               {error}
             </p>
           ) : null}
           <div className="oauth-consent-actions" aria-busy={busy}>
-          <button type="button" className="auth-simple-submit" disabled={!canAllow || busy} onClick={() => decide("allow")}>
-            {busy ? "Processing…" : "Allow access"}
-          </button>
-          <button type="button" className="auth-simple-submit oauth-consent-deny" disabled={busy || !session} onClick={() => decide("deny")}>
-            Deny
-          </button>
+            <button type="button" className="auth-simple-submit oauth-consent-deny" disabled={busy} onClick={() => decide("deny")}>
+              Cancel
+            </button>
+            <button type="button" className="auth-simple-submit" disabled={!canAllow || busy} onClick={() => decide("allow")}>
+              {busy ? "Processing…" : "Allow"}
+            </button>
           </div>
         </div>
       ) : null}

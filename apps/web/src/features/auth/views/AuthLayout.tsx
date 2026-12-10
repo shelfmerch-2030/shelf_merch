@@ -9,6 +9,7 @@ type AuthLayoutProps = {
   className?: string;
   children: ReactNode;
   title: string;
+  cardIcon?: ReactNode;
   subtitle?: string;
   /** `welcome` = merch backdrop + card with wordmark above (login / signup). `compact` = smaller card for reset flows. */
   variant?: "branded" | "welcome" | "compact";
@@ -23,6 +24,7 @@ export function AuthLayout({
   className,
   children,
   title,
+  cardIcon,
   subtitle,
   variant = "branded",
   dense = false,
@@ -127,6 +129,7 @@ export function AuthLayout({
           {isWelcome ? (
             <div className="auth-simple-form-col">
               <section className="auth-simple-card">
+                {cardIcon}
                 <h1 className="auth-simple-title">{title}</h1>
                 {subtitle ? <p className="auth-simple-subtitle">{subtitle}</p> : null}
                 {children}

@@ -16,9 +16,9 @@ const session = {
   workspaces: [{ id: "workspace-a", name: "Team A" }, { id: "workspace-b", name: "Team B" }],
   scope: "catalog:read employees:write",
 };
-function setup(workspaces = session.workspaces) {
+function setup(workspaces = session.workspaces, scope = session.scope) {
   const fetchMock = vi.fn()
-    .mockResolvedValueOnce(new Response(JSON.stringify({ ...session, workspaces })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...session, scope, workspaces })))
     .mockResolvedValue(new Response(JSON.stringify({ error: { message: "Test decision failure" } }), { status: 400 }));
   vi.stubGlobal("fetch", fetchMock);
   render(<MemoryRouter><OauthConsentPage /></MemoryRouter>);
@@ -27,14 +27,14 @@ function setup(workspaces = session.workspaces) {
 describe("OAuth consent", () => {
   it("shows current auth branding, all permissions and requires a workspace before allowing", async () => {
     const fetchMock = setup();
-    expect(await screen.findByText("Test application")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Test application would like to access ShelfMerch" })).toBeTruthy();
     expect(document.querySelector(".oauth-consent.auth-login-reference")).not.toBeNull();
     expect(document.querySelector(".auth-reference-kit")?.getAttribute("src")).toBe("/images/landing/auth-people-gifting-v4.webp");
-    expect(screen.getByText("Read the product catalog (catalog:read)")).toBeTruthy();
-    expect(screen.getByText("Manage employees (employees:write)")).toBeTruthy();
-    const allow = screen.getByRole("button", { name: "Allow access" }) as HTMLButtonElement;
+    expect(screen.getByText("View workspace information")).toBeTruthy();
+    expect(screen.getByText(/create and update employee records/)).toBeTruthy();
+    const allow = screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement;
     expect(allow.disabled).toBe(true);
-    fireEvent.click(screen.getByRole("radio", { name: "Team B" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Workspace" }), { target: { value: "workspace-b" } });
     expect(allow.disabled).toBe(false);
     fireEvent.click(allow);
     await screen.findByRole("alert");
@@ -42,16 +42,26 @@ describe("OAuth consent", () => {
   });
   it("can deny without selecting a workspace and sends no tenant grant", async () => {
     const fetchMock = setup();
-    await screen.findByText("Test application");
-    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    await screen.findByRole("heading", { name: "Test application would like to access ShelfMerch" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ decision: "deny" });
     await screen.findByRole("alert");
   });
   it("keeps allow disabled for accounts without an eligible workspace", async () => {
     setup([]);
-    await screen.findByText("Test application");
-    expect((screen.getByRole("button", { name: "Allow access" }) as HTMLButtonElement).disabled).toBe(true);
+    await screen.findByRole("heading", { name: "Test application would like to access ShelfMerch" });
+    expect((screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByRole("status").textContent).toContain("no company workspace");
+  });
+  it("shows only read access and preselects the only eligible workspace", async () => {
+    const fetchMock = setup([session.workspaces[0]], "catalog:read orders:read offline_access");
+    await screen.findByText("View workspace information");
+    expect(screen.getByRole("list", { name: "Requested permissions" }).textContent).toContain("your product catalog and orders");
+    expect(screen.queryByText("Take actions on your behalf")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+    await screen.findByRole("alert");
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ decision: "allow", tenantId: "workspace-a" });
   });
 });
