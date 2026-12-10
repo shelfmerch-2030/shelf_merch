@@ -248,6 +248,8 @@ export async function resolveLineItems({ tenantId, connectionId = null, lines, r
       qty,
       unitPriceInr: priceFor({ tenantId, product, variant: catalogVariant, mapping, decorationInr: listingSnap?.decorationInr }),
       ...(listingSnap?.decorationInr ? { decorationInr: listingSnap.decorationInr } : {}),
+      // A SKU mapping's fixed price is all-in: nothing (e.g. decoration) is added later. Not persisted.
+      ...(mapping?.unitPriceInr != null ? { fixedPrice: true } : {}),
       taxProfile: gstProfileForCategory(product.category),
       productionDays: Number(product.productionDays) || undefined,
       reference: line.reference || undefined,

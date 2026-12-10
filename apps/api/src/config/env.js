@@ -234,6 +234,8 @@ const envSchema = z.object({
   ALLOW_SHARED_DB: z.enum(['true', 'false']).optional().default('false'),
   /** Run the webhook delivery worker inside the API process too (so deliveries never stall without `npm run worker`). */
   API_RUNS_WEBHOOK_WORKER: z.enum(['true', 'false']).optional().default('true'),
+  /** Email webhook alerts (stalled deliveries, endpoint disabled). Unset = only when APP_ENV is production. */
+  WEBHOOK_ALERT_EMAILS: z.enum(['true', 'false']).optional(),
 
   /** SEO growth engine + Copilot Claude — server-only; never expose via VITE_ or client bundles. */
   ANTHROPIC_API_KEY: z.string().optional().default(''),

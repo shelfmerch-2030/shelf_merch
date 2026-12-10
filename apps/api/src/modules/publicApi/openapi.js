@@ -1,5 +1,6 @@
 import { PUBLIC_ORDER_STATUSES } from '../orders/publicStatus.js';
 import { WEBHOOK_EVENT_TYPES } from '../webhooks/webhooks.constants.js';
+import { DECORATION_METHODS } from '../decorationPricing/decorationPricing.js';
 
 /**
  * OpenAPI 3.1 description of the public API — the machine-readable contract.
@@ -652,6 +653,7 @@ export function buildOpenApi(serverUrl) {
                         artwork_url: { type: 'string', format: 'uri' },
                         file_id: { type: 'string', description: 'A file registered with POST /files.' },
                         rotation_deg: { type: 'number', minimum: -180, maximum: 180, description: 'Clockwise, about the artwork centre. The rotated box must fit the area.' },
+                        method: { type: 'string', enum: DECORATION_METHODS, description: 'Decoration method for this area. Default: the line `method`, else the method suggested for the area. A method not offered returns 422 decoration_method_unavailable.' },
                         width_in: { type: 'number', exclusiveMinimum: 0 },
                         height_in: { type: 'number', exclusiveMinimum: 0, description: 'Optional for images (derived from the file); required for PDF.' },
                         left_in: { type: 'number', minimum: 0, description: 'Default: centred.' },
@@ -662,7 +664,8 @@ export function buildOpenApi(serverUrl) {
                   quantity: { type: 'integer', minimum: 1, maximum: 10000 },
                   size: { type: 'string', description: 'Required (with color) when the product has several variants and the line uses sku or product_id; otherwise 422 variant_unavailable. "2XL" and "XXL" are treated as the same size.' },
                   color: { type: 'string', description: 'See size.' },
-                  artwork_url: { type: 'string', format: 'uri', description: 'https URL of print-ready artwork. Overrides mapped/listing artwork. A line with no artwork from any source (artwork_url, print_areas, SKU mapping or branded listing) is produced blank.' },
+                  artwork_url: { type: 'string', format: 'uri', description: 'https URL of print-ready artwork. Overrides mapped/listing artwork. A line with no artwork from any source (artwork_url, print_areas, SKU mapping or branded listing) is produced blank. Priced as printing the full primary print area — send print_areas for size-accurate pricing.' },
+                  method: { type: 'string', enum: DECORATION_METHODS, description: 'Decoration method (e.g. dtf, embroidery) for the artwork on this line; default: the method suggested for the product.' },
                 },
         },
         Order: {
@@ -721,7 +724,23 @@ export function buildOpenApi(serverUrl) {
             quantity: { type: 'integer' },
             size: { type: ['string', 'null'] },
             color: { type: ['string', 'null'] },
-            unit_price: { type: 'number', description: 'GST-inclusive.' },
+            unit_price: { type: 'number', description: 'GST-inclusive, including decoration_price.' },
+            decoration_price: { type: 'number', description: 'Per-unit printing/embroidery charge included in unit_price (0 when none).' },
+            decoration: {
+              type: 'array',
+              description: 'How decoration_price was worked out, per print area: method × printed size from the rate card.',
+              items: {
+                type: 'object',
+                properties: {
+                  area: { type: 'string' },
+                  method: { type: ['string', 'null'] },
+                  width_in: { type: ['number', 'null'] },
+                  height_in: { type: ['number', 'null'] },
+                  price: { type: 'number' },
+                  sized_by: { type: 'string', enum: ['placement', 'full_area', 'design'], description: 'placement = your print_areas size; full_area = artwork_url only, priced at the whole print area; design = your saved branded design.' },
+                },
+              },
+            },
             image_url: { type: ['string', 'null'] },
             artwork_url: { type: ['string', 'null'] },
             print_areas: { type: 'array', items: ref('PrintPlacement'), description: 'Placements you sent; empty when none.' },
@@ -733,6 +752,7 @@ export function buildOpenApi(serverUrl) {
           properties: {
             currency: { const: 'INR' },
             subtotal: { type: 'number' },
+            decoration: { type: 'number', description: 'Decoration charges within subtotal (Σ decoration_price × quantity).' },
             shipping: { type: 'number' },
             tax: { type: 'number', deprecated: true, description: 'Always 0 (prices are GST-inclusive). Use tax_included.' },
             tax_inclusive: { const: true },
@@ -836,6 +856,7 @@ export function buildOpenApi(serverUrl) {
             artwork_url: { type: ['string', 'null'] },
             file_id: { type: ['string', 'null'] },
             rotation_deg: { type: 'number' },
+            method: { type: ['string', 'null'], description: 'Decoration method charged for this area.' },
             width_in: { type: 'number' },
             height_in: { type: 'number' },
             left_in: { type: 'number' },

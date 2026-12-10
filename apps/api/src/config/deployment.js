@@ -10,6 +10,16 @@ export function appEnv() {
   return env.APP_ENV || (env.NODE_ENV === 'production' ? 'production' : 'local');
 }
 
+/**
+ * Whether webhook alerts (deliveries stalled, endpoint auto-disabled) are also emailed. In-app
+ * notifications are always created. WEBHOOK_ALERT_EMAILS=true|false overrides; unset = production only.
+ */
+export function webhookAlertEmails() {
+  if (env.WEBHOOK_ALERT_EMAILS === 'true') return true;
+  if (env.WEBHOOK_ALERT_EMAILS === 'false') return false;
+  return appEnv() === 'production';
+}
+
 /** True when DELHIVERY_BASE_URL points at Delhivery's staging system (no real shipments). */
 export function delhiveryIsStaging() {
   return /staging/i.test(String(env.DELHIVERY_BASE_URL || ''));

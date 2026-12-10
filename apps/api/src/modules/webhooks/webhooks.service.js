@@ -164,6 +164,9 @@ async function notifyEndpointDisabled(endpoint) {
     const { RoleAssignment } = await import('../roles/roleAssignment.model.js');
     const { User } = await import('../users/user.model.js');
     const { notify } = await import('../notifications/notifications.service.js');
+    const { webhookAlertEmails } = await import('../../config/deployment.js');
+    // Test-mode endpoints, and non-production environments, get the in-app notice only — no email.
+    const sendEmail = endpoint.mode === 'live' && webhookAlertEmails();
     const admins = await RoleAssignment.find({ tenantId: endpoint.tenantId, role: 'company_admin' }).select('userId').lean();
     const users = await User.find({ _id: { $in: admins.map((a) => a.userId) } }).select('email').lean();
     for (const u of users) {
@@ -171,7 +174,7 @@ async function notifyEndpointDisabled(endpoint) {
         type: 'webhook_endpoint_disabled',
         tenantId: endpoint.tenantId,
         userId: u._id,
-        email: u.email,
+        email: sendEmail ? u.email : undefined,
         title: 'A webhook endpoint was disabled',
         body: `${endpoint.url} failed for 3 days and was disabled. Fix it, then re-enable it under Settings → Developers.`,
         link: '/settings?tab=developers',

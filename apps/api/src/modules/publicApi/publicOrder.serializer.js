@@ -30,6 +30,24 @@ function requestedOf(i) {
   };
 }
 
+/** How the line's decoration charge was worked out, per print area. */
+function decorationOf(i) {
+  if (Array.isArray(i.decoration) && i.decoration.length) {
+    return i.decoration.map((d) => ({
+      area: d.key,
+      method: d.method ?? null,
+      width_in: d.widthIn ?? null,
+      height_in: d.heightIn ?? null,
+      price: d.priceInr ?? 0,
+      sized_by: d.sizedBy ?? 'placement',
+    }));
+  }
+  // Branded listings record it on their placements (sized from the saved design).
+  return (i.placements ?? [])
+    .filter((p) => p.decorationInr != null && p.method)
+    .map((p) => ({ area: p.key, method: p.method, width_in: p.artWidthIn ?? null, height_in: p.artHeightIn ?? null, price: p.decorationInr, sized_by: 'design' }));
+}
+
 /** One order line (also used by quotes, where lines have no id yet). */
 export function serializeOrderLine(i) {
   return {
@@ -42,6 +60,9 @@ export function serializeOrderLine(i) {
     size: i.variant?.size ?? null,
     color: i.variant?.color ?? null,
     unit_price: i.unitPriceInr ?? 0,
+    // Per-unit printing/embroidery charge, already included in unit_price.
+    decoration_price: i.decorationInr ?? 0,
+    decoration: decorationOf(i),
     image_url: i.imageUrl || null,
     artwork_url: i.artworkUrl || null,
     // What the client sent for this line (sku/ids/size/colour), so any difference is visible.
@@ -54,6 +75,7 @@ export function serializeOrderLine(i) {
         artwork_url: p.artworkUrl || null,
         file_id: p.fileId ? String(p.fileId) : null,
         rotation_deg: p.rot || 0,
+        method: p.method ?? null,
         width_in: p.widthIn,
         height_in: p.heightIn,
         left_in: p.leftIn,
@@ -134,6 +156,8 @@ export function serializePublicOrder(order, shipment = null, extras = {}) {
     amounts: {
       currency: 'INR',
       subtotal: o.amountBreakdown?.subtotal ?? 0,
+      // Decoration (printing/embroidery) within subtotal: Σ decoration_price × quantity.
+      decoration: items.reduce((sum, i) => sum + (Number(i.decorationInr) || 0) * (Number(i.qty) || 0), 0),
       shipping: o.amountBreakdown?.shipping ?? 0,
       // Prices are GST-inclusive: `tax` (added on top) is always 0; the GST inside the total is tax_included.
       tax: o.amountBreakdown?.gst ?? 0,

@@ -104,8 +104,28 @@ const orderSchema = new mongoose.Schema(
         variant: { size: String, color: String },
         qty: Number,
         unitPriceInr: Number,
-        /** Per-unit decoration charge included in unitPriceInr (branded designs). */
+        /** Per-unit decoration charge included in unitPriceInr (branded designs, public API artwork). */
         decorationInr: { type: Number, default: undefined },
+        /**
+         * Public API: how the decoration charge was worked out, one entry per print area. sizedBy is
+         * 'placement' (exact print_areas size) or 'full_area' (artwork_url only: priced at the area's full size).
+         */
+        decoration: {
+          type: [
+            {
+              key: String,
+              label: String,
+              method: String,
+              widthIn: Number,
+              heightIn: Number,
+              sqIn: Number,
+              priceInr: Number,
+              sizedBy: { type: String, enum: ['placement', 'full_area'] },
+            },
+          ],
+          default: undefined,
+          _id: false,
+        },
         costPriceInr: { type: Number, default: 0 },
         gstRate: { type: Number, default: 18 },
         hsnCode: { type: String, default: '' },

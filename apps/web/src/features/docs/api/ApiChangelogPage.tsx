@@ -2,7 +2,10 @@ import { DocsHeading, DocsShell } from "../DocsShell";
 import { useDocsMeta } from "../useDocsMeta";
 import "./api-docs.css";
 
-const NAV = [{ to: "#2026-11-28", label: "2026-11-28" }] as const;
+const NAV = [
+  { to: "#2026-12-07", label: "2026-12-07" },
+  { to: "#2026-11-28", label: "2026-11-28" },
+] as const;
 
 /** Public changelog for the Orders API. Every v1 change is additive; newest first. */
 export function ApiChangelogPage() {
@@ -22,9 +25,18 @@ export function ApiChangelogPage() {
     >
       <h1>Orders API changelog</h1>
       <p className="api-lead">
-        Every change within v1 is additive: existing fields, endpoints and behaviour keep working. The one behaviour
-        change is called out below.
+        Every change within v1 is additive: existing fields and endpoints keep working. Behaviour changes are marked
+        below.
       </p>
+
+      <DocsHeading id="2026-12-07">2026-12-07</DocsHeading>
+      <ul>
+        <li><b>Behaviour change — decoration pricing:</b> lines with artwork are charged for printing/embroidery by method × printed size,
+          on top of the product price. <code>print_areas</code> are priced at their exact size; <code>artwork_url</code>{" "}
+          alone at the full print area. New: <code>items[].method</code>, <code>print_areas[].method</code>,{" "}
+          <code>items[].decoration_price</code>, <code>items[].decoration[]</code>, <code>amounts.decoration</code> and
+          the <code>decoration_method_unavailable</code> error. Prices of lines with artwork go up by the decoration charge; check them with <code>POST /orders/quote</code>. See <a href="/docs/api#decoration-pricing">Decoration pricing</a>.</li>
+      </ul>
 
       <DocsHeading id="2026-11-28">2026-11-28</DocsHeading>
       <h3>Contract</h3>

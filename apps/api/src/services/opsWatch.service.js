@@ -3,6 +3,7 @@ import { ensureRedisReady, getRedis } from '../config/redis.js';
 import { WebhookDelivery } from '../modules/webhooks/webhook.models.js';
 import { notifyPlatformAdmins } from '../modules/notifications/notifications.service.js';
 import { serverErrorRate } from '../modules/apiKeys/apiRequestLog.service.js';
+import { webhookAlertEmails } from '../config/deployment.js';
 
 /**
  * Operational self-checks run by the API process. Today: webhook delivery health — a delivery that
@@ -45,6 +46,7 @@ export async function checkWebhookHealth({ now = Date.now(), alert = notifyPlatf
     logger.error(health, 'Webhook deliveries are overdue');
     await alert({
       type: 'ops_webhooks_stalled',
+      sendEmail: webhookAlertEmails(),
       title: `${health.overdueDeliveries} webhook deliveries are overdue`,
       body:
         `Webhook worker: ${health.worker}. Clients are not receiving order/catalog events. ` +

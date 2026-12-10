@@ -21,6 +21,7 @@ import * as events from './publicEvents.service.js';
 import { redactCustomer } from './customerRedaction.service.js';
 import { logApiRequests } from '../apiKeys/apiRequestLog.service.js';
 import { CURRENT_API_VERSION } from '../apiKeys/apiKey.model.js';
+import { DECORATION_METHODS } from '../decorationPricing/decorationPricing.js';
 import { webhookHealth } from '../../services/opsWatch.service.js';
 
 /**
@@ -110,6 +111,8 @@ const orderLine = z
         size: optStr(40),
         color: optStr(40),
         artwork_url: z.string().trim().url().max(2000).refine((u) => u.startsWith('https://'), 'artwork_url must be https').optional(),
+        // Decoration method (dtf, embroidery, …); per print area it can be set in print_areas[].method.
+        method: z.enum(DECORATION_METHODS).optional(),
         // Exact artwork size/position per print area, in inches relative to the area's top-left corner.
         print_areas: z
           .array(
@@ -120,6 +123,7 @@ const orderLine = z
                 artwork_url: z.string().trim().url().max(2000).refine((u) => u.startsWith('https://'), 'artwork_url must be https').optional(),
                 file_id: z.string().regex(/^[a-f\d]{24}$/i, 'file_id must be a file id').optional(),
                 rotation_deg: z.number().min(-180).max(180).optional(),
+                method: z.enum(DECORATION_METHODS).optional(),
                 width_in: z.number().positive().max(100),
                 height_in: z.number().positive().max(100).optional(),
                 left_in: z.number().min(0).max(100).optional(),

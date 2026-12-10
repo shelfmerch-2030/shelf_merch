@@ -260,6 +260,12 @@ export function OrderFulfillmentView({
                       {item.unitPriceInr != null ? (
                         <div style={{ marginLeft: "auto", fontSize: 13, color: "var(--ink-2)" }}>
                           {inr(item.unitPriceInr)} each
+                          {item.decorationInr ? (
+                            <span style={{ color: "var(--ink-3)" }}>
+                              {" "}· incl. {inr(item.decorationInr)} decoration
+                              {item.decoration?.some((d) => d.sizedBy === "full_area") ? " (full print area)" : ""}
+                            </span>
+                          ) : null}
                         </div>
                       ) : null}
                     </div>
@@ -281,6 +287,7 @@ export function OrderFulfillmentView({
                         designedMockupUrl={designedMockupUrl}
                         referenceArtworkUrl={designedMockupUrl ? "" : artworkUrl}
                         sku={item.sku || item.name || "kit"}
+                        decoration={item.decoration}
                       />
                     </div>
                   </div>

@@ -18,6 +18,7 @@ const NAV = [
   { to: "#create-order", label: "Create an order" },
   { to: "#bulk-orders", label: "Bulk orders" },
   { to: "#print-placement", label: "Print placement" },
+  { to: "#decoration-pricing", label: "Decoration pricing" },
   { to: "#files", label: "Files" },
   { to: "#mockup-template", label: "Mockup template" },
   { to: "#read-orders", label: "Read orders" },
@@ -409,6 +410,7 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
           [<code>shipping_address</code>, "yes", "name, phone (≥10 digits), line1, city, state, pincode (6 digits when country is IN); line2 and country optional (default IN)"],
           [<code>items[]</code>, "yes", <>1–100 lines. Each has exactly one of <code>sku</code>, <code>product_id</code> or <code>variant_id</code>; <code>quantity</code> 1–10,000; optional <code>size</code>, <code>color</code>, and either <code>artwork_url</code> (https, direct link to a print-ready PNG/PDF) or <a href="#print-placement"><code>print_areas</code></a> for exact size and position</>],
           [<code>items[].reference</code>, "no", "Your own line id (≤100 chars), echoed back on the line"],
+          [<code>items[].method</code>, "no", <>Decoration method for the line's artwork — <code>dtf</code>, <code>embroidery</code>, <code>screen_print</code>, <code>engraving</code>, <code>sublimation</code> or <code>uv_print</code>. See <a href="#decoration-pricing">Decoration pricing</a></>],
           [<code>shipping_method</code>, "no", <><code>standard</code> (default) or <code>express</code></>],
           [<code>customer</code>, "no", "name, email, phone; name and phone default to the shipping address, email to empty. We never contact your customer."],
           [<code>notes</code>, "no", "≤1000 chars, shown to production"],
@@ -448,15 +450,17 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
   "items": [
     { "id": "6750c1f2a7c4e2b1d0a9f400", "reference": null, "sku": "SM-TEE-CL-BLK-L", "product_id": "6a69a2e928d51c137c8e98bd",
       "name": "Classic Tee", "quantity": 2, "size": "L", "color": "Black", "unit_price": 450,
+      "decoration_price": 0, "decoration": [],
       "image_url": "https://…/tee.png", "artwork_url": null, "print_areas": [],
       "requested": { "sku": "TEE-CLASSIC", "product_id": null, "variant_id": null, "size": "L", "color": "Black" } },
     { "id": "6750c1f2a7c4e2b1d0a9f401", "reference": null, "sku": "SM-MUG-001", "product_id": "6a69a2d628d51c137c8e97ba",
       "name": "Ceramic Mug", "quantity": 1, "size": null, "color": null, "unit_price": 199,
+      "decoration_price": 0, "decoration": [],
       "image_url": "https://…/mug.png", "artwork_url": "https://cdn.example.com/logo.png", "print_areas": [],
       "requested": { "sku": "SM-MUG-001", "product_id": null, "variant_id": null, "size": null, "color": null } }
   ],
   "cancelled_items": [],
-  "amounts": { "currency": "INR", "subtotal": 1099, "shipping": 0, "tax": 0, "tax_inclusive": true,
+  "amounts": { "currency": "INR", "subtotal": 1099, "decoration": 0, "shipping": 0, "tax": 0, "tax_inclusive": true,
     "tax_included": 112, "taxable_amount": 987, "total": 1099 },
   "estimated_ship_date": "2026-12-01T09:30:00.000Z",
   "shipping_method": "standard",
@@ -513,6 +517,7 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
       <ul>
         <li><code>width_in</code> is required. <code>height_in</code> is optional for images — we derive it from the file's shape; if you send it, it must match that shape within 3%. PDF artwork needs both.</li>
         <li><code>left_in</code> / <code>top_in</code> default to centred.</li>
+        <li><code>method</code> (optional): how this area is decorated, e.g. <code>dtf</code> or <code>embroidery</code>. It sets the <a href="#decoration-pricing">decoration price</a>.</li>
         <li><code>rotation_deg</code> (optional, −180 to 180) rotates the artwork clockwise about its centre. The rotated outline must still fit inside the area.</li>
         <li>Instead of <code>artwork_url</code> you can send <code>file_id</code> — a file registered once with <a href="#files"><code>POST /files</code></a>. Send exactly one of the two.</li>
         <li>The artwork must fit inside the area. Resolution is pixels ÷ printed inches: <b>300 DPI is ideal</b>. Under <b>150 DPI</b> the order is still accepted, but the line is flagged <code>low_resolution: true</code> (it will print soft or blurry) and our team may contact you. Under <b>30 DPI</b> it is rejected as unprintable.</li>
@@ -532,10 +537,38 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
           [<code>artwork_unreachable</code>, "We couldn't download the file"],
           [<code>file_not_found</code>, "No file with that file_id for your account"],
           [<code>height_required</code>, "PDF artwork has no pixel size — send height_in as well as width_in"],
+          [<code>decoration_method_unavailable</code>, "That decoration method isn't offered for this product/area — the message lists the ones that are"],
           [<code>duplicate_print_area</code>, "The same print area is listed twice on one line"],
           [<code>print_areas_unavailable</code>, "The product has no print areas — send artwork_url on the line instead"],
         ]}
       />
+
+      <DocsHeading id="decoration-pricing">Decoration pricing</DocsHeading>
+      <p>
+        Printing or embroidering your artwork is charged per unit on top of the product price, by <b>method × printed
+        size</b> for each decorated print area. Charges for several areas add up. Prices include GST, like product prices.
+      </p>
+      <Table
+        head={["You send", "Priced at"]}
+        rows={[
+          [<code>print_areas</code>, "Each area at the exact size you send (width_in × height_in)"],
+          [<><code>artwork_url</code> only (or artwork saved on your SKU mapping)</>, "The product's primary print area at its full size — we don't know the printed size, so we price the largest it can print. Send print_areas to pay for the size you actually print."],
+          ["A branded listing from your dashboard", "Its saved design"],
+          ["A SKU mapping with a fixed price", "Nothing extra — the fixed price is all-in"],
+          ["No artwork", "Nothing — the product is produced blank"],
+        ]}
+      />
+      <p>
+        Choose the method with <code>items[].method</code> or <code>print_areas[].method</code>; otherwise the method
+        suggested for that print area is used. A method that isn't offered returns{" "}
+        <code>422 decoration_method_unavailable</code> with the methods you can use. Each line shows{" "}
+        <code>decoration_price</code> (per unit, already inside <code>unit_price</code>) and <code>decoration[]</code> —
+        area, method, size, price and <code>sized_by</code> (<code>placement</code>, <code>full_area</code> or{" "}
+        <code>design</code>). <code>amounts.decoration</code> is the order's total decoration. Use{" "}
+        <a href="#quote"><code>POST /orders/quote</code></a> to see it before ordering.
+      </p>
+      <Code lang="json">{`"decoration_price": 96,
+"decoration": [{ "area": "front", "method": "dtf", "width_in": 8, "height_in": 6, "price": 96, "sized_by": "placement" }]`}</Code>
 
       <DocsHeading id="files">Files</DocsHeading>
       <Endpoint method="POST" path="/files" />

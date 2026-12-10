@@ -44,6 +44,10 @@ export type OrderItem = {
   sku?: string;
   qty?: number;
   unitPriceInr?: number;
+  /** Per-unit decoration charge included in unitPriceInr. */
+  decorationInr?: number;
+  /** Public API: decoration priced per print area (method × printed size). */
+  decoration?: Array<{ key?: string; method?: string; widthIn?: number; heightIn?: number; priceInr?: number; sizedBy?: string }>;
   imageUrl?: string;
   artworkUrl?: string;
   /** Saved Konva placement from the design wizard (collection/kit productRef). */
@@ -601,6 +605,7 @@ export function FulfillmentAssetStrip({
   designedMockupUrl,
   referenceArtworkUrl,
   sku,
+  decoration,
 }: {
   artworkUrl: string;
   baseImg: string;
@@ -615,6 +620,8 @@ export function FulfillmentAssetStrip({
   designedMockupUrl?: string;
   referenceArtworkUrl?: string;
   sku?: string;
+  /** API lines priced without a placement (artwork_url only): the method charged per area. */
+  decoration?: OrderItem["decoration"];
 }) {
   const [preview, setPreview] = useState<AssetPreview | null>(null);
   const fileBase = sku || "asset";
@@ -820,7 +827,16 @@ export function FulfillmentAssetStrip({
           with the client before printing.
         </p>
       )}
-      {printAreas.length > 0 && <PrintSpecTable areas={printAreas} placements={placements} />}
+      {printAreas.length > 0 && (
+        <PrintSpecTable
+          areas={printAreas}
+          placements={[
+            ...(placements ?? []),
+            // Method-only entries: show the charged method; they carry no size, so no placement is implied.
+            ...(decoration ?? []).filter((d) => d.sizedBy === "full_area").map((d) => ({ key: d.key, method: d.method })),
+          ]}
+        />
+      )}
 
       {preview && (
         <FulfillmentAssetModal

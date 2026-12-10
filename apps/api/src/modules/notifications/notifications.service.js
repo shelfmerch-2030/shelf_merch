@@ -138,7 +138,7 @@ export const OPS_ALERT_ROLES = ['platform_super_admin', 'platform_ops_admin'];
  * Alert ShelfMerch's own operators (never tenants or their customers). In-app + email to every
  * active super admin / ops admin. Never throws: alerts are best-effort from background checks.
  */
-export async function notifyPlatformAdmins({ type = 'ops_alert', title, body = '', link = '' }) {
+export async function notifyPlatformAdmins({ type = 'ops_alert', title, body = '', link = '', sendEmail = true }) {
   try {
     const { RoleAssignment } = await import('../roles/roleAssignment.model.js');
     const { User } = await import('../users/user.model.js');
@@ -150,7 +150,8 @@ export async function notifyPlatformAdmins({ type = 'ops_alert', title, body = '
     if (!userIds.length) return { notified: 0 };
     const users = await User.find({ _id: { $in: userIds }, status: 'active' }).select('_id email').lean();
     for (const u of users) {
-      await notify({ tenantId: null, userId: u._id, email: u.email || undefined, type, title, body, link });
+      // sendEmail: false → in-app notification only.
+      await notify({ tenantId: null, userId: u._id, email: sendEmail ? u.email || undefined : undefined, type, title, body, link });
     }
     return { notified: users.length };
   } catch (err) {

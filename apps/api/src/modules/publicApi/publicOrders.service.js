@@ -13,6 +13,7 @@ import { cursorOf, invalidCursor, limitOf, listResponse } from './pagination.js'
 import { attachStockToOrder, restoreStock, takeStock } from './orderStock.js';
 import { checkDelhiveryPincode } from '../../services/delhivery.service.js';
 import { loadFiles } from './apiFiles.service.js';
+import { applyDecoration } from './decoration.js';
 import { internalStatusesFor, publicStatus, serializeOrderLine, serializePublicOrder, estimateShipDate } from './publicOrder.serializer.js';
 
 /** Statuses in which a client may still edit or cancel. */
@@ -202,6 +203,8 @@ async function prepareLines(apiKey, lines) {
   const details = errors.map((e) => ({ param: `items[${e.index}].${e.field ?? 'sku'}`, code: e.code, message: e.message }));
   // Exact artwork placement (print_areas). Resolved items line up with the request lines when no line failed.
   if (!errors.length) details.push(...(await applyPrintAreas(lines, items, apiKey.tenantId)));
+  // Decoration charge (rate card: method × printed size), once placements are known.
+  if (!details.length) details.push(...(await applyDecoration(lines, items)));
   return { items, details };
 }
 
@@ -229,6 +232,7 @@ export async function quoteApiOrder({ apiKey, body }) {
     amounts: {
       currency: 'INR',
       subtotal: amounts.subtotal,
+      decoration: items.reduce((sum, i) => sum + (Number(i.decorationInr) || 0) * (Number(i.qty) || 0), 0),
       shipping: amounts.shipping ?? 0,
       tax: amounts.gst ?? 0,
       tax_inclusive: true,
