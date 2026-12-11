@@ -581,7 +581,17 @@ export async function listWalletBalancesRead({ tenantId }) {
     .select('name currency status balance allocatedAmount fundingDocument.approvalStatus')
     .sort({ createdAt: -1 })
     .lean();
-  return { items: rows.filter(ledger.isWalletFinanciallyAvailable).map(walletBalanceItem) };
+  const items = rows.filter(ledger.isWalletFinanciallyAvailable).map(walletBalanceItem);
+  if (items.length) return { items };
+  if (rows.length) return { items, availability: 'unavailable' };
+
+  // A filtered-out, deleted or missing parent wallet can still have history.
+  const [wallet, transaction, department] = await Promise.all([
+    Wallet.exists({ tenantId }).setOptions({ includeDeleted: true }),
+    WalletTransaction.exists({ tenantId }),
+    Entity.exists({ tenantId, walletId: { $ne: null } }).setOptions({ includeDeleted: true }),
+  ]);
+  return { items, availability: wallet || transaction || department ? 'unavailable' : 'not_configured' };
 }
 
 async function queryWalletTransactions({ tenantId, walletId, query, pageOptions }) {

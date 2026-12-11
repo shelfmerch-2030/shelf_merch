@@ -21,6 +21,7 @@ import { employeeReaderFromContext } from './employeesRead.js';
 import { executeMcpWrite, prepareMcpWrite } from './mcpWriteSafety.js';
 import { maskWalletImpact, visibleFunds } from './walletVisibility.js';
 import { McpMerchandiseClaim } from './mcpMerchandiseClaim.model.js';
+import { ensureMcpIndexes } from './mcpIndexes.js';
 
 const ROLES = new Set(rolesForTenantArea('campaignOps', 'write'));
 const SUPPORTED_FULFILLMENT = ['surprise', 'single', 'redeem'];
@@ -213,10 +214,8 @@ function expectedOrderCount(mode, recipientCount) {
   return recipientCount;
 }
 
-let claimsReady;
 function ensureClaims() {
-  claimsReady ??= McpMerchandiseClaim.syncIndexes();
-  return claimsReady;
+  return ensureMcpIndexes();
 }
 
 async function walletView(tenantId, entityId) {

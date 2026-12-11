@@ -1,4 +1,4 @@
-import { createMcpHandler, McpServer, requireScopes } from '@modelcontextprotocol/server';
+import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { logger } from '../../config/logger.js';
 import { getRequestContext } from '../../config/requestContext.js';
@@ -490,6 +490,7 @@ import { pointsNarration, pointsNarrationInstructions, pointsNarrationSchema } f
 import { pointsSetupErrorPayload } from './pointsSetupErrors.js';
 import { readPointsSetupApp } from './pointsSetupApp.js';
 import { registerSwagConversationTools } from './swagConversationTools.js';
+import { registerStoreCreateTools } from './storeCreateTools.js';
 import { beginPointsUpload, beginPointsUploadSchema, directPointsUploadOrigin, finishPointsUpload, finishPointsUploadSchema,
   POINTS_IMPORT_SCOPES } from './pointsDirectUpload.js';
 
@@ -499,12 +500,26 @@ import { beginPointsUpload, beginPointsUploadSchema, directPointsUploadOrigin, f
  * request. Subscription streams are refused because an in-memory listen bus
  * would not be shared across replicas.
  */
+function requireScopes(...scopes) {
+  const required = [...scopes];
+  return ({ authInfo } = {}) => {
+    if (!authInfo) return;
+    const active = Array.isArray(authInfo.scopes) ? authInfo.scopes : [];
+    const activeSet = new Set(active);
+    if (required.every((scope) => activeSet.has(scope))) return;
+    // Preserve already-granted scopes during RFC 9728 incremental step-up so
+    // re-authorization does not drop existing read/write permissions.
+    return { scopes: [...new Set([...active, ...required])] };
+  };
+}
+
 function requireAnyScope(...scopes) {
   return ({ authInfo } = {}) => {
     if (!authInfo) return;
-    const active = new Set(authInfo.scopes || []);
-    if (scopes.some((scope) => active.has(scope))) return;
-    return { scopes };
+    const active = Array.isArray(authInfo.scopes) ? authInfo.scopes : [];
+    const activeSet = new Set(active);
+    if (scopes.some((scope) => activeSet.has(scope))) return;
+    return { scopes: [...new Set([...active, ...scopes])] };
   };
 }
 const pointsSetupScopeChallenge = requireScopes(...POINTS_SETUP_SCOPE);
@@ -517,6 +532,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
     const conversationalSwag = mcpGuidedSwagEnabled();
     const freshSwagGuidance = conversationalSwag
       ? 'For a new Create Swag Collection request, use collections_open_swag_setup. If there is already a legacy Swag Collection in this conversation, continue using its existing tools.' : '';
+    registerStoreCreateTools(server, requireScopes, CATALOG_PRODUCT_CARD_MIME);
     if (conversationalSwag) registerSwagConversationTools(server, requireScopes, CATALOG_PRODUCT_CARD_MIME);
     for (const [index, uri] of [MCP_RESULT_CARD_URI, ...MCP_RESULT_CARD_LEGACY_URIS].entries()) server.registerResource(index ? `workspace_result_card_legacy_${index}` : 'workspace_result_card', uri, {
       title: 'ShelfMerch workspace result',
@@ -789,7 +805,11 @@ export const shelfMerchMcpHandler = createMcpHandler(
       'catalog_search',
       {
         title: 'Search catalog',
-        description: conversationalSwag ? CATALOG_SEARCH_DESCRIPTION.replace('A new swag collection starts with collections_get_swag_workflow. Follow its step before searching or publishing.', freshSwagGuidance) : CATALOG_SEARCH_DESCRIPTION,
+        description: conversationalSwag
+          ? CATALOG_SEARCH_DESCRIPTION
+            .replace('To choose products for a collection, call collections_prepare_product_picker. That picker opens inside ChatGPT when MCP Apps UI is available. Do not ask the user to type product ids.', 'To choose products for a new swag collection, use collections_open_swag_setup and follow its interactive cards. Do not ask the user to type product ids.')
+            .replace('A new swag collection starts with collections_get_swag_workflow. Follow its step before searching or publishing.', freshSwagGuidance)
+          : CATALOG_SEARCH_DESCRIPTION,
         inputSchema: catalogSearchInputSchema,
         outputSchema: catalogSearchOutputSchema,
         annotations: {
@@ -1409,6 +1429,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback, textFor, errorFor] of shopAssetUploadTools) {
       const pickerArtwork = name === 'products_prepare_picker_artwork_upload';
+      const legacySwagAsset = conversationalSwag && ['products_prepare_artwork_upload', 'products_get_artwork_upload'].includes(name);
       const uploadApp = name === 'shops_prepare_logo_upload' ? CHAT_UPLOADS.logo
         : pickerArtwork || name === 'products_prepare_artwork_upload' ? CHAT_UPLOADS.artwork : null;
       server.registerTool(
@@ -1428,6 +1449,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['shops:write'] }],
             ...(pickerArtwork ? collectionPickerAppToolMeta() : uploadApp ? uploadAppToolMeta(uploadApp) : {}),
+            ...(legacySwagAsset ? { 'openai/visibility': 'private' } : {}),
             ...([CHAT_UPLOADS.artwork.statusTool, CHAT_UPLOADS.logo.statusTool].includes(name) ? { 'openai/widgetAccessible': true } : {}),
           },
         },
@@ -1456,6 +1478,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['shops_execute_update', 'Update store', SHOPS_EXECUTE_UPDATE_DESCRIPTION, shopsExecuteUpdateInputSchema, shopsExecuteUpdateOutputSchema, true, executeShopUpdateForCaller, 'Store update failed.'],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback] of shopWriteTools) {
+      const legacyStoreCreate = name === 'shops_prepare_create' || name === 'shops_execute_create';
       registerResultTool(
         name,
         {
@@ -1472,6 +1495,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           scopeChallenge: requireScopes('shops:write'),
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['shops:write'] }],
+            ...(legacyStoreCreate ? { 'openai/visibility': 'private' } : {}),
           },
         },
         async (args, ctx) => {
@@ -1762,7 +1786,11 @@ export const shelfMerchMcpHandler = createMcpHandler(
           scopeChallenge: requireScopes('wallets:setup'),
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }],
-            ...(!walletTopupEnabled ? {} : { ui: { visibility: ['model', 'app'] }, 'openai/widgetAccessible': true }),
+            ...(!walletTopupEnabled ? {} : {
+              ui: { visibility: ['model', 'app'] },
+              'openai/widgetAccessible': true,
+              'openai/visibility': 'private',
+            }),
           },
         },
         async (args, ctx) => {
@@ -2012,6 +2040,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['shops:publish'] }],
             ...(name === 'collections_prepare_product_picker' ? collectionPickerToolMeta() : {}),
+            ...(conversationalSwag ? { 'openai/visibility': 'private' } : {}),
           },
         },
         async (args, ctx) => {
@@ -2115,6 +2144,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
             ...(name === 'collections_continue_swag_workflow'
               ? { ui: { visibility: ['model', 'app'] }, 'openai/widgetAccessible': true }
               : {}),
+            ...(conversationalSwag ? { 'openai/visibility': 'private' } : {}),
           },
         },
         async (args, ctx) => {
@@ -2147,6 +2177,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       ['products_execute_design', 'Save product artwork design', PRODUCT_ARTWORK_EXECUTE_DESIGN_DESCRIPTION, productArtworkExecuteDesignInputSchema, productArtworkExecuteDesignOutputSchema, true, executeProductArtworkDesignForCaller, 'Product artwork save failed.', 'shops:publish', productArtworkText, productArtworkError],
     ];
     for (const [name, title, description, inputSchema, outputSchema, idempotent, call, fallback, scope, textFor, errorFor] of merchandiseTools) {
+      const legacySwagTool = conversationalSwag && scope === 'shops:publish';
       registerResultTool(
         name,
         {
@@ -2163,6 +2194,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           scopeChallenge: requireScopes(scope),
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: [scope] }],
+            ...(legacySwagTool ? { 'openai/visibility': 'private' } : {}),
           },
         },
         async (args, ctx) => {

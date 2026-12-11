@@ -18,19 +18,21 @@ import {
 import { uploadAppResourceMeta } from './chatFileUploadApp.js';
 import { formatNaturalCategoryList, formatSelectedCategoryNames } from './swagCategories.js';
 import {
-  openSwagCategories, openSwagConversationCard, readSwagConversation, renewSwagConversationHandoff, resumeSwagConversation,
-  startSwagConversation, submitSwagConversationAction, swagResumeSchema, swagSetupPrefillSchema,
+  openRecoverableSwagCard, openSwagCategories, openSwagProducts, readSwagConversation,
+  renewSwagConversationHandoff, resumeSwagConversation, startSwagConversation,
+  submitSwagConversationAction, swagResumeSchema, swagSetupPrefillSchema,
   uploadSwagConversationArtworkByTicket,
 } from './swagWorkflow.js';
 
 const scope = ['shops:publish'];
 const artworkScope = ['shops:publish', 'shops:write'];
+const ARTWORK_CARD_ACTIONS = new Set(['prepareArtwork', 'verifyArtwork', 'applyArtwork', 'recoverArtwork']);
 const securitySchemes = [{ type: 'oauth2', scopes: scope }];
 const artworkSecurity = [{ type: 'oauth2', scopes: artworkScope }];
 const reference = z.string().regex(/^sw_[a-f0-9]{48}$/);
 const cardId = z.string().regex(/^[a-f0-9]{32}$/);
 const handoffSchema = z.object({ reference, cardReference: z.string().regex(/^sc_[a-f0-9]{48}$/) }).strict();
-const categoriesOpenSchema = handoffSchema.partial().extend({
+const recoverableOpenSchema = handoffSchema.partial().extend({
   name: swagResumeSchema.shape.name, reopen: z.boolean().optional(),
 }).refine(({ reference, cardReference, name, reopen }) =>
   (!reference && !cardReference) || Boolean(reference && cardReference && !name && reopen === undefined),
@@ -47,8 +49,8 @@ const actionSchema = z.object({
 const storeArtworkSchema = chatUploadInput;
 
 const currentCardGuidance = 'Use the reply from ShelfMerch in one short sentence. If the tool fails, say so and do not claim the card opened. Keep internal references and tool names out of the conversation. Never confirm or publish from chat text.';
-const productsCardGuidance = 'The product picker card is shown above your reply. Present the reply from ShelfMerch naturally as returned, keeping the selected category names intact. Keep internal references, category IDs, and tool names out of the conversation. Never confirm or publish from chat text.';
-const handoffGuidance = 'Use the exact reference and cardReference from swagCollection model context. If the context is missing, ask the user to return to the saved card to retry. Never guess references or start another collection in response to a follow-up.';
+const productsCardGuidance = 'Present the reply from ShelfMerch naturally as returned, keeping the selected category names intact. If the tool fails, say so and do not claim the picker opened. Keep internal references, category IDs, and tool names out of the conversation. Never confirm or publish from chat text.';
+const recoveryGuidance = 'Use both exact handoff references from swagCollection model context if available. If missing or reported expired, use the exact saved collection name already in the conversation, or omit the name to resolve the only active workflow. For a missing or closed card that was already requested, use reopen=true with the saved name if known. Do not guess a workflow or start over.';
 
 function swagReply({ card, state }) {
   if (card.step === 'name') {
@@ -127,37 +129,39 @@ function toolFailure(error, appOnly) {
 }
 
 export function registerSwagConversationTools(server, requireScopes, mimeType) {
+  const publishChallenge = requireScopes(...scope);
+  const artworkChallenge = requireScopes(...artworkScope);
   for (const item of [
     { tool: 'collections_open_swag_setup', uri: SWAG_SETUP_URI, previousUris: SWAG_SETUP_LEGACY_URIS, title: 'Set up a swag collection', inputSchema: swagSetupPrefillSchema,
       description: 'Start a new swag collection when the user asks to create one. Pass the collection name if the user supplied it. The user saves setup in the card. Let the setup card collect any missing name and do not ask for the name in chat. For category follow-ups, use collections_open_swag_step instead of starting another setup.',
       open: startSwagConversation, read: readSwagSetupApp, scopes: scope },
-    { tool: 'collections_open_swag_step', uri: SWAG_CATEGORIES_URI, previousUris: SWAG_CATEGORIES_LEGACY_URIS, title: 'Select collection categories', inputSchema: categoriesOpenSchema,
-      description: 'Use when the user continues to category selection after saving setup. Use both exact handoff references from swagCollection model context if available. If missing, use the exact saved collection name already in the conversation, or omit it to resolve the only active workflow. For an explicitly missing or closed category picker that was already requested, use reopen=true with the saved name if known. Do not start over or ask for a name already supplied. Report tool errors or ambiguity honestly and never claim the picker appeared from a failed tool call.',
+    { tool: 'collections_open_swag_step', uri: SWAG_CATEGORIES_URI, previousUris: SWAG_CATEGORIES_LEGACY_URIS, title: 'Select collection categories', inputSchema: recoverableOpenSchema,
+      description: 'Use when the user continues to category selection after saving setup. Do not ask for a name already supplied. ' + recoveryGuidance,
       open: openSwagCategories, read: readSwagSetupApp, scopes: scope },
-    { tool: 'collections_open_swag_products', uri: SWAG_PICKER_URI, previousUris: SWAG_PICKER_LEGACY_URIS, title: 'Select collection products', inputSchema: handoffSchema,
-      description: 'Open the product picker after categories were saved and swagCollection.step is products. The user reviews and explicitly confirms a draft from the picker. ' + handoffGuidance,
-      open: (ctx, args) => openSwagConversationCard(ctx, args, 'products'), read: readCollectionPickerApp, scopes: scope },
-    { tool: 'collections_open_swag_artwork', uri: SWAG_ARTWORK_URI, previousUri: PREVIOUS_SWAG_ARTWORK_URI, title: 'Upload collection artwork', inputSchema: handoffSchema,
-      description: 'Open the artwork upload card after the draft was saved and swagCollection.step is artwork. ' + handoffGuidance,
-      open: (ctx, args) => openSwagConversationCard(ctx, args, 'artwork'), read: readSwagPhase3App, scopes: artworkScope },
-    { tool: 'collections_open_swag_customize', uri: SWAG_CUSTOMIZE_URI, previousUri: PREVIOUS_SWAG_CUSTOMIZE_URI, title: 'Customize collection products', inputSchema: handoffSchema,
-      description: 'Open the customization card after artwork was verified and swagCollection.step is customize. Applies the uploaded artwork to create mockups. Does not publish. ' + handoffGuidance,
-      open: (ctx, args) => openSwagConversationCard(ctx, args, 'customize'), read: readSwagPhase3App, scopes: artworkScope },
-    { tool: 'collections_open_swag_review', uri: SWAG_REVIEW_URI, previousUri: PREVIOUS_SWAG_REVIEW_URI, title: 'Review collection mockups', inputSchema: handoffSchema,
-      description: 'Open the mockup review card after customization was saved and swagCollection.step is review. ' + handoffGuidance,
-      open: (ctx, args) => openSwagConversationCard(ctx, args, 'review'), read: readSwagPhase3App, scopes: scope },
-    { tool: 'collections_open_swag_store', uri: SWAG_STORE_URI, title: 'Select destination store', inputSchema: handoffSchema,
-      description: 'Open the destination store selection card after mockups were reviewed and swagCollection.step is store. Does not publish. ' + handoffGuidance,
-      open: (ctx, args) => openSwagConversationCard(ctx, args, 'store'), read: readSwagPhase4App, scopes: scope },
-    { tool: 'collections_open_swag_publish_review', uri: SWAG_PUBLISH_REVIEW_URI, previousUri: PREVIOUS_SWAG_PUBLISH_REVIEW_URI, title: 'Final collection review', inputSchema: handoffSchema,
-      description: 'Open the final collection review card after a destination store was selected and swagCollection.step is publish. Does not publish. ' + handoffGuidance,
-      open: (ctx, args) => openSwagConversationCard(ctx, args, 'publish'), read: readSwagPhase4App, scopes: scope },
-    { tool: 'collections_open_swag_publish_confirm', uri: SWAG_PUBLISH_CONFIRM_URI, title: 'Confirm collection publication', inputSchema: handoffSchema,
-      description: 'Open the explicit publish confirmation card after final review and swagCollection.step is confirmPublish. Opening this card never publishes. ' + handoffGuidance,
-      open: (ctx, args) => openSwagConversationCard(ctx, args, 'confirmPublish'), read: readSwagPhase4App, scopes: scope },
-    { tool: 'collections_open_swag_published', uri: SWAG_PUBLISHED_URI, title: 'Published collection summary', inputSchema: handoffSchema,
-      description: 'Open the verified published collection card after publication completed and swagCollection.step is published. ' + handoffGuidance,
-      open: (ctx, args) => openSwagConversationCard(ctx, args, 'published'), read: readSwagPhase4App, scopes: scope },
+    { tool: 'collections_open_swag_products', uri: SWAG_PICKER_URI, previousUris: SWAG_PICKER_LEGACY_URIS, title: 'Select collection products', inputSchema: recoverableOpenSchema,
+      description: 'Use for “Show products for my selected categories” or to recover the product picker after categories were saved. The user reviews and explicitly confirms a draft from the picker. ' + recoveryGuidance,
+      open: openSwagProducts, read: readCollectionPickerApp, scopes: scope },
+    { tool: 'collections_open_swag_artwork', uri: SWAG_ARTWORK_URI, previousUri: PREVIOUS_SWAG_ARTWORK_URI, title: 'Upload collection artwork', inputSchema: recoverableOpenSchema,
+      description: 'Open the artwork upload card after the draft was saved and swagCollection.step is artwork. ' + recoveryGuidance,
+      open: (ctx, args) => openRecoverableSwagCard(ctx, args, 'artwork', 'artwork upload card'), read: readSwagPhase3App, scopes: artworkScope },
+    { tool: 'collections_open_swag_customize', uri: SWAG_CUSTOMIZE_URI, previousUri: PREVIOUS_SWAG_CUSTOMIZE_URI, title: 'Customize collection products', inputSchema: recoverableOpenSchema,
+      description: 'Open the customization card after artwork was verified and swagCollection.step is customize. Applies the uploaded artwork to create mockups. Does not publish. ' + recoveryGuidance,
+      open: (ctx, args) => openRecoverableSwagCard(ctx, args, 'customize', 'customization card'), read: readSwagPhase3App, scopes: artworkScope },
+    { tool: 'collections_open_swag_review', uri: SWAG_REVIEW_URI, previousUri: PREVIOUS_SWAG_REVIEW_URI, title: 'Review collection mockups', inputSchema: recoverableOpenSchema,
+      description: 'Open the mockup review card after customization was saved and swagCollection.step is review. ' + recoveryGuidance,
+      open: (ctx, args) => openRecoverableSwagCard(ctx, args, 'review', 'mockup review card'), read: readSwagPhase3App, scopes: scope },
+    { tool: 'collections_open_swag_store', uri: SWAG_STORE_URI, title: 'Select destination store', inputSchema: recoverableOpenSchema,
+      description: 'Open the destination store selection card after mockups were reviewed and swagCollection.step is store. Does not publish. ' + recoveryGuidance,
+      open: (ctx, args) => openRecoverableSwagCard(ctx, args, 'store', 'store selection card'), read: readSwagPhase4App, scopes: scope },
+    { tool: 'collections_open_swag_publish_review', uri: SWAG_PUBLISH_REVIEW_URI, previousUri: PREVIOUS_SWAG_PUBLISH_REVIEW_URI, title: 'Final collection review', inputSchema: recoverableOpenSchema,
+      description: 'Open the final collection review card after a destination store was selected and swagCollection.step is publish. Does not publish. ' + recoveryGuidance,
+      open: (ctx, args) => openRecoverableSwagCard(ctx, args, 'publish', 'final review card'), read: readSwagPhase4App, scopes: scope },
+    { tool: 'collections_open_swag_publish_confirm', uri: SWAG_PUBLISH_CONFIRM_URI, title: 'Confirm collection publication', inputSchema: recoverableOpenSchema,
+      description: 'Open the explicit publish confirmation card after final review and swagCollection.step is confirmPublish. Opening this card never publishes. ' + recoveryGuidance,
+      open: (ctx, args) => openRecoverableSwagCard(ctx, args, 'confirmPublish', 'publish confirmation card'), read: readSwagPhase4App, scopes: scope },
+    { tool: 'collections_open_swag_published', uri: SWAG_PUBLISHED_URI, title: 'Published collection summary', inputSchema: recoverableOpenSchema,
+      description: 'Open the verified published collection card after publication completed and swagCollection.step is published. ' + recoveryGuidance,
+      open: (ctx, args) => openRecoverableSwagCard(ctx, args, 'published', 'published summary card'), read: readSwagPhase4App, scopes: scope },
   ]) {
     const resource = { title: item.title, mimeType, scopeChallenge: requireScopes(...item.scopes),
       ...(item.uri === SWAG_PICKER_URI && { _meta: collectionPickerAppResourceMeta() }),
@@ -192,7 +196,7 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
 
   server.registerTool('collections_resume_swag_workflow', {
     title: 'Resume a saved swag collection',
-    description: 'Find or resume an existing saved conversational Swag Collection workflow for the authenticated user by exact collection name or id. This tool does not render a widget. For a categories result call collections_open_swag_step with the returned collectionName and reopen=true if prompted. Never creates a new draft or replays artwork or publication.',
+    description: 'Find or resume an existing saved conversational Swag Collection workflow for the authenticated user by exact collection name or id. This tool does not render a widget. For categories use collections_open_swag_step. For products use collections_open_swag_products. For later steps use the matching collections_open_swag_* tool with the returned collectionName and reopen=true if prompted. Never creates a new draft or replays artwork or publication.',
     inputSchema: swagResumeSchema,
     outputSchema: z.object({
       reply: z.string(),
@@ -204,7 +208,7 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
       code: z.string().optional(),
       matches: z.array(z.object({ name: z.string(), step: z.string() })).optional(),
     }),
-    scopeChallenge: requireScopes(...scope),
+    scopeChallenge: publishChallenge,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     _meta: { securitySchemes },
   }, async (args, ctx) => {
@@ -216,11 +220,23 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
           step: 'categories', collectionName: swag.state.name, reopen: swag.card.opened,
         }, _meta: { swag }, content: [] };
       }
+      if (swag.card.step === 'products') {
+        return { structuredContent: {
+          reply: `Categories for ${swag.state.name} are saved. Product selection is the next step.`,
+          step: 'products', collectionName: swag.state.name, reopen: swag.card.opened,
+        }, _meta: { swag }, content: [] };
+      }
       if (swag.card.step === 'name') {
         return { structuredContent: { reply: swagReply(swag), step: 'name' }, _meta: { swag }, content: [] };
       }
       return {
-        structuredContent: { reply: swagReply(swag), step: swag.card.step, resumed: true },
+        structuredContent: {
+          reply: swagReply(swag),
+          step: swag.card.step,
+          collectionName: swag.state.name || undefined,
+          reopen: swag.card.opened,
+          resumed: true,
+        },
         _meta: { swag },
         content: [],
       };
@@ -243,7 +259,12 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
   server.registerTool('collections_swag_card_action', {
     title: 'Update the current swag collection card',
     description: 'For interactive collection cards. Draft creation requires an explicit click on Confirm and save draft after product review. Artwork upload, customization, and mockup review stay unpublished.',
-    inputSchema: actionSchema, scopeChallenge: requireScopes(...scope),
+    inputSchema: actionSchema,
+    scopeChallenge: (context) => (
+      ARTWORK_CARD_ACTIONS.has(context.request?.params?.arguments?.action)
+        ? artworkChallenge(context)
+        : publishChallenge(context)
+    ),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     _meta: { ...collectionPickerAppToolMeta(), securitySchemes },
   }, async (args, ctx) => {

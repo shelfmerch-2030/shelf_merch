@@ -4,8 +4,9 @@ import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadWidgetHead
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v10.html';
-export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v6.html';
+export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v7.html';
 export const SWAG_PICKER_LEGACY_URIS = [
+  'ui://shelfmerch/swag-products-v6.html',
   'ui://shelfmerch/swag-products-v5.html',
   'ui://shelfmerch/swag-products-v4.html',
   'ui://shelfmerch/swag-products-v3.html',
@@ -156,7 +157,7 @@ function swagErrorFrom(result) {
   return error;
 }
 
-async function callServerToolResult(name, args, timeout = 8000) {
+async function callServerToolResult(name, args, timeout = 30_000) {
   let bridged;
   try {
     bridged = await request('tools/call', { name, arguments: args }, timeout);
@@ -186,8 +187,8 @@ async function swagAction(action, input) {
   let timeout;
   const result = unwrap(await (typeof bridge?.callTool === 'function'
     ? Promise.race([bridge.callTool(name, args), new Promise((_, reject) => {
-      timeout = setTimeout(() => reject(new Error('The picker timed out. Check the saved step.')), 15_000);
-    })]).finally(() => clearTimeout(timeout)) : request('tools/call', { name, arguments: args }, 15_000)));
+      timeout = setTimeout(() => reject(new Error('The picker timed out. Check the saved step.')), 45_000);
+    })]).finally(() => clearTimeout(timeout)) : request('tools/call', { name, arguments: args }, 45_000)));
   if (result.isError || result._meta?.swagError || result.structuredContent?.success === false || !result._meta?.swagResult) {
     throw swagErrorFrom(result);
   }
@@ -722,7 +723,8 @@ function finishSwagPicker() {
   picker.classList.add('swag-completed');
   const summary = swag.card.summary;
   const saved = summary.Status === 'Draft saved';
-  picker.querySelector('h1').textContent = saved ? 'Draft saved' : 'Product selection complete';
+  picker.querySelector('h1').textContent = swag.card.superseded ? 'Product selection continued in another card'
+    : saved ? 'Draft saved' : 'Product selection complete';
   document.getElementById('done').textContent = saved
     ? [summary.Collection, summary.Products && summary.Products + (summary.Products === '1' ? ' product' : ' products')].filter(Boolean).join(' · ')
     : summary.Status || 'Continue in the latest card.';
@@ -752,25 +754,23 @@ function scheduleArtworkClaimCheck() {
 async function requestArtworkHandoff() {
   const next = swag.nextCard;
   if (next?.step !== 'artwork') return;
-  try {
-    if (!next.reference) throw new Error('Artwork handoff expired.');
-    const context = await request('ui/update-model-context', { structuredContent: { swagCollection: {
-      reference: swag.reference, cardReference: next.reference, step: next.step,
-    } } }, 5000);
-    if (context?.isError) throw new Error('ChatGPT could not receive the saved step.');
-  } catch {
-    showArtworkRecovery('retry', 'ChatGPT couldn’t request the artwork card.');
+  if (!next.reference) {
+    showArtworkRecovery('retry', 'Artwork handoff expired.');
     return;
   }
+  await request('ui/update-model-context', { structuredContent: { swagCollection: {
+    reference: swag.reference, cardReference: next.reference, step: next.step,
+    collectionName: swag.state?.name,
+  } } }, 5000).catch(() => {});
   let timer;
   try {
     const prompt = 'Continue to artwork upload.';
     const bridge = window.openai;
     const result = typeof bridge?.sendFollowUpMessage === 'function'
       ? await Promise.race([bridge.sendFollowUpMessage({ prompt, scrollToBottom: true }), new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('ChatGPT could not open the next step.')), 8000);
+        timer = setTimeout(() => reject(new Error('ChatGPT could not open the next step.')), 15_000);
       })])
-      : await request('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }, 8000);
+      : await request('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }, 15_000);
     if (result?.isError) showArtworkRecovery('retry', 'ChatGPT couldn’t open the artwork card.');
     else {
       showArtworkRecovery();

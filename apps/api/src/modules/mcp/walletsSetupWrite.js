@@ -17,6 +17,7 @@ import { Payment } from '../payments/payment.model.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { executeMcpWrite, prepareMcpWrite } from './mcpWriteSafety.js';
 import { McpWalletClaim } from './mcpWalletClaim.model.js';
+import { ensureMcpIndexes } from './mcpIndexes.js';
 import { resolveSetupDocumentUrl, resolveWalletFundingDocument } from './walletsDocumentUpload.js';
 
 const WRITE_ROLES = new Set(rolesForTenantArea('wallets', 'write'));
@@ -344,10 +345,8 @@ function setupResourceState(wallet, documentUrl) {
   };
 }
 
-let claimsReady;
-async function ensureClaims() {
-  claimsReady ??= McpWalletClaim.syncIndexes();
-  return claimsReady;
+function ensureClaims() {
+  return ensureMcpIndexes();
 }
 
 function duplicateKey(error) {

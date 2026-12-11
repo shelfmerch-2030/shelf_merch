@@ -10,7 +10,9 @@ import { hidesOrganizationWallet } from './walletVisibility.js';
 
 export const WALLET_BALANCES_DESCRIPTION = [
   'List ShelfMerch organization wallet balances for a company admin in the signed-in workspace.',
-  'Company admins see every wallet. balance is organization cash. allocatedAmount is outstanding earmarks (allocations minus department spends), not the sum of department allocatedAmount columns. unallocatedAmount is balance minus allocatedAmount. fundingPending is true while a purchase-order funding request awaits finance approval.',
+  'Company admins see every wallet. balance is organization cash. allocatedAmount is outstanding earmarks (allocations minus department spends), not the sum of department allocatedAmount columns. unallocatedAmount is balance minus allocatedAmount. fundingPending is true while a funding request awaits finance approval.',
+  'If availability is not_configured, present the returned setup offer. If the user agrees, collect the required details and guide them through wallets_prepare_setup.',
+  'Wallet setup requires wallets:setup. Creating or funding a wallet requires explicit confirmation. Only offer initial setup when availability is not_configured.',
   'Entity managers do not receive organization wallet cash, the organization allocated total, or organization unallocated cash. Department allocated, spent, and remaining amounts come from entities_list.',
   'Funding documents, tax ids, contact details, and owner ids are not returned.',
 ].join(' ');
@@ -37,7 +39,7 @@ export const walletBalancesInputSchema = z.object({});
 
 export const walletBalancesOutputSchema = z.object({
   items: z.array(walletBalanceSchema),
-  availability: z.literal('unavailable').optional(),
+  availability: z.enum(['not_configured', 'unavailable']).optional(),
   message: z.string().optional(),
   scope: z.enum(['organization', 'department']).optional(),
 });
@@ -99,8 +101,15 @@ export async function listBalancesForCaller(ctx) {
   const reader = readerOrThrow(ctx);
   if (hidesOrganizationWallet(reader.user)) return { items: [], scope: 'department' };
   const result = await listWalletBalancesRead({ tenantId: reader.tenantId });
+  if (result.availability === 'not_configured') {
+    return {
+      ...result,
+      message: "Your organization budget hasn't been set up yet. Would you like me to help you set it up?",
+    };
+  }
   return result.items.length ? result : {
-    ...result, availability: 'unavailable',
+    ...result,
+    availability: result.availability || 'unavailable',
     message: 'No eligible organization wallet is available. This is not a verified zero balance. Historical department allocations are not spendable without their parent wallet.',
   };
 }
@@ -188,10 +197,11 @@ export function walletBalancesText(output) {
   if (output.scope === 'department') {
     return 'Wallets.\nOrganization wallet balances are not available for this account. Department allocated, spent, and remaining amounts are on entities_list.';
   }
+  if (output.availability === 'not_configured') return output.message;
   if (!output.items.length) return `Wallets.\n${output.message || 'No eligible wallet is available. This is not a verified zero balance.'}`;
   const lines = output.items.map(
     (wallet) =>
-      `${wallet.name} [${wallet.currency}] ${wallet.status} balance ${wallet.balance} allocated ${wallet.allocatedAmount} unallocated ${wallet.unallocatedAmount}${wallet.fundingPending ? ' funding pending' : ''}`,
+      `${wallet.name} [${wallet.currency}] ${wallet.status} balance ${wallet.balance} allocated ${wallet.allocatedAmount} unallocated ${wallet.unallocatedAmount}${wallet.fundingPending ? ' · Funding is pending finance approval.' : ''}`,
   );
   return ['Wallets.', ...lines].join('\n');
 }

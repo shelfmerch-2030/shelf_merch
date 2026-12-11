@@ -26,12 +26,16 @@ export function isOidcProviderPath(path) {
   return path.startsWith('/auth/');
 }
 
-export function mcpWwwAuthenticate(error) {
-  const metadata = `${oauthIssuer()}/.well-known/oauth-protected-resource/mcp`;
+export function oauthProtectedResourceMetadataUrl() {
+  return `${oauthIssuer()}/.well-known/oauth-protected-resource/mcp`;
+}
+
+export function mcpWwwAuthenticate(error, scope = MCP_INITIAL_SCOPE) {
+  const metadata = oauthProtectedResourceMetadataUrl();
   const parts = [
     'Bearer realm="shelfmerch"',
     `resource_metadata="${metadata}"`,
-    `scope="${MCP_INITIAL_SCOPE}"`,
+    `scope="${scope}"`,
   ];
   if (error) parts.push(`error="${error}"`);
   return parts.join(', ');
@@ -43,9 +47,9 @@ export function sendProtectedResourceMetadata(_req, res) {
   res.json({
     resource: mcpResourceUrl(),
     authorization_servers: [oauthIssuer()],
-    scopes_supported: ['catalog:read', 'orders:read', 'campaigns:read', 'wallets:read', 'employees:read', 'gifts:read'],
+    scopes_supported: [...RESOURCE_SCOPES],
     bearer_methods_supported: ['header'],
-    resource_name: 'ShelfMerch catalog',
+    resource_name: 'ShelfMerch MCP',
   });
 }
 

@@ -13,6 +13,7 @@ import { Shop } from '../shops/shop.model.js';
 import { getPagination, paginatedResponse } from '../../utils/pagination.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { loadMcpActor } from './mcpWriteSafety.js';
+import { ensureMcpIndexes } from './mcpIndexes.js';
 import { sha256, tokenMatches } from './shopsAssetUpload.js';
 import { catalogSearchMongoFilter } from './catalogSearch.js';
 import { officialCatalogImageUrl } from './catalogProductCard.js';
@@ -169,10 +170,8 @@ export const COLLECTION_PICKER_CONFIRM_DESCRIPTION = [
   'The picker calls this. Do not call it from the conversation.',
 ].join(' ');
 
-let indexesReady;
 function ensureIndexes() {
-  indexesReady ??= McpCollectionPickerTicket.syncIndexes();
-  return indexesReady;
+  return ensureMcpIndexes();
 }
 
 function invalid(message = 'Product picker details are not valid') {

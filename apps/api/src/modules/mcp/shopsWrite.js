@@ -13,6 +13,7 @@ import {
 import { employeeReaderFromContext } from './employeesRead.js';
 import { executeMcpWrite, prepareMcpWrite } from './mcpWriteSafety.js';
 import { McpShopClaim } from './mcpShopClaim.model.js';
+import { ensureMcpIndexes } from './mcpIndexes.js';
 
 const WRITE_ROLES = new Set(rolesForTenantArea('shops', 'write'));
 
@@ -466,9 +467,8 @@ function safeShop(shop) {
   };
 }
 
-async function ensureClaims() {
-  claimsReady ??= McpShopClaim.syncIndexes();
-  await claimsReady;
+function ensureClaims() {
+  return ensureMcpIndexes();
 }
 
 async function matchingShop(tenantId, name) {

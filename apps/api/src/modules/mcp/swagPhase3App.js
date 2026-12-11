@@ -197,14 +197,14 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
       : next.step === 'store' ? 'Continue to store selection.'
       : next.step === 'artwork' ? 'Continue to artwork upload.'
       : 'Continue my swag collection.';
-    const context = await rpc('ui/update-model-context', { structuredContent: { swagCollection: {
+    await rpc('ui/update-model-context', { structuredContent: { swagCollection: {
       reference: current.reference, cardReference: next.reference, step: next.step,
-    } } }, 5000);
-    if (context?.isError) throw new Error('ChatGPT could not receive the saved step.');
+      collectionName: current.state?.name,
+    } } }, 5000).catch(() => {});
     const bridge = window.openai;
     const result = typeof bridge?.sendFollowUpMessage === 'function'
-      ? await withTimeout(bridge.sendFollowUpMessage({ prompt, scrollToBottom: true }), 8000)
-      : await rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }, 8000);
+      ? await withTimeout(bridge.sendFollowUpMessage({ prompt, scrollToBottom: true }), 15_000)
+      : await rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }, 15_000);
     if (result?.isError) throw new Error('ChatGPT could not open the next step.');
     sentReference = next.reference;
     try { bridge?.setWidgetState?.({ ...bridge.widgetState, swagHandoff: { cardId: current.card.id, reference: sentReference } }); } catch { /* Server claims each next card once. */ }

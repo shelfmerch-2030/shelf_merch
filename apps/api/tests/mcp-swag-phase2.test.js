@@ -155,13 +155,13 @@ beforeEach(async () => {
 
 describe('conversational swag collection cards', () => {
   it('advertises fresh picker and artwork resources and serves corrected markup at the previous URLs', async () => {
-    expect(tools.get(CATEGORIES).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-categories-v5.html');
+    expect(tools.get(CATEGORIES).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-categories-v6.html');
     expect(tools.get(SETUP).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-setup-v2.html');
     for (const uri of [SWAG_SETUP_URI, ...SWAG_SETUP_LEGACY_URIS]) {
       const { contents: [card] } = await resources.get(uri).read();
       expect(card.text).toContain('id="name"');
     }
-    expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-products-v6.html');
+    expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-products-v7.html');
     expect(tools.get('collections_open_swag_artwork').spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-artwork-v2.html');
     for (const uri of [SWAG_CATEGORIES_URI, ...SWAG_CATEGORIES_LEGACY_URIS]) {
       const { contents: [card] } = await resources.get(uri).read();
