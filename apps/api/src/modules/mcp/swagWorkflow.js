@@ -846,15 +846,15 @@ async function findSavedSwagWorkflow(ctx, input) {
   return matches[0];
 }
 
-export async function openSwagCategories(ctx, { reference, cardReference, name, reopen }) {
-  if (reference || cardReference) return openSwagConversationCard(ctx, { reference, cardReference }, 'categories');
+async function openRecoverableSwagCard(ctx, { reference, cardReference, name, reopen }, expectedStep, pickerName) {
+  if (reference || cardReference) return openSwagConversationCard(ctx, { reference, cardReference }, expectedStep);
   const row = await findSavedSwagWorkflow(ctx, { name });
   const card = activeSwagCard(row);
-  if (card.step !== 'categories') {
+  if (card.step !== expectedStep) {
     throw new ApiError(409, 'This collection is at a different step. Continue from its latest card.', 'STALE_CARD');
   }
   if (card.opened && !reopen) {
-    throw new ApiError(409, 'Category selection was already requested. If the card is missing, ask to reopen the category picker.', 'CARD_ALREADY_OPEN');
+    throw new ApiError(409, `The ${pickerName} was already requested. If the card is missing, ask to reopen it.`, 'CARD_ALREADY_OPEN');
   }
   resumeSwagCard(row, { renewWorkflow: row.conversation.expiresAt <= new Date() });
   const state = await readConversationState(row);
@@ -862,11 +862,19 @@ export async function openSwagCategories(ctx, { reference, cardReference, name, 
   return state;
 }
 
+export function openSwagCategories(ctx, input) {
+  return openRecoverableSwagCard(ctx, input, 'categories', 'category picker');
+}
+
+export function openSwagProducts(ctx, input) {
+  return openRecoverableSwagCard(ctx, input, 'products', 'product picker');
+}
+
 export async function resumeSwagConversation(ctx, input = {}) {
   const row = await findSavedSwagWorkflow(ctx, input);
-  // This tool returns text only. Leave setup active and category claiming to the renderer.
+  // This tool returns text only. Leave picker claims to their rendering tools.
   const { step } = activeSwagCard(row);
-  if (step === 'name' || step === 'categories') return conversationalState(row);
+  if (['name', 'categories', 'products'].includes(step)) return conversationalState(row);
   resumeSwagCard(row);
   await saveSwagCard(row);
   return readConversationState(row);

@@ -177,6 +177,69 @@ function expectRedacted(payload) {
 }
 
 describe('wallet read tools', () => {
+  it('offers setup for a fresh workspace whose website wallet list is empty without writing anything', async () => {
+    const tenant = await makeTenant({ name: 'Fresh workspace' });
+    const admin = await makeUser(tenant, 'company_admin', 'tenant');
+    const other = await makeTenant({ name: 'Separate funded workspace' });
+    await makeFundedWallet(other, { amount: 25_000 });
+    const website = await request(app).get('/api/v1/wallets').set(authHeader(admin.token));
+    expect(website.status).toBe(200);
+    expect(website.body).toEqual([]);
+
+    const token = await issueOauth(tenant, admin, 'wallets:read');
+    const result = await callTool(token, 'wallet_list_balances');
+    const message = "Your organization budget hasn't been set up yet. Would you like me to help you set it up?";
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toEqual({ items: [], availability: 'not_configured', message });
+    expect(result.content[0].text).toBe(message);
+    expect(result._meta.workspaceResultCard.note).toBe(message);
+    const denied = await mcpRequest(token, 'tools/call', { name: 'wallets_prepare_setup', arguments: {} });
+    expect(denied.status).toBe(403);
+    expect(denied.headers['www-authenticate']).toContain('wallets:setup');
+    expect(await Wallet.countDocuments({ tenantId: tenant._id })).toBe(0);
+    expect(await WalletTransaction.countDocuments({ tenantId: tenant._id })).toBe(0);
+  });
+
+  it.each([
+    { status: 'active', amount: 0, fundingPending: false },
+    { status: 'review_pending', amount: 0, fundingPending: true },
+    { status: 'active', amount: 25_000, fundingPending: false },
+  ])('agrees with the website for an existing $status wallet with balance $amount', async ({ status, amount, fundingPending }) => {
+    const tenant = await makeTenant();
+    const admin = await makeUser(tenant, 'company_admin', 'tenant');
+    const wallet = await makeFundedWallet(tenant, { amount });
+    if (fundingPending) {
+      await Wallet.updateOne({ _id: wallet._id, tenantId: tenant._id }, {
+        $set: { status, 'fundingDocument.approvalStatus': 'pending', 'fundingDocument.requestedAmount': 5_000 },
+      });
+    }
+    const website = await request(app).get('/api/v1/wallets').set(authHeader(admin.token));
+    expect(website.status).toBe(200);
+    expect(website.body).toMatchObject([{ _id: String(wallet._id), balance: amount, status }]);
+    const token = await issueOauth(tenant, admin, 'wallets:read');
+    const result = await callTool(token, 'wallet_list_balances');
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent.items).toMatchObject([{ id: String(wallet._id), balance: amount, status, fundingPending }]);
+    expect(result.structuredContent).not.toHaveProperty('availability');
+    expect(result.content[0].text.includes('pending finance approval')).toBe(fundingPending);
+    expect(result.content[0].text).not.toContain("hasn't been set up");
+  });
+
+  it('returns a tool error when the wallet query fails instead of offering setup', async () => {
+    const tenant = await makeTenant();
+    const admin = await makeUser(tenant, 'company_admin', 'tenant');
+    const token = await issueOauth(tenant, admin, 'wallets:read');
+    const failingQuery = vi.spyOn(Wallet, 'find').mockImplementationOnce(() => { throw new Error('Synthetic database error'); });
+    try {
+      const result = await callTool(token, 'wallet_list_balances');
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toBeUndefined();
+      expect(result.content[0].text).toBe('Wallet list failed.');
+    } finally {
+      failingQuery.mockRestore();
+    }
+  });
+
   it('keeps catalog, orders, and campaign grants off wallet tools until wallets:read is consented', async () => {
     const seeded = await seedWallets();
     const email = `admin-${seeded.tenant.slug}@test.io`;

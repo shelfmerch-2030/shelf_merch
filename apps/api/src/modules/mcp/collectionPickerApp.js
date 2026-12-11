@@ -4,8 +4,9 @@ import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadWidgetHead
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v10.html';
-export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v6.html';
+export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v7.html';
 export const SWAG_PICKER_LEGACY_URIS = [
+  'ui://shelfmerch/swag-products-v6.html',
   'ui://shelfmerch/swag-products-v5.html',
   'ui://shelfmerch/swag-products-v4.html',
   'ui://shelfmerch/swag-products-v3.html',
@@ -722,7 +723,8 @@ function finishSwagPicker() {
   picker.classList.add('swag-completed');
   const summary = swag.card.summary;
   const saved = summary.Status === 'Draft saved';
-  picker.querySelector('h1').textContent = saved ? 'Draft saved' : 'Product selection complete';
+  picker.querySelector('h1').textContent = swag.card.superseded ? 'Product selection continued in another card'
+    : saved ? 'Draft saved' : 'Product selection complete';
   document.getElementById('done').textContent = saved
     ? [summary.Collection, summary.Products && summary.Products + (summary.Products === '1' ? ' product' : ' products')].filter(Boolean).join(' · ')
     : summary.Status || 'Continue in the latest card.';

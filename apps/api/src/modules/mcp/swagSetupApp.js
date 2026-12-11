@@ -3,9 +3,10 @@ import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const SWAG_SETUP_URI = 'ui://shelfmerch/swag-setup-v2.html';
 export const SWAG_SETUP_LEGACY_URIS = ['ui://shelfmerch/swag-setup-v1.html'];
-export const SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v5.html';
+export const SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v6.html';
 export const PREVIOUS_SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v3.html';
 export const SWAG_CATEGORIES_LEGACY_URIS = [
+  'ui://shelfmerch/swag-categories-v5.html',
   'ui://shelfmerch/swag-categories-v4.html',
   'ui://shelfmerch/swag-categories-v3.html',
   'ui://shelfmerch/swag-categories-v2.html',
@@ -216,16 +217,11 @@ function startSwagSetupCard(step) {
     if (!next || !['categories', 'products'].includes(next.step) || next.reference === sentReference && sentReference) return;
     if (!next.reference) throw new Error('The next step needs a fresh link. Select Open next step.');
     const prompt = next.step === 'categories' ? 'Continue to category selection.' : 'Show products for my selected categories.';
-    try {
-      const context = await rpc('ui/update-model-context', { structuredContent: { swagCollection: {
-        reference: current.reference, cardReference: next.reference, step: next.step,
-        collectionName: current.state.name, setupSaved: current.state.setupSaved,
-      } } }, 5000);
-      if (context?.isError) throw new Error('ChatGPT could not receive the saved step.');
-    } catch (error) {
-      if (next.step !== 'categories') throw error;
-      // Category selection can recover the authenticated user's saved workflow.
-    }
+    // Both pickers can recover the saved workflow if the model context is unavailable.
+    await rpc('ui/update-model-context', { structuredContent: { swagCollection: {
+      reference: current.reference, cardReference: next.reference, step: next.step,
+      collectionName: current.state.name, setupSaved: current.state.setupSaved,
+    } } }, 5000).catch(() => {});
     const bridge = window.openai;
     const result = typeof bridge?.sendFollowUpMessage === 'function'
       ? await withTimeout(bridge.sendFollowUpMessage({ prompt, scrollToBottom: true }), 8000)
@@ -290,8 +286,9 @@ function startSwagSetupCard(step) {
         sentReference = undefined;
         status.textContent = 'ChatGPT has not opened the next card yet. You can request it again.';
       } else if (saved.card.completed && saved.nextCard) await handoff();
-      else if (saved.card.completed) status.textContent = step === 'name' && !saved.card.superseded
-        ? 'If the category picker is missing, ask ChatGPT to reopen it.' : 'Use the latest card in this conversation.';
+      else if (saved.card.completed) status.textContent = saved.card.superseded ? 'Use the latest card in this conversation.'
+        : step === 'name' ? 'If the category picker is missing, ask ChatGPT to reopen it.'
+          : 'If the product picker is missing, ask ChatGPT to reopen it.';
     } catch { status.textContent = 'ShelfMerch could not check the saved step. Try again.'; }
     finally { busy = false; renderControls(); }
   });

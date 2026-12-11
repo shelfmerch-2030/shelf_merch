@@ -155,13 +155,13 @@ beforeEach(async () => {
 
 describe('conversational swag collection cards', () => {
   it('advertises fresh picker and artwork resources and serves corrected markup at the previous URLs', async () => {
-    expect(tools.get(CATEGORIES).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-categories-v5.html');
+    expect(tools.get(CATEGORIES).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-categories-v6.html');
     expect(tools.get(SETUP).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-setup-v2.html');
     for (const uri of [SWAG_SETUP_URI, ...SWAG_SETUP_LEGACY_URIS]) {
       const { contents: [card] } = await resources.get(uri).read();
       expect(card.text).toContain('id="name"');
     }
-    expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-products-v6.html');
+    expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-products-v7.html');
     expect(tools.get('collections_open_swag_artwork').spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-artwork-v2.html');
     for (const uri of [SWAG_CATEGORIES_URI, ...SWAG_CATEGORIES_LEGACY_URIS]) {
       const { contents: [card] } = await resources.get(uri).read();
@@ -198,10 +198,13 @@ describe('conversational swag collection cards', () => {
     expect(listed.get(CATEGORIES)._meta['openai/outputTemplate']).toBe(SWAG_CATEGORIES_URI);
     expect(listed.get(CATEGORIES).inputSchema).toMatchObject({ type: 'object', properties: { name: { type: 'string' } } });
     expect(listed.get(PICKER)._meta['openai/outputTemplate']).toBe(SWAG_PICKER_URI);
+    expect(listed.get(PICKER).inputSchema).toMatchObject({ type: 'object', properties: { name: { type: 'string' }, reopen: { type: 'boolean' } } });
     expect(listed.has('collections_get_swag_workflow')).toBe(true);
     const denied = await rpc('tools/call', { name: SETUP, arguments: { name: 'No write scope' } });
     expect(denied.status).toBe(403);
     expect(`${denied.headers['www-authenticate'] || ''} ${JSON.stringify(denied.body)}`).toContain('shops:publish');
+    const deniedPicker = await rpc('tools/call', { name: PICKER, arguments: { name: 'No publish scope' } });
+    expect(deniedPicker.status).toBe(403);
     expect(await McpSwagWorkflow.countDocuments({ tenantId: tenant._id })).toBe(0);
   });
 
@@ -370,6 +373,74 @@ describe('conversational swag collection cards', () => {
     expect((await tool(CATEGORIES, { name: 'Spring' }, caller(tenant._id, teammate.user._id))).isError).toBe(true);
     expect((await tool(CATEGORIES, { name: 'Spring' }))._meta.swag.state.name).toBe('Spring');
     expect(tools.get(CATEGORIES).spec.inputSchema.safeParse({ reference: saved.reference, name: 'Spring' }).success).toBe(false);
+  });
+
+  it('opens the saved product picker when the category handoff loses model context and restores a saved selection on reopen', async () => {
+    const name = 'SWAG EASY COLLECTION';
+    const { categories } = await categoriesCard(name);
+    const categoryWidget = await mount(SWAG_CATEGORIES_URI, { _meta: { swag: categories } }, { failContext: true });
+    const categoryList = () => [...categoryWidget.by('categories').querySelectorAll('label')];
+    await waitFor(() => categoryList().length === 3);
+    for (const label of categoryList()) if (['Apparel', 'Bags'].includes(label.textContent)) label.querySelector('input').click();
+    categoryWidget.by('continue').click();
+    await waitFor(() => categoryWidget.messages.length === 1);
+    expect(categoryWidget.contexts).toEqual([]);
+    expect(categoryWidget.messages).toEqual(['Show products for my selected categories.']);
+    expect(categoryWidget.by('continue').disabled).toBe(true);
+
+    const resume = await tool(RESUME, { name });
+    expect(resume.structuredContent).toMatchObject({ step: 'products', collectionName: name, reopen: false });
+    expect(resume._meta.swag.card.opened).toBe(false);
+    const opened = await tool(PICKER);
+    expect(opened._meta.swag.state.categories).toEqual(['Apparel', 'Bags']);
+    expect(await McpCollectionPickerTicket.countDocuments({ tenantId: tenant._id })).toBe(0);
+    const picker = await mount(SWAG_PICKER_URI, opened);
+    await waitFor(() => picker.by('list').querySelectorAll('.product-row').length === 2);
+    expect(picker.by('list').textContent).toContain('Soft Shirt');
+    expect(picker.by('list').textContent).toContain('Canvas Bag');
+    expect(picker.by('list').textContent).not.toContain('Desk Mug');
+    const status = (await cardAction(opened._meta.swag, 'status'))._meta.swagResult;
+    const product = await CatalogProduct.findOne({ sku: 'SHIRT' });
+    await cardAction(status, 'stageSelection', { ticketId: status.state.pickerTicketId, catalogProductIds: [String(product._id)] });
+
+    expect((await tool(PICKER, { name })).isError).toBe(true);
+    const recovered = await tool(PICKER, { name, reopen: true });
+    expect(recovered._meta.swag.card.id).not.toBe(opened._meta.swag.card.id);
+    expect(recovered._meta.swag.state.pickerTicketId).toBe(status.state.pickerTicketId);
+    const activePicker = await mount(SWAG_PICKER_URI, recovered);
+    await waitFor(() => activePicker.by('count').textContent === '1 selected');
+    const oldPicker = await mount(SWAG_PICKER_LEGACY_URIS[0], opened);
+    await waitFor(() => oldPicker.by('picker').querySelector('h1').textContent === 'Product selection continued in another card');
+    expect(oldPicker.by('confirm').disabled).toBe(true);
+    expect(await McpCollectionPickerTicket.countDocuments({ tenantId: tenant._id })).toBe(1);
+    expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
+  });
+
+  it('requires exact owned routing for product recovery and never substitutes an invalid handoff', async () => {
+    const first = await categoriesCard('First product workflow');
+    const second = await categoriesCard('Second product workflow');
+    const saved = (await cardAction(first.categories, 'setCategories', { categories: ['Apparel'] }))._meta.swagResult;
+    await cardAction(second.categories, 'setCategories', { categories: ['Bags'] });
+    expect((await tool(PICKER)).content[0].text).toContain('Multiple saved');
+    expect((await tool(PICKER, { ...nextArgs(saved), reference: second.saved.reference })).isError).toBe(true);
+    expect(tools.get(PICKER).spec.inputSchema.safeParse({ reference: saved.reference, name: 'First product workflow' }).success).toBe(false);
+    await McpSwagWorkflow.updateOne({ tenantId: tenant._id, 'conversation.reference': saved.reference },
+      { $set: { 'conversation.cards.2.referenceExpiresAt': new Date(0) } });
+    expect((await tool(PICKER, nextArgs(saved))).isError).toBe(true);
+    const teammate = await makeUser(tenant, 'company_admin', 'tenant');
+    const outside = await makeTenant({ slug: 'foreign-product-recovery' });
+    const outsideAdmin = await makeUser(outside, 'company_admin', 'tenant');
+    for (const identity of [caller(tenant._id, teammate.user._id), caller(outside._id, outsideAdmin.user._id),
+      caller(tenant._id, ctx.authInfo.extra.userId, ['catalog:read'])]) {
+      expect((await tool(PICKER, { name: 'First product workflow' }, identity)).isError).toBe(true);
+    }
+    const attempts = await Promise.all([
+      tool(PICKER, { name: 'First product workflow' }), tool(PICKER, { name: 'First product workflow' }),
+    ]);
+    const opened = attempts.filter(result => !result.isError);
+    expect(opened).toHaveLength(1);
+    expect(opened[0]._meta.swag.state.categories).toEqual(['Apparel']);
+    expect((await cardAction(second.categories, 'status'))._meta.swagResult.nextCard.step).toBe('products');
   });
 
   it.each(['rejected', 'unclaimed', 'unknown'])('recovers a %s artwork handoff after saving just one draft', async (scenario) => {
