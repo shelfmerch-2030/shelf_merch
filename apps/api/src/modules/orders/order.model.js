@@ -85,6 +85,20 @@ const orderSchema = new mongoose.Schema(
     metadata: { type: mongoose.Schema.Types.Mixed, default: undefined },
     /** Shipping speed the client chose (public API); maps to the courier's mode. */
     shippingMethod: { type: String, enum: ['standard', 'express'], default: undefined },
+    /** How amountBreakdown.shipping was worked out (shipping rate card), for API orders. */
+    shippingCharge: {
+      type: {
+        zone: String,
+        weightGrams: Number,
+        chargeableWeightGrams: Number,
+        amountInr: Number,
+        free: Boolean,
+        /** 'delhivery' = Delhivery's live cost + markup; 'rate_card' = our zone × weight table. */
+        source: String,
+      },
+      default: undefined,
+      _id: false,
+    },
     /** Client-supplied note for production/shipping (public API). */
     notes: { type: String, default: undefined },
     /**

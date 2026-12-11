@@ -167,6 +167,7 @@ export function serializePublicOrder(order, shipment = null, extras = {}) {
       total: o.amountBreakdown?.total ?? 0,
     },
     shipping_method: o.shippingMethod ?? 'standard',
+    shipping_charge: serializeShippingCharge(o.shippingCharge),
     estimated_ship_date: OPEN_STATUSES.includes(status) ? estimateShipDate(items, o.createdAt, extras.expectedDispatchAt) : null,
     estimated_delivery_date: iso(shipment?.eta),
     tracking: shipment || o.trackingNumber
@@ -186,5 +187,18 @@ export function serializePublicOrder(order, shipment = null, extras = {}) {
     metadata: o.metadata ?? {},
     created_at: iso(o.createdAt),
     updated_at: iso(o.updatedAt),
+  };
+}
+
+/** How the shipping amount was worked out (shipping rate card); null when shipping wasn't charged. */
+export function serializeShippingCharge(c) {
+  if (!c || c.amountInr == null) return null;
+  return {
+    amount: c.amountInr,
+    zone: c.zone,
+    weight_grams: c.weightGrams,
+    chargeable_weight_grams: c.chargeableWeightGrams,
+    free: Boolean(c.free),
+    source: c.source ?? 'rate_card',
   };
 }

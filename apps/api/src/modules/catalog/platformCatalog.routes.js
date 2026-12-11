@@ -47,6 +47,8 @@ const createProductFields = z.object({
   printableAreas: z.array(z.string()).optional().default([]),
   customizationMethods: z.array(z.string()).optional().default([]),
   productionDays: z.number().int().positive().optional().default(7),
+  /** Packed weight of one unit (grams), for shipping charges; null clears it. */
+  shippingWeightGrams: z.number().int().positive().max(100000).nullable().optional(),
   physicalDimensions: z
     .object({
       width: z.number().positive().optional(),

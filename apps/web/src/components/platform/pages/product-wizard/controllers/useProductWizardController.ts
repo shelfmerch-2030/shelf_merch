@@ -196,6 +196,7 @@ export function useProductWizardController(mode: "create" | "edit", productId?: 
           moq: p.moq ?? 1,
           material: p.material ?? "",
           productionDays: p.productionDays ?? 7,
+          shippingWeightGrams: p.shippingWeightGrams ?? null,
         });
       })
       .catch((e) => setError(e.message));

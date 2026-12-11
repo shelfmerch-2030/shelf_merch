@@ -239,3 +239,40 @@ export async function checkDelhiveryPincode(pin) {
 export function clearPincodeCache() {
   pincodeCache.clear();
 }
+
+const rateCache = new Map(); // key → { at, amount }
+const RATE_TTL_MS = 30 * 60 * 1000;
+
+/**
+ * Delhivery's own shipping cost for one prepaid parcel (GST-inclusive ₹), or null when it could not be
+ * fetched (not configured, unreachable, unexpected answer) — callers fall back to the rate card.
+ * Cached 30 min so a quote and the order placed right after it get the same price.
+ * Endpoint: GET /api/kinko/v1/invoice/charges/.json (md S=surface/E=express, cgm = grams).
+ * Response fields vary by account; verify against a staging account.
+ */
+export async function fetchDelhiveryShippingCost({ originPin, destPin, grams, express = false }) {
+  const o = String(originPin ?? '').trim();
+  const d = String(destPin ?? '').trim();
+  const g = Math.max(1, Math.round(Number(grams) || 0));
+  if (!env.DELHIVERY_API_TOKEN || !/^\d{6}$/.test(o) || !/^\d{6}$/.test(d)) return null;
+  const key = `${o}:${d}:${g}:${express ? 'E' : 'S'}`;
+  const cached = rateCache.get(key);
+  if (cached && Date.now() - cached.at < RATE_TTL_MS) return cached.amount;
+  const qs = new URLSearchParams({ md: express ? 'E' : 'S', ss: 'Delivered', o_pin: o, d_pin: d, cgm: String(g), pt: 'Pre-paid', cod: '0' });
+  let data;
+  try {
+    data = await delhiveryRequest(`/api/kinko/v1/invoice/charges/.json?${qs}`);
+  } catch {
+    return null;
+  }
+  const row = Array.isArray(data) ? data[0] : data;
+  const amount = Number(row?.total_amount ?? row?.gross_amount);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  rateCache.set(key, { at: Date.now(), amount });
+  return amount;
+}
+
+/** For tests. */
+export function clearShippingCostCache() {
+  rateCache.clear();
+}

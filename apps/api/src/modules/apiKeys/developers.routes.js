@@ -14,6 +14,10 @@ import { SkuMapping } from '../orderSources/skuMapping.model.js';
 import { API_KEY_MODES, API_KEY_SCOPES, MAX_ALLOWED_IPS } from './apiKey.model.js';
 import { createApiKey, listApiKeys, parseIpRange, revokeApiKey, rollApiKey, updateApiKey } from './apiKeys.service.js';
 import { listRequestLogs } from './apiRequestLog.service.js';
+import { runPlaygroundRequest } from './apiPlayground.service.js';
+import { buildOpenApi } from '../publicApi/openapi.js';
+import { rateLimit } from '../../middleware/rateLimit.middleware.js';
+import { uploader } from '../../middleware/upload.middleware.js';
 import * as webhooks from '../webhooks/webhooks.service.js';
 import { WEBHOOK_EVENT_TYPES } from '../webhooks/webhooks.constants.js';
 import { listImports } from '../catalogSync/catalogImport.service.js';
@@ -131,6 +135,56 @@ developersRouter.delete(
     const apiKey = await revokeApiKey({ tenantId: req.tenantId, apiKeyId: req.params.id, userId: req.user.userId });
     writeAudit({ req, action: 'api_key.revoke', entityType: 'ApiKey', entityId: apiKey.id, after: { name: apiKey.name } });
     res.json(apiKey);
+  }),
+);
+
+// ---- API playground: run real public API calls with one of this workspace's keys (no secret leaves the server) ----
+
+const playgroundUpload = uploader({
+  allow: { mimes: new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'application/pdf', 'application/octet-stream']), exts: new Set(['.png', '.jpg', '.jpeg', '.webp', '.pdf']) },
+  maxSizeMb: 25,
+});
+const jsonField = (schema) => z.preprocess((v) => {
+  if (typeof v !== 'string') return v;
+  if (v === '') return undefined;
+  try {
+    return JSON.parse(v);
+  } catch {
+    return v;
+  }
+}, schema);
+
+// The public contract, served through the dashboard API so the playground needs no cross-origin call.
+developersRouter.get(
+  '/playground/spec',
+  asyncHandler(async (_req, res) => {
+    const base = String(env.APP_URL || '').replace(/\/+$/, '');
+    res.json(buildOpenApi(`${base}/api/public/v1`));
+  }),
+);
+
+developersRouter.post(
+  '/playground/request',
+  rateLimit([{ prefix: 'api-playground:user', limit: 60, windowSec: 60, key: (req) => String(req.user.userId) }]),
+  (req, res, next) => (req.is('multipart/form-data') ? playgroundUpload.single('file')(req, res, next) : next()),
+  validate({
+    body: z.object({
+      apiKeyId: objectId,
+      method: z.enum(['GET', 'POST', 'PATCH', 'PUT', 'DELETE']),
+      path: z.string().trim().min(1).max(500),
+      query: jsonField(z.record(z.string().max(60), z.union([z.string().max(500), z.number(), z.boolean(), z.array(z.string().max(500)).max(20)])).optional()),
+      body: jsonField(z.unknown().optional()),
+      idempotencyKey: z.string().trim().max(255).optional(),
+    }),
+  }),
+  (req, res, next) => (req.body.method === 'GET' ? next() : blockDuringImpersonation(req, res, next)),
+  asyncHandler(async (req, res) => {
+    const result = await runPlaygroundRequest({ app: req.app, tenantId: req.tenantId, userId: req.user.userId, file: req.file, ...req.body });
+    if (req.body.method !== 'GET') {
+      writeAudit({ req, action: 'api_playground.request', entityType: 'ApiKey', entityId: req.body.apiKeyId, after: { method: req.body.method, path: req.body.path, status: result.status } });
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json(result);
   }),
 );
 

@@ -3,6 +3,7 @@ import { RedisStore } from 'rate-limit-redis';
 import { ensureRedisReady, getRedis } from '../config/redis.js';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
+import { verifyPlaygroundAssertion } from '../modules/apiKeys/playgroundAssertion.js';
 
 const WINDOW_MS = 60_000;
 const MAX_PER_WINDOW = 600;
@@ -79,6 +80,7 @@ export const globalHttpRateLimit = rateLimit({
   max: MAX_PER_WINDOW,
   standardHeaders: true,
   legacyHeaders: false,
-  skip: () => env.NODE_ENV === 'test',
+  // Playground calls all arrive from the loopback address; the proxy limits them per user and the API per key.
+  skip: (req) => env.NODE_ENV === 'test' || Boolean(verifyPlaygroundAssertion(req)),
   store: env.NODE_ENV === 'test' ? undefined : new ResilientRedisStore(),
 });

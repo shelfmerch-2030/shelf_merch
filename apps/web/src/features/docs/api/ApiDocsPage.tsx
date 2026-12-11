@@ -33,7 +33,7 @@ const NAV = [
   { to: "#data-erasure", label: "Data erasure" },
   { to: "#status", label: "Status" },
   { to: "#debugging", label: "Request logs" },
-  { to: "#sdks", label: "Postman & SDKs" },
+  { to: "#sdks", label: "Playground & SDKs" },
   { to: "#versioning", label: "Versioning" },
 ] as const;
 
@@ -464,6 +464,7 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
     "tax_included": 112, "taxable_amount": 987, "total": 1099 },
   "estimated_ship_date": "2026-12-01T09:30:00.000Z",
   "shipping_method": "standard",
+  "shipping_charge": null,
   "estimated_delivery_date": null,
   "tracking": null,
   "shipments": [],
@@ -538,6 +539,7 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
           [<code>file_not_found</code>, "No file with that file_id for your account"],
           [<code>height_required</code>, "PDF artwork has no pixel size — send height_in as well as width_in"],
           [<code>decoration_method_unavailable</code>, "That decoration method isn't offered for this product/area — the message lists the ones that are"],
+          [<code>shipping_method_unavailable</code>, "Express shipping isn't offered right now — use standard"],
           [<code>duplicate_print_area</code>, "The same print area is listed twice on one line"],
           [<code>print_areas_unavailable</code>, "The product has no print areas — send artwork_url on the line instead"],
         ]}
@@ -652,8 +654,33 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
       <DocsHeading id="shipping">Shipping &amp; tracking</DocsHeading>
       <p>
         Choose <code>shipping_method</code> <code>standard</code> (surface, default) or <code>express</code> (air) on the
-        order. Before ordering you can check a pincode:
+        order.
       </p>
+      <h3 id="shipping-charges">Shipping charges</h3>
+      <p>
+        To show your customer the shipping cost at checkout, send the cart to <code>POST /orders/quote</code> (same body as{" "}
+        <code>POST /orders</code>; nothing is created). <code>amounts.shipping</code> is the charge, already included in{" "}
+        <code>amounts.total</code>. Placing the same order charges the same amount, and the order shows it too.
+      </p>
+      <ul>
+        <li><b>Price source:</b> usually the courier's (Delhivery's) live rate for this parcel, from our dispatch pincode to the
+          delivery pincode, plus ShelfMerch's handling. If the courier rate can't be fetched, our zone and weight table is used.{" "}
+          <code>shipping_charge.source</code> is <code>delhivery</code> or <code>rate_card</code>. A quote's price is held for 30
+          minutes, so an order placed soon after a quote is charged the same.</li>
+        <li><b>Zone</b> comes from the delivery pincode: <code>local</code> (same city as our dispatch centre),{" "}
+          <code>regional</code> (same state), <code>metro</code>, <code>rest_of_india</code>, or <code>special</code>{" "}
+          (North-East, J&amp;K, Ladakh, islands).</li>
+        <li><b>Weight</b> = each product's shipping weight × quantity + packaging, rounded up to the next weight slab.</li>
+        <li><b>Method:</b> <code>express</code> costs more than <code>standard</code>. If express is not offered, the order fails with{" "}
+          <code>shipping_method_unavailable</code> on <code>shipping_method</code>.</li>
+        <li>Orders above a set value may ship <b>free</b> (standard only); <code>shipping_charge.free</code> is then <code>true</code>.</li>
+        <li>Shipping prices include 18% GST, which is part of <code>tax_included</code>.</li>
+        <li>The charge is recalculated if you change the items or the address. Orders placed before shipping was charged keep ₹0 shipping.</li>
+        <li><code>shipping_charge</code> is <code>null</code> while ShelfMerch is not charging for shipping.</li>
+      </ul>
+      <Code lang="json">{`"amounts": { "subtotal": 398, "shipping": 70, "total": 468, ... },
+"shipping_charge": { "amount": 70, "zone": "local", "weight_grams": 900, "chargeable_weight_grams": 1000, "free": false, "source": "delhivery" }`}</Code>
+      <p>Before ordering you can also check a pincode:</p>
       <Endpoint method="POST" path="/shipping/validate-address" />
       <Code lang="json">{`{ "pincode": "560001", "city": "Bengaluru" }
 → { "object": "address_validation", "pincode": "560001", "checked": true, "serviceable": true,
@@ -789,8 +816,14 @@ def shelfmerch_webhook():
         every error response) when you contact support.
       </p>
 
-      <DocsHeading id="sdks">Postman &amp; SDKs</DocsHeading>
+      <DocsHeading id="sdks">Playground, Postman &amp; SDKs</DocsHeading>
       <ul>
+        <li><b>API playground:</b> in your dashboard, go to Settings → Developers → <b>Open API playground</b>. Pick a key and an
+          endpoint, and send real requests from the browser. Your key secret never reaches the browser: ShelfMerch signs each
+          call on its servers. Calls go through the same authentication, scopes, validation, idempotency and rate limits as
+          your integration, and appear in Request logs marked <i>playground</i>. Test keys can call every endpoint. Live keys
+          can only send <code>GET</code> requests there. Each request comes with cURL, Node.js and Python code to copy. Only
+          workspace admins can use it, and the key's IP allowlist does not apply to playground calls.</li>
         <li><b>Postman / Insomnia:</b> Import → Link → <code>{BASE}/openapi.json</code>. Set a collection variable for your key
           and use Bearer auth.</li>
         <li><b>Typed clients:</b> generate one from the same file, e.g.{" "}

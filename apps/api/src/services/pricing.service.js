@@ -38,6 +38,22 @@ function breakdownFromTotals(t) {
  * Points / storefront cart: catalog prices are GST-inclusive.
  * Do not add service fee or GST again — subtotal is the payable total.
  */
+/**
+ * Adds a GST-inclusive shipping charge to a breakdown from computeAmountBreakdown. Shipping carries
+ * 18% GST, so the GST inside it joins taxIncluded when the breakdown reports tax.
+ */
+export function withShipping(breakdown, shippingInr, gstRate = 18) {
+  const shipping = round2(Number(shippingInr) || 0);
+  if (!shipping) return breakdown;
+  const out = { ...breakdown, shipping, total: round2(breakdown.total + shipping) };
+  if (breakdown.taxableAmount != null) {
+    const exGst = round2(shipping / (1 + gstRate / 100));
+    out.taxableAmount = round2(breakdown.taxableAmount + exGst);
+    out.taxIncluded = round2((breakdown.taxIncluded ?? 0) + shipping - exGst);
+  }
+  return out;
+}
+
 export function computeAmountBreakdown(items) {
   const subtotal = round2(items.reduce((sum, i) => sum + i.unitPriceInr * i.qty, 0));
   const breakdown = { subtotal, packaging: 0, shipping: 0, serviceFee: 0, gst: 0, total: subtotal };

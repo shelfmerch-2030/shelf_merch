@@ -1,5 +1,6 @@
 /** @vitest-environment happy-dom */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/services/developers-api";
 import { DevelopersPanel } from "./DevelopersPanel";
@@ -65,7 +66,7 @@ afterEach(() => {
 describe("DevelopersPanel", () => {
   it("lists keys by prefix only and shows a new key exactly once", async () => {
     vi.mocked(api.createApiKey).mockResolvedValue({ apiKey: { ...key, id: "k2", name: "ERP", mode: "test" }, token: "smk_test_aaaa_bbbb" });
-    render(<DevelopersPanel canWrite />);
+    render(<MemoryRouter><DevelopersPanel canWrite /></MemoryRouter>);
     expect(await screen.findByText("smk_live_0123456789abcdef_…a1b2")).toBeTruthy();
     expect(screen.getByText("https://x/api/public/v1")).toBeTruthy();
 
@@ -88,7 +89,7 @@ describe("DevelopersPanel", () => {
 
   it("rolls a key with the chosen overlap, shows the new token once, and lists request logs", async () => {
     vi.mocked(api.rollApiKey).mockResolvedValue({ apiKey: { ...key, id: "k3" }, token: "smk_live_new_token", previous: key });
-    render(<DevelopersPanel canWrite />);
+    render(<MemoryRouter><DevelopersPanel canWrite /></MemoryRouter>);
     expect(await screen.findByText("422 · validation_failed")).toBeTruthy();
     expect(screen.getByText("POST /orders")).toBeTruthy();
 
@@ -100,7 +101,7 @@ describe("DevelopersPanel", () => {
   });
 
   it("explains access to non-admins without loading keys", () => {
-    render(<DevelopersPanel canWrite={false} />);
+    render(<MemoryRouter><DevelopersPanel canWrite={false} /></MemoryRouter>);
     expect(screen.getByText("Only company admins can manage API access.")).toBeTruthy();
     expect(api.listApiKeys).not.toHaveBeenCalled();
   });

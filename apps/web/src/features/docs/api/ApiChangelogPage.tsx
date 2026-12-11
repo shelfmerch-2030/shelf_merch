@@ -3,6 +3,7 @@ import { useDocsMeta } from "../useDocsMeta";
 import "./api-docs.css";
 
 const NAV = [
+  { to: "#2026-12-10", label: "2026-12-10" },
   { to: "#2026-12-07", label: "2026-12-07" },
   { to: "#2026-11-28", label: "2026-11-28" },
 ] as const;
@@ -28,6 +29,19 @@ export function ApiChangelogPage() {
         Every change within v1 is additive: existing fields and endpoints keep working. Behaviour changes are marked
         below.
       </p>
+
+      <DocsHeading id="2026-12-10">2026-12-10</DocsHeading>
+      <ul>
+        <li><b>API playground</b> in the dashboard (Settings → Developers): try every endpoint with your own keys, with no key
+          secret in the browser. Test keys can call everything; live keys are read-only there. Each request comes with cURL,
+          Node.js and Python code. Playground calls appear in Request logs marked <i>playground</i>. No API changes. See{" "}
+          <a href="/docs/api#sdks">Playground, Postman &amp; SDKs</a>.</li>
+        <li><b>Behaviour change — shipping charges</b> (from when ShelfMerch switches them on; we will tell you first):{" "}
+          <code>amounts.shipping</code> is charged from the courier's live rate for the parcel (or a zone × weight table) and included in{" "}
+          <code>total</code>. New: <code>shipping_charge</code> on orders and quotes (zone, weight, free, source), and the{" "}
+          <code>shipping_method_unavailable</code> error. Use <code>POST /orders/quote</code> to show the shipping cost at
+          checkout. See <a href="/docs/api#shipping-charges">Shipping charges</a>.</li>
+      </ul>
 
       <DocsHeading id="2026-12-07">2026-12-07</DocsHeading>
       <ul>

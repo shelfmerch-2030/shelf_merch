@@ -72,7 +72,7 @@ export function RequestLogsSection({ keys }: { keys: ApiKeyRow[] | null }) {
               {rows.map((r) => (
                 <tr key={r.id}>
                   <td style={{ whiteSpace: "nowrap" }}>{when(r.createdAt)}</td>
-                  <td>{keyName(r.apiKeyId)}</td>
+                  <td>{keyName(r.apiKeyId)}{r.source === "playground" ? <span className="muted" style={{ fontSize: 11 }}> · playground</span> : null}</td>
                   <td><code style={{ fontSize: 12 }}>{r.method} {r.path.replace(/^\/api\/public\/v1/, "")}</code></td>
                   <td style={r.status >= 400 ? { color: "var(--danger)" } : undefined}>
                     {r.status}{r.errorCode ? ` · ${r.errorCode}` : ""}

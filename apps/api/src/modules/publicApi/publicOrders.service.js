@@ -4,7 +4,8 @@ import { createOrderWithNumber } from '../orders/orderNumber.js';
 import { resolveLineItems } from '../orders/orderItemResolver.js';
 import { Shipment } from '../shipments/shipment.model.js';
 import { ProductionTask } from '../platform/productionTask.model.js';
-import { computeAmountBreakdown } from '../../services/pricing.service.js';
+import { computeAmountBreakdown, withShipping } from '../../services/pricing.service.js';
+import { quoteOrderShipping } from '../shippingRates/shippingRates.service.js';
 import { canTransition, transitionState } from '../../services/stateMachine.service.js';
 import { scheduleOrderEvent } from '../webhooks/webhooks.service.js';
 import { PublicApiError } from './publicApi.errors.js';
@@ -14,7 +15,7 @@ import { attachStockToOrder, restoreStock, takeStock } from './orderStock.js';
 import { checkDelhiveryPincode } from '../../services/delhivery.service.js';
 import { loadFiles } from './apiFiles.service.js';
 import { applyDecoration } from './decoration.js';
-import { internalStatusesFor, publicStatus, serializeOrderLine, serializePublicOrder, estimateShipDate } from './publicOrder.serializer.js';
+import { internalStatusesFor, publicStatus, serializeOrderLine, serializePublicOrder, serializeShippingCharge, estimateShipDate } from './publicOrder.serializer.js';
 
 /** Statuses in which a client may still edit or cancel. */
 const RECEIVED_STATUSES = ['created', 'approved'];
@@ -208,6 +209,26 @@ async function prepareLines(apiKey, lines) {
   return { items, details };
 }
 
+/**
+ * Amounts for items shipped to `pincode`: item prices plus the shipping rate card charge.
+ * → { amountBreakdown, shippingCharge, details }. `shipping: false` keeps shipping at 0 (orders placed
+ * before shipping was charged keep their terms when edited).
+ */
+async function priceOrder(items, { pincode, method = 'standard', shipping = true }) {
+  if (!shipping) return { details: [], amountBreakdown: computeAmountBreakdown(items), shippingCharge: undefined };
+  const q = await quoteOrderShipping({ items, pincode, method });
+  if (method === 'express' && q.enabled && !q.expressEnabled) {
+    return { details: [{ param: 'shipping_method', code: 'shipping_method_unavailable', message: 'Express shipping is not available right now — use standard' }] };
+  }
+  return {
+    details: [],
+    amountBreakdown: withShipping(computeAmountBreakdown(items), q.amountInr),
+    shippingCharge: q.enabled
+      ? { zone: q.zone, weightGrams: q.weightGrams, chargeableWeightGrams: q.chargeableWeightGrams, amountInr: q.amountInr, free: q.free, source: q.source }
+      : undefined,
+  };
+}
+
 /** Take physical stock for live orders. → error details (nothing taken on shortage). */
 async function takeStockFor(apiKey, items, externalId) {
   if (isTestKey(apiKey)) return [];
@@ -223,7 +244,9 @@ export async function quoteApiOrder({ apiKey, body }) {
   const { items, details: lineDetails } = await prepareLines(apiKey, body.items);
   details.push(...lineDetails);
   if (details.length) throw validationError(details);
-  const amounts = computeAmountBreakdown(items);
+  const priced = await priceOrder(items, { pincode: shippingAddress.pincode, method: body.shipping_method ?? 'standard' });
+  if (priced.details.length) throw validationError(priced.details);
+  const amounts = priced.amountBreakdown;
   return {
     object: 'quote',
     test: isTestKey(apiKey),
@@ -240,6 +263,7 @@ export async function quoteApiOrder({ apiKey, body }) {
       taxable_amount: amounts.taxableAmount ?? null,
       total: amounts.total,
     },
+    shipping_charge: serializeShippingCharge(priced.shippingCharge),
     estimated_ship_date: estimateShipDate(items, new Date()),
   };
 }
@@ -256,6 +280,8 @@ export async function createApiOrder({ apiKey, body }) {
   const { items, details: lineDetails } = await prepareLines(apiKey, body.items);
   details.push(...lineDetails);
   if (details.length) throw validationError(details);
+  const priced = await priceOrder(items, { pincode: shippingAddress.pincode, method: body.shipping_method ?? 'standard' });
+  if (priced.details.length) throw validationError(priced.details);
 
   const stockDetails = await takeStockFor(apiKey, items, body.external_id);
   if (stockDetails.length) throw validationError(stockDetails);
@@ -275,7 +301,8 @@ export async function createApiOrder({ apiKey, body }) {
       shippingAddress,
       shippingMethod: body.shipping_method ?? 'standard',
       items,
-      amountBreakdown: computeAmountBreakdown(items),
+      amountBreakdown: priced.amountBreakdown,
+      shippingCharge: priced.shippingCharge,
       notes: body.notes,
       metadata: body.metadata,
       status: 'created',
@@ -413,7 +440,13 @@ export async function updateApiOrder({ apiKey, id, body }) {
       throw validationError(stockDetails);
     }
     order.items = items;
-    order.amountBreakdown = computeAmountBreakdown(items);
+  }
+  if (body.items || body.shipping_address) {
+    // Items or destination changed: re-price, shipping included when the order was placed with it.
+    const priced = await priceOrder(order.items, { pincode: order.shippingAddress?.pincode, method: order.shippingMethod ?? 'standard', shipping: Boolean(order.shippingCharge) });
+    if (priced.details.length) throw validationError(priced.details);
+    order.amountBreakdown = priced.amountBreakdown;
+    if (order.shippingCharge) order.shippingCharge = priced.shippingCharge;
   }
   if (body.customer) order.customerSnapshot = { ...order.customerSnapshot?.toObject?.() ?? order.customerSnapshot, ...body.customer };
   if (body.notes !== undefined) order.notes = body.notes;
@@ -453,7 +486,9 @@ export async function cancelApiOrderItem({ apiKey, id, itemId, reason }) {
     { itemId: line._id, reference: line.reference, sku: line.sku, name: line.name, qty: line.qty, variant: line.variant, reason: reason || '', at: new Date() },
   ];
   order.items.pull(line._id);
-  order.amountBreakdown = computeAmountBreakdown(order.items);
+  const priced = await priceOrder(order.items, { pincode: order.shippingAddress?.pincode, method: order.shippingMethod ?? 'standard', shipping: Boolean(order.shippingCharge) });
+  order.amountBreakdown = priced.amountBreakdown ?? computeAmountBreakdown(order.items);
+  if (order.shippingCharge && priced.shippingCharge) order.shippingCharge = priced.shippingCharge;
   order.internalNotes.push({ body: `Line ${line.sku} × ${line.qty} cancelled via API${reason ? `: ${reason}` : ''}` });
   await order.save();
   scheduleOrderEvent(order, 'order.updated');

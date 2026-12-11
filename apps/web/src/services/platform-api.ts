@@ -814,6 +814,8 @@ export type PlatformProduct = {
   moq?: number;
   material?: string;
   productionDays?: number;
+  /** Packed weight of one unit (grams) for shipping charges; null = rate card default. */
+  shippingWeightGrams?: number | null;
   physicalDimensions?: PhysicalDimensions;
   dpi?: number;
   variants: ProductVariant[];
@@ -857,6 +859,8 @@ export type ProductInput = {
   moq?: number;
   material?: string;
   productionDays?: number;
+  /** Packed weight of one unit (grams) for shipping charges; null = rate card default. */
+  shippingWeightGrams?: number | null;
   reason?: string;
 };
 
@@ -1263,4 +1267,49 @@ export function updateShipment(id: string, body: { courier?: string; awb?: strin
 }
 export function resendShipmentTracking(id: string) {
   return apiFetch(`/platform/shipments/${id}/resend-tracking`, { method: "POST" });
+}
+
+// ---- Shipping rate card (API orders) ----
+
+export type ShippingZone = "local" | "regional" | "metro" | "rest_of_india" | "special";
+export type ShippingSlabRate = { firstInr: number; additionalInr: number };
+export type ShippingRateCard = {
+  enabled: boolean;
+  /** rate_card = zone × weight table; delhivery = Delhivery's live cost + markup (table as fallback). */
+  source: "rate_card" | "delhivery";
+  markupPct: number;
+  markupInr: number;
+  originPincode: string;
+  firstSlabGrams: number;
+  additionalSlabGrams: number;
+  defaultWeightGrams: number;
+  packagingGrams: number;
+  freeAboveInr: number | null;
+  expressEnabled: boolean;
+  zones: Record<ShippingZone, { standard: ShippingSlabRate; express: ShippingSlabRate }>;
+  zoneLabels?: Record<ShippingZone, string>;
+};
+export type ShippingPreview = {
+  zone: ShippingZone;
+  method: "standard" | "express";
+  weightGrams: number;
+  chargeableWeightGrams: number;
+  amountInr: number;
+  free: boolean;
+  source?: "rate_card" | "delhivery";
+  delhiveryCostInr?: number;
+  delhiveryUnavailable?: boolean;
+};
+
+export const fetchShippingRateCard = () => apiFetch<ShippingRateCard>("/platform/shipping-rates");
+
+export function saveShippingRateCard(card: ShippingRateCard) {
+  const { zoneLabels: _labels, ...body } = card;
+  return apiFetch<ShippingRateCard>("/platform/shipping-rates", { method: "PUT", body: JSON.stringify(body) });
+}
+
+/** Price an unsaved card for one pincode and weight. */
+export function previewShippingRate(card: ShippingRateCard, req: { pincode: string; weightGrams: number; method: "standard" | "express"; subtotalInr: number }) {
+  const { zoneLabels: _labels, ...body } = card;
+  return apiFetch<ShippingPreview>("/platform/shipping-rates/preview", { method: "POST", body: JSON.stringify({ card: body, ...req }) });
 }

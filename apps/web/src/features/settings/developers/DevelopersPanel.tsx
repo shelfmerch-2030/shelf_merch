@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { tenantPath } from "@/lib/workspaceSlug";
+import { Link } from "react-router";
 import {
   Dialog,
   DialogContent,
@@ -149,6 +151,7 @@ export function DevelopersPanel({ canWrite }: { canWrite: boolean }) {
             <code style={{ wordBreak: "break-all" }}>{overview.apiBaseUrl}</code>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => copy(overview.apiBaseUrl)}>Copy</button>
             <a className="btn btn-ghost btn-sm" href={overview.docsUrl} target="_blank" rel="noreferrer">API docs</a>
+            <Link className="btn btn-primary btn-sm" to={tenantPath("/developers/playground")}>Open API playground</Link>
           </div>
         </section>
       )}

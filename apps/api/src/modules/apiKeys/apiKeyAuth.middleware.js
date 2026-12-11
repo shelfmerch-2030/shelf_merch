@@ -2,7 +2,8 @@ import { ApiError } from '../../utils/errors.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { applyTenantGuardrails } from '../../services/tenantGuardrails.service.js';
 import { setRequestContext } from '../../config/requestContext.js';
-import { ipAllowed, touchApiKey, verifyToken } from './apiKeys.service.js';
+import { ipAllowed, touchApiKey, verifyApiKeyById, verifyToken } from './apiKeys.service.js';
+import { verifyPlaygroundAssertion } from './playgroundAssertion.js';
 
 const REASONS = {
   malformed: 'Invalid API key format — expected "Authorization: Bearer smk_live_…" or "smk_test_…"',
@@ -22,17 +23,21 @@ export async function apiKeyAuth(req, res, next) {
   try {
     const header = String(req.headers.authorization ?? '');
     const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
-    if (!token) {
+    // Dashboard playground: a signed, single-request assertion instead of a secret (see playgroundAssertion.js).
+    const playground = token ? null : verifyPlaygroundAssertion(req);
+    if (!token && !playground) {
       res.set('WWW-Authenticate', 'Bearer realm="ShelfMerch API"');
       return next(new ApiError(401, 'Missing API key — send "Authorization: Bearer <key>"', 'API_KEY_MISSING'));
     }
-    const { apiKey, reason } = await verifyToken(token);
+    const { apiKey, reason } = playground ? await verifyApiKeyById(playground.apiKeyId) : await verifyToken(token);
     if (!apiKey) {
       res.set('WWW-Authenticate', 'Bearer realm="ShelfMerch API", error="invalid_token"');
       return next(new ApiError(401, REASONS[reason] ?? REASONS.invalid, `API_KEY_${String(reason).toUpperCase()}`));
     }
+    if (playground) req.playground = playground;
 
-    if (apiKey.allowedIps?.length && !ipAllowed(req.ip, apiKey.allowedIps)) {
+    // The IP allowlist protects the secret; playground calls carry no secret and come from a signed-in admin.
+    if (!playground && apiKey.allowedIps?.length && !ipAllowed(req.ip, apiKey.allowedIps)) {
       req.apiKeyRejected = apiKey; // still appears in the tenant's request log
       return next(new ApiError(403, `This API key is not allowed from IP ${req.ip}`, 'API_KEY_IP_NOT_ALLOWED', { ip: req.ip }));
     }

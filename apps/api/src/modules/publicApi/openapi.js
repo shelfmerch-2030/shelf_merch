@@ -686,6 +686,7 @@ export function buildOpenApi(serverUrl) {
               items: { type: 'object', properties: { id: { type: ['string', 'null'] }, reference: { type: ['string', 'null'] }, sku: { type: 'string' }, name: { type: 'string' }, quantity: { type: 'integer' }, size: { type: ['string', 'null'] }, color: { type: ['string', 'null'] }, reason: { type: ['string', 'null'] }, cancelled_at: { type: ['string', 'null'], format: 'date-time' } } },
             },
             shipping_method: { type: 'string', enum: ['standard', 'express'] },
+            shipping_charge: ref('ShippingCharge'),
             shipments: { type: 'array', items: ref('Shipment'), description: 'One entry per parcel (today one per order).' },
             estimated_ship_date: { type: ['string', 'null'], format: 'date-time', description: 'While open: when we expect to dispatch (production time, or a date set by our team).' },
             estimated_delivery_date: { type: ['string', 'null'], format: 'date-time', description: 'Courier ETA once shipped, when known.' },
@@ -753,7 +754,7 @@ export function buildOpenApi(serverUrl) {
             currency: { const: 'INR' },
             subtotal: { type: 'number' },
             decoration: { type: 'number', description: 'Decoration charges within subtotal (Σ decoration_price × quantity).' },
-            shipping: { type: 'number' },
+            shipping: { type: 'number', description: 'Shipping charge (GST-inclusive), already in `total`. See `shipping_charge` for how it was worked out. 0 while shipping is not charged.' },
             tax: { type: 'number', deprecated: true, description: 'Always 0 (prices are GST-inclusive). Use tax_included.' },
             tax_inclusive: { const: true },
             tax_included: { type: ['number', 'null'], description: 'GST contained in the total (null for orders created before this field existed).' },
@@ -806,6 +807,18 @@ export function buildOpenApi(serverUrl) {
             matches: { type: ['boolean', 'null'], description: 'Whether the city you sent matches the pincode (a hint).' },
           },
         },
+        ShippingCharge: {
+          type: ['object', 'null'],
+          description: 'How `amounts.shipping` was worked out: zone (from the delivery pincode) × shipping method × chargeable weight. null when shipping is not charged.',
+          properties: {
+            amount: { type: 'number', description: 'Same as amounts.shipping.' },
+            zone: { type: 'string', enum: ['local', 'regional', 'metro', 'rest_of_india', 'special'] },
+            weight_grams: { type: 'integer', description: 'Σ product weight × quantity + packaging.' },
+            chargeable_weight_grams: { type: 'integer', description: 'Weight rounded up to the next weight slab.' },
+            free: { type: 'boolean', description: 'true when the order qualified for free standard shipping.' },
+            source: { type: 'string', enum: ['delhivery', 'rate_card'], description: 'delhivery: priced from the courier\'s live rate for this parcel. rate_card: priced from ShelfMerch\'s zone and weight table (also used when the courier rate is unavailable).' },
+          },
+        },
         Quote: {
           type: 'object',
           properties: {
@@ -814,6 +827,7 @@ export function buildOpenApi(serverUrl) {
             shipping_method: { type: 'string', enum: ['standard', 'express'] },
             items: { type: 'array', items: ref('OrderItem') },
             amounts: ref('Amounts'),
+            shipping_charge: ref('ShippingCharge'),
             estimated_ship_date: { type: ['string', 'null'], format: 'date-time' },
           },
         },

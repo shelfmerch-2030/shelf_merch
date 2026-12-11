@@ -53,6 +53,8 @@ const catalogProductSchema = new mongoose.Schema(
     printableAreas: { type: [String], default: [] },
     customizationMethods: { type: [String], default: [] },
     productionDays: { type: Number, default: 7 },
+    /** Packed weight of one unit, for shipping charges. Empty = the shipping rate card default. */
+    shippingWeightGrams: { type: Number, default: undefined, min: 1 },
     customization: [
       {
         method: { type: String, enum: CUSTOMIZATION_METHODS, required: true },

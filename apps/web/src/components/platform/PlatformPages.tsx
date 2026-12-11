@@ -13,4 +13,5 @@ export { TeamPage } from "./pages/team";
 export { AuditPage } from "./pages/audit";
 export { SettingsPage } from "./pages/settings";
 export { DecorationPricingPage } from "./pages/decoration-pricing";
+export { ShippingRatesPage } from "./pages/shipping-rates";
 export { PlatformIndexRedirect } from "./pages/index-redirect";

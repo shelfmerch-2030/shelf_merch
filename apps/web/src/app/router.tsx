@@ -161,6 +161,10 @@ const tenantChildren: RouteObject[] = [
     path: "settings",
     lazy: page(() => import("@/features/settings/SettingsPage"), "SettingsPage"),
   },
+  {
+    path: "developers/playground",
+    lazy: page(() => import("@/features/developers-playground/ApiPlaygroundPage"), "ApiPlaygroundPage"),
+  },
   { path: "billing", lazy: page(() => import("@/features/billing/BillingPage"), "BillingPage") },
   {
     path: "catalog",
@@ -249,6 +253,7 @@ const platformChildren: RouteObject[] = [
   { path: "finance", lazy: page(platformPages, "FinancePage") },
   { path: "inventory", lazy: page(platformPages, "InventoryPage") },
   { path: "decoration-pricing", lazy: page(platformPages, "DecorationPricingPage") },
+  { path: "shipping-rates", lazy: page(platformPages, "ShippingRatesPage") },
   { path: "production", lazy: page(platformPages, "ProductionPage") },
   { path: "shipments", lazy: page(platformPages, "ShipmentsPage") },
   { path: "sales", lazy: page(platformPages, "SalesPage") },

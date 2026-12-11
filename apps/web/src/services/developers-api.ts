@@ -49,6 +49,8 @@ export type RequestLogRow = {
   durationMs: number;
   errorCode: string | null;
   ip: string | null;
+  /** "playground" = sent from the dashboard API playground. */
+  source?: "api" | "playground";
   createdAt: string;
 };
 
@@ -174,4 +176,48 @@ export const getTenantCatalogProduct = (id: string) => apiFetch<TenantCatalogPro
 export async function searchTenantCatalog(search: string) {
   const q = new URLSearchParams({ search, limit: "20" });
   return (await apiFetch<{ items: TenantCatalogProduct[] }>(`/catalog/products?${q.toString()}`)).items;
+}
+
+// ---- API playground ----
+
+export type PlaygroundMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+
+export interface PlaygroundResult {
+  status: number;
+  statusText: string;
+  durationMs: number;
+  headers: Record<string, string>;
+  body?: unknown;
+  text?: string;
+  truncated: boolean;
+  request: { method: PlaygroundMethod; url: string; mode: ApiKeyMode; idempotencyKey?: string };
+}
+
+/** The public API's OpenAPI document (fetched through the dashboard API). */
+export const getPlaygroundSpec = () => apiFetch<Record<string, unknown>>(`${base}/playground/spec`);
+
+/**
+ * Runs a real public API call with one of the workspace's keys. The secret never reaches the browser:
+ * the server signs the call. Test keys can call anything; live keys are read-only.
+ */
+export function runPlaygroundRequest(req: {
+  apiKeyId: string;
+  method: PlaygroundMethod;
+  path: string;
+  query?: Record<string, string>;
+  body?: unknown;
+  idempotencyKey?: string;
+  file?: File;
+}) {
+  if (req.file) {
+    const form = new FormData();
+    form.append("apiKeyId", req.apiKeyId);
+    form.append("method", req.method);
+    form.append("path", req.path);
+    if (req.idempotencyKey) form.append("idempotencyKey", req.idempotencyKey);
+    form.append("file", req.file);
+    return apiFetch<PlaygroundResult>(`${base}/playground/request`, { method: "POST", body: form });
+  }
+  const { file: _file, ...json } = req;
+  return apiFetch<PlaygroundResult>(`${base}/playground/request`, { method: "POST", body: JSON.stringify(json) });
 }

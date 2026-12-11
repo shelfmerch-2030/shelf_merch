@@ -103,6 +103,7 @@ import { sendCatalogProductSeo } from './modules/seo/catalogProductSeo.controlle
 import { Tenant } from './modules/tenants/tenant.model.js';
 import { publicApiRouter } from './modules/publicApi/publicApi.routes.js';
 import { platformDecorationPricingRouter } from './modules/decorationPricing/decorationPricing.routes.js';
+import { platformShippingRatesRouter } from './modules/shippingRates/shippingRates.routes.js';
 import { developersRouter } from './modules/apiKeys/developers.routes.js';
 import { platformApiAccessRouter } from './modules/apiKeys/platformApiAccess.routes.js';
 import { platformCatalogMatchRouter, tenantCatalogMatchRouter } from './modules/catalogMatching/catalogMatch.routes.js';
@@ -364,6 +365,7 @@ export function createApp() {
   api.use('/platform/team', platformTeamRouter);
   api.use('/platform/settings', platformSettingsRouter);
   api.use('/platform/decoration-pricing', platformDecorationPricingRouter);
+  api.use('/platform/shipping-rates', platformShippingRatesRouter);
   api.use('/platform/impersonate', platformImpersonateRouter);
 
   app.use('/api/v1', api);

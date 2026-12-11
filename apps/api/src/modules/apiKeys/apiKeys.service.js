@@ -64,6 +64,15 @@ export async function verifyToken(token, now = new Date()) {
   return { apiKey: doc };
 }
 
+/** Playground path: the key is identified by id (the caller proved who it is another way). Same checks as verifyToken. */
+export async function verifyApiKeyById(apiKeyId, now = new Date()) {
+  const doc = await ApiKey.findOne({ _id: apiKeyId }).setOptions({ skipTenantGuard: true });
+  if (!doc) return { reason: 'invalid' };
+  if (doc.revokedAt) return { reason: 'revoked' };
+  if (doc.expiresAt && doc.expiresAt <= now) return { reason: 'expired' };
+  return { apiKey: doc };
+}
+
 export async function listApiKeys({ tenantId, includeRevoked = false }) {
   const filter = { tenantId };
   if (!includeRevoked) filter.revokedAt = null;

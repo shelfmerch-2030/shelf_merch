@@ -235,6 +235,19 @@ export function ProductWizardView({
                 />
               </div>
               <div className="field" style={{ flex: 1 }}>
+                <label className="lbl" htmlFor="pw-ship-weight">Shipping weight (g)</label>
+                <input
+                  id="pw-ship-weight"
+                  className="inp"
+                  type="number"
+                  min={1}
+                  placeholder="Default"
+                  title="Packed weight of one unit, used for shipping charges. Empty = the shipping rate card default."
+                  value={details.shippingWeightGrams ?? ""}
+                  onChange={(e) => onSet("shippingWeightGrams", e.target.value === "" ? null : Math.max(1, Math.round(Number(e.target.value))))}
+                />
+              </div>
+              <div className="field" style={{ flex: 1 }}>
                 <label className="lbl">Material</label>
                 <input className="inp" value={details.material} onChange={(e) => onSet("material", e.target.value)} />
               </div>

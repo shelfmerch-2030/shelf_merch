@@ -21,6 +21,7 @@ const apiRequestLogSchema = new mongoose.Schema(
     durationMs: { type: Number, required: true },
     errorCode: { type: String, default: null },
     ip: { type: String, default: null },
+    source: { type: String, enum: ['api', 'playground'], default: 'api' },
     createdAt: { type: Date, default: Date.now, expires: REQUEST_LOG_RETENTION_SEC },
   },
   { versionKey: false },
@@ -51,6 +52,7 @@ export function logApiRequests(req, res, next) {
       durationMs,
       errorCode: res.locals.publicErrorCode ?? null,
       ip: req.ip ?? null,
+      source: req.playground ? 'playground' : 'api',
     }).catch((err) => logger.warn({ err: err?.message }, 'API request log write failed'));
   });
   next();
@@ -67,6 +69,7 @@ const serialize = (r) => ({
   durationMs: r.durationMs,
   errorCode: r.errorCode,
   ip: r.ip,
+  source: r.source ?? 'api',
   createdAt: r.createdAt,
 });
 
