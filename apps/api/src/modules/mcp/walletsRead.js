@@ -101,12 +101,15 @@ export async function listBalancesForCaller(ctx) {
   const reader = readerOrThrow(ctx);
   if (hidesOrganizationWallet(reader.user)) return { items: [], scope: 'department' };
   const result = await listWalletBalancesRead({ tenantId: reader.tenantId });
-  if (result.availability === 'not_configured') return {
-    ...result,
-    message: "Your organization budget hasn't been set up yet. Would you like me to help you set it up?",
-  };
+  if (result.availability === 'not_configured') {
+    return {
+      ...result,
+      message: "Your organization budget hasn't been set up yet. Would you like me to help you set it up?",
+    };
+  }
   return result.items.length ? result : {
     ...result,
+    availability: result.availability || 'unavailable',
     message: 'No eligible organization wallet is available. This is not a verified zero balance. Historical department allocations are not spendable without their parent wallet.',
   };
 }

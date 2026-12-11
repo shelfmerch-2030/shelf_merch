@@ -1,5 +1,7 @@
 import { ForbiddenError } from '../../utils/errors.js';
 import { rolesForTenantArea } from '../../middleware/tenantAccess.middleware.js';
+import { mcpResourceUrl } from '../oauth/oauth.config.js';
+import { oauthProtectedResourceMetadataUrl } from '../oauth/mountOidc.js';
 
 const CATALOG_READ_ROLES = rolesForTenantArea('catalog', 'read');
 
@@ -22,6 +24,17 @@ function tokenExpiresAt(token) {
   }
 }
 
+function mcpChallengeMetadata() {
+  try {
+    return {
+      resource: new URL(mcpResourceUrl()),
+      resourceMetadataUrl: oauthProtectedResourceMetadataUrl(),
+    };
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Copy the verified access principal onto req.auth so the MCP adapter can
  * forward it. The bearer was already checked by MCP authentication.
@@ -34,6 +47,7 @@ export function attachMcpAuth(req, _res, next) {
     token,
     clientId: req.oauthAccess?.clientId || String(req.user.userId),
     scopes: req.oauthAccess?.scopes || ['catalog:read'],
+    ...mcpChallengeMetadata(),
     ...(expiresAt != null ? { expiresAt } : {}),
     extra: {
       userId: req.user.userId ? String(req.user.userId) : null,

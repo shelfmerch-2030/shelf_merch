@@ -18,6 +18,9 @@ export async function connectTestDb() {
     );
   }
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 10_000 });
+  const { ensureMcpIndexes, resetMcpIndexesCache } = await import('../src/modules/mcp/mcpIndexes.js');
+  resetMcpIndexesCache();
+  await ensureMcpIndexes();
 }
 
 export async function clearTestDb() {

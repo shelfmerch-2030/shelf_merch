@@ -10,6 +10,7 @@ import { isCollectionLinkedToShop } from '../collections/collectionQueries.js';
 import { listingKeysFromCollection } from '../shops/listingKeys.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { loadMcpActor } from './mcpWriteSafety.js';
+import { ensureMcpIndexes } from './mcpIndexes.js';
 import { listCatalogCategories } from './catalogRead.js';
 import { formatSelectedCategoryNames, indexSwagCategories, resolveSwagCategories } from './swagCategories.js';
 import { listShops } from './shopsRead.js';
@@ -143,10 +144,8 @@ const INSTRUCTIONS = {
   done: 'The collection is published. Do not publish it again.',
 };
 
-let indexesReady;
 function ensureIndexes() {
-  indexesReady ??= McpSwagWorkflow.syncIndexes();
-  return indexesReady;
+  return ensureMcpIndexes();
 }
 
 function invalid(message = 'Swag collection details are not valid') {
@@ -790,8 +789,8 @@ export async function readSwagConversation(ctx, { reference, cardId }) {
   return readConversationState(await exactSwagWorkflow(ctx, reference), cardId);
 }
 
-export async function openSwagConversationCard(ctx, { reference, ...claim }, expectedStep) {
-  const row = await exactSwagWorkflow(ctx, reference);
+export async function openSwagConversationCard(ctx, { reference, ...claim }, expectedStep, options) {
+  const row = await exactSwagWorkflow(ctx, reference, options);
   if (expectedStep && activeSwagCard(row).step !== expectedStep) {
     throw new ApiError(409, 'This Swag Collection step has moved on. Use the latest card.', 'STALE_CARD');
   }
@@ -812,8 +811,8 @@ export const swagResumeSchema = z.object({
   collectionId: objectId.optional(),
 }).strict();
 
-async function findSavedSwagWorkflow(ctx, input) {
-  const actor = await conversationalActor(ctx);
+async function findSavedSwagWorkflow(ctx, input, options) {
+  const actor = await conversationalActor(ctx, options);
   const parsed = swagResumeSchema.safeParse(input);
   if (!parsed.success) throw invalid();
   const rows = await McpSwagWorkflow.find({
@@ -846,15 +845,18 @@ async function findSavedSwagWorkflow(ctx, input) {
   return matches[0];
 }
 
-async function openRecoverableSwagCard(ctx, { reference, cardReference, name, reopen }, expectedStep, pickerName) {
-  if (reference || cardReference) return openSwagConversationCard(ctx, { reference, cardReference }, expectedStep);
-  const row = await findSavedSwagWorkflow(ctx, { name });
+export async function openRecoverableSwagCard(ctx, input, expectedStep, stepLabel, options) {
+  const { reference, cardReference, name, reopen } = input || {};
+  if (reference || cardReference) {
+    return openSwagConversationCard(ctx, input, expectedStep, options);
+  }
+  const row = await findSavedSwagWorkflow(ctx, { name }, options);
   const card = activeSwagCard(row);
   if (card.step !== expectedStep) {
     throw new ApiError(409, 'This collection is at a different step. Continue from its latest card.', 'STALE_CARD');
   }
   if (card.opened && !reopen) {
-    throw new ApiError(409, `The ${pickerName} was already requested. If the card is missing, ask to reopen it.`, 'CARD_ALREADY_OPEN');
+    throw new ApiError(409, `The ${stepLabel} was already requested. If the card is missing, ask to reopen it.`, 'CARD_ALREADY_OPEN');
   }
   resumeSwagCard(row, { renewWorkflow: row.conversation.expiresAt <= new Date() });
   const state = await readConversationState(row);

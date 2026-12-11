@@ -15,6 +15,7 @@ import { employeeReaderFromContext } from './employeesRead.js';
 import { executeMcpWrite, loadMcpActor, prepareMcpWrite } from './mcpWriteSafety.js';
 import { McpCollectionClaim } from './mcpCollectionClaim.model.js';
 import { McpShopAssetTicket } from './mcpShopAssetTicket.model.js';
+import { ensureMcpIndexes } from './mcpIndexes.js';
 import { listDesignAreas } from './productDesignOptions.js';
 import { requireSwagDraftAccess } from './swagConversation.js';
 import {
@@ -539,10 +540,8 @@ function presentSaved(collection, resolved, mockup) {
   };
 }
 
-let claimsReady;
 function ensureClaims() {
-  claimsReady ??= McpCollectionClaim.syncIndexes();
-  return claimsReady;
+  return ensureMcpIndexes();
 }
 
 async function rememberDesignClaim(tenantId, name, productId, collectionId) {

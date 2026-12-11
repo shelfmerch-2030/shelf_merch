@@ -14,11 +14,10 @@ const WRITE_ROLES = new Set(rolesForTenantArea('wallets', 'write'));
 const TICKET_TTL_MS = 15 * 60 * 1000;
 const READY_GRACE_MS = 24 * 60 * 60 * 1000;
 
-let indexesReady;
+import { ensureMcpIndexes } from './mcpIndexes.js';
 
-async function ensureIndexes() {
-  indexesReady ??= McpWalletDocumentTicket.syncIndexes();
-  return indexesReady;
+function ensureIndexes() {
+  return ensureMcpIndexes();
 }
 
 function sha256(value) {

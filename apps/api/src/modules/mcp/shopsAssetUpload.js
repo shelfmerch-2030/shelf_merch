@@ -8,6 +8,7 @@ import { validateArtworkBytes } from '../../utils/artworkValidation.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { McpShopAssetTicket } from './mcpShopAssetTicket.model.js';
 import { loadMcpActor } from './mcpWriteSafety.js';
+import { ensureMcpIndexes } from './mcpIndexes.js';
 
 const WRITE_ROLES = new Set(rolesForTenantArea('shops', 'write'));
 const TICKET_TTL_MS = 15 * 60 * 1000;
@@ -25,11 +26,8 @@ export const SHOP_BANNER_UPLOAD_TYPES = {
   exts: new Set(['.png', '.jpg', '.jpeg', '.webp']),
 };
 
-let indexesReady;
-
-async function ensureIndexes() {
-  indexesReady ??= McpShopAssetTicket.syncIndexes();
-  return indexesReady;
+function ensureIndexes() {
+  return ensureMcpIndexes();
 }
 
 function sha256(value) {

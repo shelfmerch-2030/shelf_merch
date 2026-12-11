@@ -14,6 +14,7 @@ import { employeeReaderFromContext } from './employeesRead.js';
 import { executeMcpWrite, loadMcpActor, prepareMcpWrite } from './mcpWriteSafety.js';
 import { McpCollectionClaim } from './mcpCollectionClaim.model.js';
 import { McpSwagWorkflow } from './mcpSwagWorkflow.model.js';
+import { ensureMcpIndexes } from './mcpIndexes.js';
 
 const ROLES = new Set(rolesForTenantArea('shops', 'write'));
 
@@ -157,10 +158,8 @@ function nameKey(name) {
   return `collection:${normalizeName(name)}`;
 }
 
-let claimsReady;
 function ensureClaims() {
-  claimsReady ??= McpCollectionClaim.syncIndexes();
-  return claimsReady;
+  return ensureMcpIndexes();
 }
 
 function normalizeShopName(name) {

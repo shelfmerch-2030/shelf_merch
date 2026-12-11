@@ -23,6 +23,12 @@ export async function connectDb(uri = env.MONGODB_URI) {
   } catch (err) {
     logger.warn({ err }, 'Contact index sync failed');
   }
+  try {
+    const { ensureMcpIndexes } = await import('../modules/mcp/mcpIndexes.js');
+    await ensureMcpIndexes();
+  } catch (err) {
+    logger.warn({ err }, 'MCP index initialization failed');
+  }
   return mongoose.connection;
 }
 

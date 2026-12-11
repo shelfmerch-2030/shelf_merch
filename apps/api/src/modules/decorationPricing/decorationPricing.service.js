@@ -76,3 +76,9 @@ export async function withDecorationPrices(input) {
   }
   return Array.isArray(input) ? plain : plain[0];
 }
+
+/** Rate card plus when a super admin last changed it (null until first saved). */
+export async function getRateCardWithMeta() {
+  const doc = await PlatformSetting.findOne({ key: RATE_CARD_SETTING_KEY }).lean();
+  return { rateCard: normalizeRateCard(doc?.value ?? DEFAULT_RATE_CARD), updatedAt: doc?.updatedAt ?? null };
+}

@@ -39,7 +39,7 @@ function startSwagSetupCard(step) {
     })]).finally(() => clearTimeout(timer));
   }
 
-  function rpc(method, params, timeout = 15_000) {
+  function rpc(method, params, timeout = 30_000) {
     const id = ++ordinal;
     const response = new Promise((resolve, reject) => {
       pending.set(id, data => data.error ? reject(new Error('ChatGPT could not complete the request.')) : resolve(data.result));
@@ -59,8 +59,8 @@ function startSwagSetupCard(step) {
     const args = { reference: current.reference, cardId: current.card.id, revision: current.card.revision, action: name, input };
     const bridge = window.openai;
     const result = unwrap(await (typeof bridge?.callTool === 'function'
-      ? withTimeout(bridge.callTool('collections_swag_card_action', args), 15_000)
-      : rpc('tools/call', { name: 'collections_swag_card_action', arguments: args })));
+      ? withTimeout(bridge.callTool('collections_swag_card_action', args), 45_000)
+      : rpc('tools/call', { name: 'collections_swag_card_action', arguments: args }, 45_000)));
     if (result?.isError || !result?._meta?.swagResult) {
       throw new Error(result?._meta?.swagError?.message || result?.content?.[0]?.text || 'ShelfMerch could not verify this step.');
     }
@@ -217,15 +217,15 @@ function startSwagSetupCard(step) {
     if (!next || !['categories', 'products'].includes(next.step) || next.reference === sentReference && sentReference) return;
     if (!next.reference) throw new Error('The next step needs a fresh link. Select Open next step.');
     const prompt = next.step === 'categories' ? 'Continue to category selection.' : 'Show products for my selected categories.';
-    // Both pickers can recover the saved workflow if the model context is unavailable.
+    // Both pickers can recover the saved workflow if model context is unavailable.
     await rpc('ui/update-model-context', { structuredContent: { swagCollection: {
       reference: current.reference, cardReference: next.reference, step: next.step,
       collectionName: current.state.name, setupSaved: current.state.setupSaved,
     } } }, 5000).catch(() => {});
     const bridge = window.openai;
     const result = typeof bridge?.sendFollowUpMessage === 'function'
-      ? await withTimeout(bridge.sendFollowUpMessage({ prompt, scrollToBottom: true }), 8000)
-      : await rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }, 8000);
+      ? await withTimeout(bridge.sendFollowUpMessage({ prompt, scrollToBottom: true }), 15_000)
+      : await rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }, 15_000);
     if (result?.isError) throw new Error('ChatGPT could not open the next step.');
     sentReference = next.reference;
     handoffFailed = false;
