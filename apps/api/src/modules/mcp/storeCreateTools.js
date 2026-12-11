@@ -5,13 +5,21 @@ import { DEFAULT_STORE_BUILDER_CATEGORIES } from '../shops/storeBuilderCategorie
 import { employeeReaderFromContext } from './employeesRead.js';
 import { uploadAppResourceMeta } from './chatFileUploadApp.js';
 import { collectionPickerAppToolMeta } from './collectionPickerApp.js';
-import { prepareShopAssetUploadForCaller, shopAssetUploadError } from './shopsAssetUpload.js';
+import {
+  getShopAssetUploadForCaller,
+  prepareShopAssetUploadForCaller,
+  shopAssetUploadError,
+} from './shopsAssetUpload.js';
 import {
   executeShopCreateForCaller,
   prepareShopCreateForCaller,
   shopWriteError,
 } from './shopsWrite.js';
-import { readStoreCreateApp, STORE_CREATE_URI } from './storeCreateApp.js';
+import {
+  readStoreCreateApp,
+  STORE_CREATE_LEGACY_URIS,
+  STORE_CREATE_URI,
+} from './storeCreateApp.js';
 
 const WRITE_ROLES = new Set(rolesForTenantArea('shops', 'write'));
 const STORE_SCOPE = ['shops:write'];
@@ -27,6 +35,11 @@ const logoTicketSchema = z.string().trim().regex(/^[a-f0-9]{32}$/);
 const prepareLogoActionSchema = z.object({
   action: z.literal('prepareLogo'),
   originalName: z.string().trim().min(1).max(200).optional(),
+}).strict();
+
+const verifyLogoActionSchema = z.object({
+  action: z.literal('verifyLogo'),
+  ticketId: logoTicketSchema,
 }).strict();
 
 const reviewFields = {
@@ -60,6 +73,7 @@ const confirmCreateActionSchema = z.object({
 
 const storeCreateCardActionSchema = z.union([
   prepareLogoActionSchema,
+  verifyLogoActionSchema,
   prepareReviewActionSchema,
   confirmCreateActionSchema,
 ]);
@@ -82,12 +96,14 @@ export const SHOPS_OPEN_CREATE_SETUP_DESCRIPTION = [
 
 export function registerStoreCreateTools(server, requireScopes, mimeType) {
   const scopeChallenge = requireScopes(...STORE_SCOPE);
-  server.registerResource('store_create', STORE_CREATE_URI, {
-    title: 'Create a company store',
-    mimeType,
-    scopeChallenge,
-    _meta: uploadAppResourceMeta,
-  }, async () => readStoreCreateApp(STORE_CREATE_URI));
+  for (const [index, uri] of [STORE_CREATE_URI, ...STORE_CREATE_LEGACY_URIS].entries()) {
+    server.registerResource(index ? `store_create_legacy_${index}` : 'store_create', uri, {
+      title: 'Create a company store',
+      mimeType,
+      scopeChallenge,
+      _meta: uploadAppResourceMeta,
+    }, async () => readStoreCreateApp(uri));
+  }
 
   server.registerTool('shops_open_create_setup', {
     title: 'Create a company store',
@@ -148,12 +164,40 @@ export function registerStoreCreateTools(server, requireScopes, mimeType) {
             storeCreateResult: {
               ticketId: prepared.ticketId,
               expiresAt: prepared.expiresAt,
-              status: prepared.status,
+              status: prepared.status || 'pending',
               fallbackUrl: prepared.uploadPageUrl,
             },
           },
           content: [],
         };
+      }
+
+      if (args.action === 'verifyLogo') {
+        const checked = await getShopAssetUploadForCaller(ctx, { ticketId: args.ticketId });
+        const verified = checked.status === 'ready' && Boolean(checked.assetUrl);
+        return {
+          _meta: {
+            storeCreateResult: {
+              ticketId: checked.ticketId,
+              status: checked.status,
+              verified,
+              originalName: checked.originalName || '',
+              expiresAt: checked.expiresAt,
+            },
+          },
+          content: [],
+        };
+      }
+
+      if (args.logoDecision === 'upload') {
+        const checked = await getShopAssetUploadForCaller(ctx, { ticketId: args.logoTicketId });
+        if ((checked.status !== 'ready' && checked.status !== 'consumed') || !checked.assetUrl) {
+          throw new ApiError(
+            422,
+            'Upload and verify your PNG logo before continuing, or choose Skip logo.',
+            'ASSET_REQUIRED',
+          );
+        }
       }
 
       const createInput = {
@@ -193,8 +237,8 @@ export function registerStoreCreateTools(server, requireScopes, mimeType) {
         content: [],
       };
     } catch (error) {
-      const message = args?.action === 'prepareLogo'
-        ? shopAssetUploadError(error, 'Could not prepare logo upload.')
+      const message = args?.action === 'prepareLogo' || args?.action === 'verifyLogo'
+        ? shopAssetUploadError(error, 'Could not verify logo upload.')
         : shopWriteError(error, 'Could not complete store creation.');
       return { isError: true, content: [{ type: 'text', text: message }] };
     }

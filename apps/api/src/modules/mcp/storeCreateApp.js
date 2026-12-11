@@ -5,7 +5,8 @@ import {
 } from './chatFileUploadApp.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const STORE_CREATE_URI = 'ui://shelfmerch/store-create-v1.html';
+export const STORE_CREATE_URI = 'ui://shelfmerch/store-create-v2.html';
+export const STORE_CREATE_LEGACY_URIS = ['ui://shelfmerch/store-create-v1.html'];
 
 function startStoreCreateCard(uploadConfig, mountUpload) {
   const by = id => document.getElementById(id);
@@ -17,9 +18,12 @@ function startStoreCreateCard(uploadConfig, mountUpload) {
   let storeName = '';
   let currencyMode = '';
   let logoDecision = '';
+  let logoState = 'choosing';
+  let logoVerified = false;
   let logoTicketId = '';
   let logoName = '';
   let uploadMounted = false;
+  let uploadListenersBound = false;
   let review = null;
   let idempotencyKey = '';
   let created = null;
@@ -73,6 +77,20 @@ function startStoreCreateCard(uploadConfig, mountUpload) {
     status.dataset.tone = tone;
   }
 
+  function resetLogoUpload() {
+    logoState = 'choosing';
+    logoVerified = false;
+    logoTicketId = '';
+    logoName = '';
+    const host = by('logo-upload-host');
+    if (host) {
+      host.hidden = true;
+      host.classList.remove('has-upload');
+      const summary = host.querySelector('[data-upload="summary"]');
+      if (summary) summary.hidden = true;
+    }
+  }
+
   function renderStep() {
     for (const id of ['step-details', 'step-logo', 'step-review', 'step-done']) {
       by(id).hidden = id !== 'step-' + step;
@@ -84,16 +102,29 @@ function startStoreCreateCard(uploadConfig, mountUpload) {
     by('subtitle').textContent = step === 'details'
       ? 'Enter your store name and choose its currency. Currency cannot be changed after creation.'
       : step === 'logo'
-      ? 'Upload a PNG logo now, or skip and add one later in ShelfMerch.'
+      ? (logoState === 'choosing' || logoState === 'preparing'
+        ? 'Upload a PNG logo now, or skip and add one later in ShelfMerch.'
+        : logoState === 'verified'
+        ? 'Your PNG logo is verified. Continue to review your store before publishing.'
+        : 'Choose a PNG logo (300 DPI, max 5 MB) and upload it, or skip logo to continue without one.')
       : step === 'review'
       ? 'Default categories and banner are included automatically. Confirm to publish your store live.'
       : 'Your store has been created and published.';
 
+    const stepLogo = by('step-logo');
+    stepLogo.dataset.logoState = logoState;
+    const uploadActive = logoState !== 'choosing' && logoState !== 'preparing';
+    by('logo-upload-host').hidden = step !== 'logo' || !uploadActive;
+    by('logo-upload-btn').hidden = uploadActive;
+    by('logo-continue-btn').hidden = logoState !== 'verified';
+    by('logo-skip-btn').textContent = uploadActive ? 'Skip logo instead' : 'Skip logo';
+
     by('details-next').disabled = busy || !storeName.trim() || !currencyMode;
-    by('logo-upload-btn').disabled = busy;
-    by('logo-skip-btn').disabled = busy;
-    by('logo-back-btn').disabled = busy;
-    by('review-confirm').disabled = busy || !review?.confirmationId;
+    by('logo-upload-btn').disabled = busy || logoState === 'preparing';
+    by('logo-continue-btn').disabled = busy || !logoVerified || !logoTicketId;
+    by('logo-skip-btn').disabled = busy || logoState === 'uploading' || logoState === 'verifying';
+    by('logo-back-btn').disabled = busy || logoState === 'uploading' || logoState === 'verifying';
+    by('review-confirm').disabled = busy || !review?.confirmationId || (logoDecision === 'upload' && !logoVerified);
     by('review-back').disabled = busy;
     notify('ui/notifications/size-changed', {
       height: Math.ceil(document.body.getBoundingClientRect().height),
@@ -113,6 +144,11 @@ function startStoreCreateCard(uploadConfig, mountUpload) {
   }
 
   async function openReview() {
+    if (logoDecision === 'upload' && (!logoVerified || !logoTicketId)) {
+      setStatus('Upload and verify your PNG logo first, or choose Skip logo.', 'error');
+      renderStep();
+      return;
+    }
     busy = true;
     review = null;
     setStatus('Preparing store review…');
@@ -173,49 +209,115 @@ function startStoreCreateCard(uploadConfig, mountUpload) {
   });
 
   by('logo-skip-btn').addEventListener('click', () => {
-    if (busy) return;
+    if (busy || logoState === 'uploading' || logoState === 'verifying') return;
     logoDecision = 'skip';
-    logoTicketId = '';
-    logoName = '';
+    resetLogoUpload();
     void openReview();
   });
 
-  by('logo-upload-btn').addEventListener('click', async () => {
-    if (busy) return;
-    if (logoTicketId && uploadMounted) {
-      logoDecision = 'upload';
+  by('logo-continue-btn').addEventListener('click', () => {
+    if (busy || !logoVerified || !logoTicketId) return;
+    logoDecision = 'upload';
+    void openReview();
+  });
+
+  function bindUploadStageListeners(root) {
+    if (uploadListenersBound) return;
+    uploadListenersBound = true;
+    const fileInput = root.querySelector('[data-upload="file"]');
+    const submitBtn = root.querySelector('[data-upload="submit"]');
+    fileInput?.addEventListener('change', () => {
+      if (logoVerified) return;
+      const picked = fileInput.files?.[0];
+      logoState = picked ? 'file_selected' : 'awaiting_file';
+      if (picked?.name) logoName = picked.name;
+      setStatus('');
+      renderStep();
+    });
+    submitBtn?.addEventListener('click', () => {
+      if (logoVerified || submitBtn.disabled) return;
+      logoState = 'uploading';
+      setStatus('Uploading logo…');
+      renderStep();
+    });
+  }
+
+  async function verifyUploadedLogo() {
+    if (!logoTicketId) return;
+    logoState = 'verifying';
+    setStatus('Verifying uploaded logo…');
+    renderStep();
+    try {
+      const checked = await cardAction({ action: 'verifyLogo', ticketId: logoTicketId });
+      if (!checked?.verified || checked.status !== 'ready') {
+        logoVerified = false;
+        logoState = 'awaiting_file';
+        const host = by('logo-upload-host');
+        host?.classList.remove('has-upload');
+        const summary = host?.querySelector('[data-upload="summary"]');
+        if (summary) summary.hidden = true;
+        setStatus('Logo upload has not been verified yet. Upload a valid PNG or choose Skip logo.', 'error');
+        renderStep();
+        return;
+      }
+      logoVerified = true;
+      logoState = 'verified';
+      logoName = checked.originalName || by('logo-upload-host')?.querySelector('[data-upload="selected"]')?.textContent || logoName || 'Uploaded PNG';
+      setStatus('');
+      renderStep();
       void openReview();
-      return;
+    } catch (error) {
+      logoVerified = false;
+      logoState = 'awaiting_file';
+      setStatus(error.message, 'error');
+      renderStep();
     }
+  }
+
+  by('logo-upload-btn').addEventListener('click', async () => {
+    if (busy || logoState !== 'choosing') return;
     busy = true;
+    logoDecision = 'upload';
+    logoVerified = false;
+    logoTicketId = '';
+    logoName = '';
+    logoState = 'preparing';
     setStatus('Preparing logo upload…');
     renderStep();
     try {
       const prepared = await cardAction({ action: 'prepareLogo' });
-      logoDecision = 'upload';
       logoTicketId = prepared.ticketId;
+      logoState = 'awaiting_file';
       const root = by('logo-upload-host');
+      root.classList.remove('has-upload');
+      const summary = root.querySelector('[data-upload="summary"]');
+      if (summary) summary.hidden = true;
       root.hidden = false;
+      bindUploadStageListeners(root);
       uploadMounted = true;
       mountUpload(uploadConfig, {
         root,
-        onVerified: () => {
-          logoName = root.querySelector('[data-upload="selected"]')?.textContent || 'Uploaded PNG';
-          void openReview();
-        },
+        onVerified: () => void verifyUploadedLogo(),
         result: {
-          structuredContent: { ticketId: prepared.ticketId, expiresAt: prepared.expiresAt, status: prepared.status || 'pending' },
-          _meta: { upload: {
+          structuredContent: {
             ticketId: prepared.ticketId,
             expiresAt: prepared.expiresAt,
-            fallbackUrl: prepared.fallbackUrl,
-            kind: uploadConfig.tool,
-          } },
+            status: prepared.status || 'pending',
+          },
+          _meta: {
+            upload: {
+              ticketId: prepared.ticketId,
+              expiresAt: prepared.expiresAt,
+              fallbackUrl: prepared.fallbackUrl,
+              kind: uploadConfig.tool,
+            },
+          },
         },
         request: (method, params, timeoutMs = 45_000) => rpc(method, params, timeoutMs),
       });
       setStatus('');
     } catch (error) {
+      resetLogoUpload();
       setStatus(error.message, 'error');
     } finally {
       busy = false;
@@ -304,6 +406,7 @@ function startStoreCreateCard(uploadConfig, mountUpload) {
 
 const STYLES = `${mcpCardStyles}
 ${uploadCardStyles}
+[hidden] { display: none !important; }
 .sm-store-card { display: grid; gap: 14px; }
 .sm-store-field { display: grid; gap: 6px; }
 .sm-store-field label { font-weight: 600; font-size: 13px; }
@@ -351,12 +454,13 @@ export function readStoreCreateApp(uri = STORE_CREATE_URI) {
     <button id="details-next" class="sm-primary" type="submit" disabled>Continue</button>
   </form>
 
-  <section id="step-logo" class="sm-store-card" hidden>
+  <section id="step-logo" class="sm-store-card" data-logo-state="choosing" hidden>
+    <section id="logo-upload-host" class="upload-card" hidden aria-labelledby="logo-upload-title">${uploadWidgetHeader(CHAT_UPLOADS.logo, 'h2', 'logo-upload-title')}${uploadWidgetControls({ ...CHAT_UPLOADS.logo, successTitle: 'Store logo uploaded' }, 'data-upload')}</section>
     <div class="sm-actions-row">
       <button id="logo-upload-btn" class="sm-primary" type="button">Upload logo</button>
+      <button id="logo-continue-btn" class="sm-primary" type="button" hidden disabled>Continue to review</button>
       <button id="logo-skip-btn" class="sm-secondary-btn" type="button">Skip logo</button>
     </div>
-    <div id="logo-upload-host" hidden>${uploadWidgetHeader(CHAT_UPLOADS.logo)}${uploadWidgetControls(CHAT_UPLOADS.logo)}</div>
     <button id="logo-back-btn" class="sm-secondary-btn" type="button">Back</button>
   </section>
 

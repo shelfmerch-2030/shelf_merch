@@ -209,7 +209,7 @@ describe('MCP staging vs production manifest & routing parity', () => {
     const byName = new Map(tools.map((t) => [t.name, t]));
 
     // Guided public entry tools
-    expect(byName.get('shops_open_create_setup')?._meta?.ui?.resourceUri).toBe('ui://shelfmerch/store-create-v1.html');
+    expect(byName.get('shops_open_create_setup')?._meta?.ui?.resourceUri).toBe('ui://shelfmerch/store-create-v2.html');
     expect(byName.get('shops_open_create_setup')?._meta?.['openai/visibility']).toBeUndefined();
     expect(byName.get('collections_open_swag_setup')?._meta?.['openai/visibility']).toBeUndefined();
     expect(byName.get('wallets_open_topup')?._meta?.['openai/visibility']).toBeUndefined();
