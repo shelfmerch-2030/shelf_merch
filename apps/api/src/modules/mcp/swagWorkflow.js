@@ -765,6 +765,7 @@ function conversationalState(row, cardId) {
     } }),
     state: {
       name: row.name, categories: [...row.categories], pickerTicketId: row.pickerTicketId,
+      setupSaved: current.step !== 'name',
       collectionId: String(row.collectionId || ''), artworkTicketId: row.artworkTicketId,
       shopId: String(row.destinationShopId || ''), reviewed: row.reviewed, lastError: row.lastError,
     },
@@ -795,8 +796,9 @@ export async function openSwagConversationCard(ctx, { reference, ...claim }, exp
     throw new ApiError(409, 'This Swag Collection step has moved on. Use the latest card.', 'STALE_CARD');
   }
   claimSwagCard(row, claim);
+  const state = await readConversationState(row);
   await saveSwagCard(row);
-  return readConversationState(row);
+  return state;
 }
 
 export async function renewSwagConversationHandoff(ctx, { reference, cardId }) {
@@ -810,7 +812,7 @@ export const swagResumeSchema = z.object({
   collectionId: objectId.optional(),
 }).strict();
 
-export async function resumeSwagConversation(ctx, input = {}) {
+async function findSavedSwagWorkflow(ctx, input) {
   const actor = await conversationalActor(ctx);
   const parsed = swagResumeSchema.safeParse(input);
   if (!parsed.success) throw invalid();
@@ -841,7 +843,30 @@ export async function resumeSwagConversation(ctx, input = {}) {
       { matches: matches.map(row => ({ name: row.name || 'Untitled collection', step: activeSwagCard(row).step })) },
     );
   }
-  const row = matches[0];
+  return matches[0];
+}
+
+export async function openSwagCategories(ctx, { reference, cardReference, name, reopen }) {
+  if (reference || cardReference) return openSwagConversationCard(ctx, { reference, cardReference }, 'categories');
+  const row = await findSavedSwagWorkflow(ctx, { name });
+  const card = activeSwagCard(row);
+  if (card.step !== 'categories') {
+    throw new ApiError(409, 'This collection is at a different step. Continue from its latest card.', 'STALE_CARD');
+  }
+  if (card.opened && !reopen) {
+    throw new ApiError(409, 'Category selection was already requested. If the card is missing, ask to reopen the category picker.', 'CARD_ALREADY_OPEN');
+  }
+  resumeSwagCard(row, { renewWorkflow: row.conversation.expiresAt <= new Date() });
+  const state = await readConversationState(row);
+  await saveSwagCard(row);
+  return state;
+}
+
+export async function resumeSwagConversation(ctx, input = {}) {
+  const row = await findSavedSwagWorkflow(ctx, input);
+  // This tool returns text only. Leave setup active and category claiming to the renderer.
+  const { step } = activeSwagCard(row);
+  if (step === 'name' || step === 'categories') return conversationalState(row);
   resumeSwagCard(row);
   await saveSwagCard(row);
   return readConversationState(row);

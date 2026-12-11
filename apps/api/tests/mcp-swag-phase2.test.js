@@ -1,9 +1,10 @@
 import { Window } from 'happy-dom';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { CatalogProduct } from '../src/modules/catalog/catalogProduct.model.js';
 import { Category } from '../src/modules/catalog/category.model.js';
+import * as catalogRead from '../src/modules/mcp/catalogRead.js';
 import { Collection } from '../src/modules/collections/collection.model.js';
 import { McpCollectionPickerTicket } from '../src/modules/mcp/mcpCollectionPickerTicket.model.js';
 import { McpSwagWorkflow } from '../src/modules/mcp/mcpSwagWorkflow.model.js';
@@ -12,8 +13,8 @@ import { SWAG_PICKER_LEGACY_URIS, SWAG_PICKER_URI } from '../src/modules/mcp/col
 import { registerSwagConversationTools } from '../src/modules/mcp/swagConversationTools.js';
 import { PREVIOUS_SWAG_ARTWORK_URI, SWAG_ARTWORK_URI } from '../src/modules/mcp/swagPhase3App.js';
 import { formatNaturalCategoryList, formatSelectedCategoryNames } from '../src/modules/mcp/swagCategories.js';
-import { SWAG_CATEGORIES_LEGACY_URIS, SWAG_CATEGORIES_URI, SWAG_SETUP_URI } from '../src/modules/mcp/swagSetupApp.js';
-import { continueSwagWorkflowForCaller, getSwagWorkflowForCaller } from '../src/modules/mcp/swagWorkflow.js';
+import { SWAG_CATEGORIES_LEGACY_URIS, SWAG_CATEGORIES_URI, SWAG_SETUP_LEGACY_URIS, SWAG_SETUP_URI } from '../src/modules/mcp/swagSetupApp.js';
+import { continueSwagWorkflowForCaller, getSwagWorkflowForCaller, openSwagConversationCard } from '../src/modules/mcp/swagWorkflow.js';
 import { makeTenant, makeUser } from './helpers.js';
 import { clearTestDb, connectTestDb, disconnectTestDb } from './setup.js';
 
@@ -21,6 +22,7 @@ const SETUP = 'collections_open_swag_setup';
 const CATEGORIES = 'collections_open_swag_step';
 const PICKER = 'collections_open_swag_products';
 const ACTION = 'collections_swag_card_action';
+const RESUME = 'collections_resume_swag_workflow';
 const tools = new Map();
 const resources = new Map();
 const windows = [];
@@ -60,7 +62,7 @@ async function waitFor(match) {
   throw new Error('The card did not reach its expected state.');
 }
 
-async function mount(uri, toolResult, { failHandoff = false, alias = false, widgetState } = {}) {
+async function mount(uri, toolResult, { failHandoff = false, failContext = false, alias = false, widgetState } = {}) {
   const win = new Window({ url: 'https://chatgpt.com/swag' });
   windows.push(win);
   const messages = [];
@@ -101,7 +103,10 @@ async function mount(uri, toolResult, { failHandoff = false, alias = false, widg
           actionResults.push({ action: args.action, result });
         }
         if (data.method === 'ui/initialize') result = { hostContext: { theme: 'dark' } };
-        if (data.method === 'ui/update-model-context') contexts.push(data.params.structuredContent.swagCollection);
+        if (data.method === 'ui/update-model-context') {
+          if (failContext) result = { isError: true };
+          else contexts.push(data.params.structuredContent.swagCollection);
+        }
         if (data.method === 'ui/message') result = send(data.params.content[0].text);
         const event = new win.MessageEvent('message', { data: { jsonrpc: '2.0', id: data.id, result } });
         Object.defineProperty(event, 'source', { value: host });
@@ -150,7 +155,12 @@ beforeEach(async () => {
 
 describe('conversational swag collection cards', () => {
   it('advertises fresh picker and artwork resources and serves corrected markup at the previous URLs', async () => {
-    expect(tools.get(CATEGORIES).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-categories-v4.html');
+    expect(tools.get(CATEGORIES).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-categories-v5.html');
+    expect(tools.get(SETUP).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-setup-v2.html');
+    for (const uri of [SWAG_SETUP_URI, ...SWAG_SETUP_LEGACY_URIS]) {
+      const { contents: [card] } = await resources.get(uri).read();
+      expect(card.text).toContain('id="name"');
+    }
     expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-products-v6.html');
     expect(tools.get('collections_open_swag_artwork').spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-artwork-v2.html');
     for (const uri of [SWAG_CATEGORIES_URI, ...SWAG_CATEGORIES_LEGACY_URIS]) {
@@ -186,6 +196,7 @@ describe('conversational swag collection cards', () => {
     const listed = new Map(body.result.tools.map(item => [item.name, item]));
     expect(listed.get(SETUP)._meta['openai/outputTemplate']).toBe(SWAG_SETUP_URI);
     expect(listed.get(CATEGORIES)._meta['openai/outputTemplate']).toBe(SWAG_CATEGORIES_URI);
+    expect(listed.get(CATEGORIES).inputSchema).toMatchObject({ type: 'object', properties: { name: { type: 'string' } } });
     expect(listed.get(PICKER)._meta['openai/outputTemplate']).toBe(SWAG_PICKER_URI);
     expect(listed.has('collections_get_swag_workflow')).toBe(true);
     const denied = await rpc('tools/call', { name: SETUP, arguments: { name: 'No write scope' } });
@@ -200,7 +211,7 @@ describe('conversational swag collection cards', () => {
     expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe(SWAG_PICKER_URI);
     expect(tools.get(ACTION).spec._meta.ui.visibility).toEqual(['app']);
     const empty = await tool(SETUP);
-    expect(empty.structuredContent).toEqual({ reply: 'Give your collection a name to get started.' });
+    expect(empty.structuredContent).toMatchObject({ reply: 'Continue in the Swag Collection setup card.', setupSaved: false });
     const opened = await tool(SETUP, { name: '  Welcome kits  ' });
     const app = await mount(SWAG_SETUP_URI, opened);
     await waitFor(() => !app.by('continue').disabled);
@@ -208,7 +219,7 @@ describe('conversational swag collection cards', () => {
     expect(app.by('shop')).toBeNull();
     expect(opened._meta.swag.card.step).toBe('name');
     expect(opened._meta.swag.nextCard).toBeUndefined();
-    expect(opened.structuredContent).toEqual({ reply: 'Review your collection name to get started.' });
+    expect(opened.structuredContent).toEqual({ reply: 'Continue in the setup card for Welcome kits.', collectionName: 'Welcome kits', setupSaved: false });
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
   });
 
@@ -224,6 +235,7 @@ describe('conversational swag collection cards', () => {
     expect(setup.messages).toEqual(['Continue to category selection.']);
     expect(setup.calls.filter(call => call.action === 'setName')).toHaveLength(1);
     const categoryContext = setup.contexts[0];
+    expect(categoryContext).toMatchObject({ collectionName: 'Starter kit', setupSaved: true, step: 'categories' });
     const openedCategories = await tool(CATEGORIES, { reference: categoryContext.reference, cardReference: categoryContext.cardReference });
     expect(openedCategories.structuredContent.reply).toMatch(/^Choose the product categories/);
     const categories = await mount(SWAG_CATEGORIES_URI, openedCategories);
@@ -291,6 +303,73 @@ describe('conversational swag collection cards', () => {
     expect(completedPicker.by('confirm').disabled).toBe(true);
     expect(completedPicker.messages).toEqual([]);
     expect(completedPicker.by('artwork')).toBeNull();
+  });
+
+  it('keeps unsaved setup active during text-only resume and labels an older replaced card accurately', async () => {
+    const initial = await tool(SETUP, { name: 'Prefilled only' });
+    const status = await tool(RESUME, { name: 'Prefilled only' });
+    expect(status._meta.swag.card.id).toBe(initial._meta.swag.card.id);
+    expect(status._meta.swag.state.setupSaved).toBe(false);
+    const { reference, card } = initial._meta.swag;
+    await openSwagConversationCard(ctx, { reference, cardId: card.id, revision: card.revision, reopen: true }, 'name');
+    const reopened = await mount(SWAG_SETUP_LEGACY_URIS[0], initial);
+    await waitFor(() => reopened.by('title').textContent === 'Setup continued in another card');
+    expect(reopened.by('continue').disabled).toBe(true);
+    expect(reopened.messages).toEqual([]);
+  });
+
+  it('opens saved categories without model context and explicitly recovers an unopened-in-chat picker', async () => {
+    const name = 'Winter Swag Collection';
+    const initial = await tool(SETUP, { name });
+    const setup = await mount(SWAG_SETUP_URI, initial, { failContext: true });
+    await waitFor(() => !setup.by('continue').disabled);
+    setup.by('continue').click();
+    await waitFor(() => setup.messages.length === 1);
+    expect(setup.messages).toEqual(['Continue to category selection.']);
+    expect(setup.contexts).toEqual([]);
+    const saved = setup.actionResults.find(result => result.action === 'setName').result._meta.swagResult;
+    const status = await tool(RESUME, { name });
+    expect(status.structuredContent).toMatchObject({ collectionName: name, step: 'categories', reopen: false });
+    expect(status.structuredContent.reply).toContain(`Setup for ${name} is saved`);
+    expect(status._meta.swag.card.opened).toBe(false);
+    const competing = await Promise.all([tool(CATEGORIES), tool(CATEGORIES)]);
+    const [opened] = competing.filter(result => !result.isError);
+    expect(competing.filter(result => !result.isError)).toHaveLength(1);
+    expect(opened.structuredContent).toMatchObject({ collectionName: name, setupSaved: true });
+    expect(opened._meta.swag.reference).toBe(saved.reference);
+    expect((await tool(CATEGORIES, nextArgs(saved))).isError).toBe(true);
+
+    const missing = await tool(RESUME, { name });
+    expect(missing.structuredContent).toMatchObject({ step: 'categories', reopen: true });
+    const recovered = await tool(CATEGORIES, { name, reopen: true });
+    expect(recovered._meta.swag.card.id).not.toBe(opened._meta.swag.card.id);
+    expect((await cardAction(opened._meta.swag, 'setCategories', { categories: ['Apparel'] }))._meta.swagError.code).toBe('STALE_CARD');
+    const widget = await mount(SWAG_CATEGORIES_URI, recovered);
+    await waitFor(() => !widget.by('setup').hidden && widget.by('categories').querySelectorAll('input').length === 3);
+    expect(widget.by('collection').textContent).toBe(name);
+    expect(await McpSwagWorkflow.countDocuments({ tenantId: tenant._id })).toBe(1);
+    expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
+  });
+
+  it('preserves an exact handoff after a category load failure and resolves named recovery without guessing', async () => {
+    const initial = (await tool(SETUP, { name: 'Winter' }))._meta.swag;
+    const saved = (await cardAction(initial, 'setName', { name: 'Winter' }))._meta.swagResult;
+    const catalog = vi.spyOn(catalogRead, 'listCatalogCategories').mockRejectedValueOnce(new Error('Catalog unavailable'));
+    try {
+      const failed = await tool(CATEGORIES, nextArgs(saved));
+      expect(failed.isError).toBe(true);
+      expect(failed._meta?.swag).toBeUndefined();
+    } finally {
+      catalog.mockRestore();
+    }
+    expect((await tool(CATEGORIES, nextArgs(saved)))._meta.swag.card.step).toBe('categories');
+    const second = (await tool(SETUP, { name: 'Spring' }))._meta.swag;
+    await cardAction(second, 'setName', { name: 'Spring' });
+    expect((await tool(CATEGORIES)).isError).toBe(true);
+    const teammate = await makeUser(tenant, 'company_admin', 'tenant');
+    expect((await tool(CATEGORIES, { name: 'Spring' }, caller(tenant._id, teammate.user._id))).isError).toBe(true);
+    expect((await tool(CATEGORIES, { name: 'Spring' }))._meta.swag.state.name).toBe('Spring');
+    expect(tools.get(CATEGORIES).spec.inputSchema.safeParse({ reference: saved.reference, name: 'Spring' }).success).toBe(false);
   });
 
   it.each(['rejected', 'unclaimed', 'unknown'])('recovers a %s artwork handoff after saving just one draft', async (scenario) => {

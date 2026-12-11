@@ -48,7 +48,8 @@ function staleCard() {
 }
 
 export function swagCardStatus(row, cardId = activeSwagCard(row).id) {
-  const card = row.conversation.cards.find(item => item.id === cardId);
+  const index = row.conversation.cards.findIndex(item => item.id === cardId);
+  const card = row.conversation.cards[index];
   if (!card) throw new ApiError(404, 'This Swag Collection card is unavailable.', 'CARD_NOT_FOUND');
   const completed = card.id !== activeSwagCard(row).id;
   const processing = !completed && Boolean(row.conversation.operation);
@@ -57,6 +58,7 @@ export function swagCardStatus(row, cardId = activeSwagCard(row).id) {
     step: card.step,
     revision: card.revision,
     completed,
+    ...(row.conversation.cards[index + 1]?.step === card.step && { superseded: true }),
     opened: card.opened,
     processing,
     summary: Object.fromEntries(card.summary || []),
@@ -89,13 +91,15 @@ export function refreshSwagHandoff(row, completedCardId) {
   return true;
 }
 
-export function resumeSwagCard(row) {
+export function resumeSwagCard(row, { renewWorkflow = true } = {}) {
   const card = activeSwagCard(row);
   if (row.conversation.operation && row.conversation.operation.retryAfter > new Date()) {
     throw new ApiError(409, 'This step is still processing.', 'CARD_BUSY');
   }
-  row.conversation.reference = 'sw_' + randomBytes(24).toString('hex');
-  row.conversation.expiresAt = new Date(Date.now() + WORKFLOW_MS);
+  if (renewWorkflow) {
+    row.conversation.reference = 'sw_' + randomBytes(24).toString('hex');
+    row.conversation.expiresAt = new Date(Date.now() + WORKFLOW_MS);
+  }
   if (card.opened) {
     card.summary = { Status: 'Resumed in a newer card' };
     row.conversation.cards.push(newCard(card.step, card.revision + 1, true));

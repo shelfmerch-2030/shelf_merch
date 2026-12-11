@@ -6,7 +6,7 @@ import {
 import { collectionPickerAppResourceMeta, collectionPickerAppToolMeta, readCollectionPickerApp, SWAG_PICKER_LEGACY_URIS, SWAG_PICKER_URI } from './collectionPickerApp.js';
 import { getRequestContext } from '../../config/requestContext.js';
 import { logger } from '../../config/logger.js';
-import { readSwagSetupApp, SWAG_CATEGORIES_LEGACY_URIS, SWAG_CATEGORIES_URI, SWAG_SETUP_URI } from './swagSetupApp.js';
+import { readSwagSetupApp, SWAG_CATEGORIES_LEGACY_URIS, SWAG_CATEGORIES_URI, SWAG_SETUP_LEGACY_URIS, SWAG_SETUP_URI } from './swagSetupApp.js';
 import {
   PREVIOUS_SWAG_ARTWORK_URI, PREVIOUS_SWAG_CUSTOMIZE_URI, PREVIOUS_SWAG_REVIEW_URI,
   readSwagPhase3App, SWAG_ARTWORK_URI, SWAG_CUSTOMIZE_URI, SWAG_REVIEW_URI,
@@ -18,7 +18,7 @@ import {
 import { uploadAppResourceMeta } from './chatFileUploadApp.js';
 import { formatNaturalCategoryList, formatSelectedCategoryNames } from './swagCategories.js';
 import {
-  openSwagConversationCard, readSwagConversation, renewSwagConversationHandoff, resumeSwagConversation,
+  openSwagCategories, openSwagConversationCard, readSwagConversation, renewSwagConversationHandoff, resumeSwagConversation,
   startSwagConversation, submitSwagConversationAction, swagResumeSchema, swagSetupPrefillSchema,
   uploadSwagConversationArtworkByTicket,
 } from './swagWorkflow.js';
@@ -30,6 +30,11 @@ const artworkSecurity = [{ type: 'oauth2', scopes: artworkScope }];
 const reference = z.string().regex(/^sw_[a-f0-9]{48}$/);
 const cardId = z.string().regex(/^[a-f0-9]{32}$/);
 const handoffSchema = z.object({ reference, cardReference: z.string().regex(/^sc_[a-f0-9]{48}$/) }).strict();
+const categoriesOpenSchema = handoffSchema.partial().extend({
+  name: swagResumeSchema.shape.name, reopen: z.boolean().optional(),
+}).refine(({ reference, cardReference, name, reopen }) =>
+  (!reference && !cardReference) || Boolean(reference && cardReference && !name && reopen === undefined),
+{ message: 'Use both handoff references, or recover by saved collection name.' });
 const actionSchema = z.object({
   reference, cardId, revision: z.number().int().positive().optional(),
   action: z.enum([
@@ -41,12 +46,16 @@ const actionSchema = z.object({
 }).strict();
 const storeArtworkSchema = chatUploadInput;
 
-const currentCardGuidance = 'The card is shown above your reply. Use the reply from ShelfMerch in one short sentence. Keep internal references and tool names out of the conversation. Never confirm or publish from chat text.';
+const currentCardGuidance = 'Use the reply from ShelfMerch in one short sentence. If the tool fails, say so and do not claim the card opened. Keep internal references and tool names out of the conversation. Never confirm or publish from chat text.';
 const productsCardGuidance = 'The product picker card is shown above your reply. Present the reply from ShelfMerch naturally as returned, keeping the selected category names intact. Keep internal references, category IDs, and tool names out of the conversation. Never confirm or publish from chat text.';
 const handoffGuidance = 'Use the exact reference and cardReference from swagCollection model context. If the context is missing, ask the user to return to the saved card to retry. Never guess references or start another collection in response to a follow-up.';
 
 function swagReply({ card, state }) {
-  if (card.step === 'name') return state.name ? 'Review your collection name to get started.' : 'Give your collection a name to get started.';
+  if (card.step === 'name') {
+    if (card.superseded) return 'Continue in the latest collection setup card.';
+    if (state.setupSaved) return `Setup for ${state.name} is saved. Continue to category selection.`;
+    return state.name ? `Continue in the setup card for ${state.name}.` : 'Continue in the Swag Collection setup card.';
+  }
   if (card.step === 'categories') return 'Choose the product categories you’d like to include.';
   if (card.step === 'products') {
     const count = Number(card.summary?.Products);
@@ -119,12 +128,12 @@ function toolFailure(error, appOnly) {
 
 export function registerSwagConversationTools(server, requireScopes, mimeType) {
   for (const item of [
-    { tool: 'collections_open_swag_setup', uri: SWAG_SETUP_URI, title: 'Set up a swag collection', inputSchema: swagSetupPrefillSchema,
-      description: 'Start a new swag collection when the user asks to create one. Pass the collection name if the user supplied it. The user saves setup in the card. Existing legacy chats can continue with their current tools.',
+    { tool: 'collections_open_swag_setup', uri: SWAG_SETUP_URI, previousUris: SWAG_SETUP_LEGACY_URIS, title: 'Set up a swag collection', inputSchema: swagSetupPrefillSchema,
+      description: 'Start a new swag collection when the user asks to create one. Pass the collection name if the user supplied it. The user saves setup in the card. Let the setup card collect any missing name and do not ask for the name in chat. For category follow-ups, use collections_open_swag_step instead of starting another setup.',
       open: startSwagConversation, read: readSwagSetupApp, scopes: scope },
-    { tool: 'collections_open_swag_step', uri: SWAG_CATEGORIES_URI, previousUris: SWAG_CATEGORIES_LEGACY_URIS, title: 'Select collection categories', inputSchema: handoffSchema,
-      description: 'Open the category-selection card after Collection Setup was saved and swagCollection.step is categories. ' + handoffGuidance,
-      open: (ctx, args) => openSwagConversationCard(ctx, args, 'categories'), read: readSwagSetupApp, scopes: scope },
+    { tool: 'collections_open_swag_step', uri: SWAG_CATEGORIES_URI, previousUris: SWAG_CATEGORIES_LEGACY_URIS, title: 'Select collection categories', inputSchema: categoriesOpenSchema,
+      description: 'Use when the user continues to category selection after saving setup. Use both exact handoff references from swagCollection model context if available. If missing, use the exact saved collection name already in the conversation, or omit it to resolve the only active workflow. For an explicitly missing or closed category picker that was already requested, use reopen=true with the saved name if known. Do not start over or ask for a name already supplied. Report tool errors or ambiguity honestly and never claim the picker appeared from a failed tool call.',
+      open: openSwagCategories, read: readSwagSetupApp, scopes: scope },
     { tool: 'collections_open_swag_products', uri: SWAG_PICKER_URI, previousUris: SWAG_PICKER_LEGACY_URIS, title: 'Select collection products', inputSchema: handoffSchema,
       description: 'Open the product picker after categories were saved and swagCollection.step is products. The user reviews and explicitly confirms a draft from the picker. ' + handoffGuidance,
       open: (ctx, args) => openSwagConversationCard(ctx, args, 'products'), read: readCollectionPickerApp, scopes: scope },
@@ -163,7 +172,7 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
     }
     server.registerTool(item.tool, {
       title: item.title, description: item.description + ' ' + (item.tool === 'collections_open_swag_products' ? productsCardGuidance : currentCardGuidance), inputSchema: item.inputSchema,
-      outputSchema: z.object({ reply: z.string() }),
+      outputSchema: z.object({ reply: z.string(), collectionName: z.string().optional(), setupSaved: z.boolean().optional() }),
       scopeChallenge: requireScopes(...item.scopes),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: item.uri, visibility: ['model'] }, 'openai/outputTemplate': item.uri,
@@ -171,7 +180,10 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
     }, async (args, ctx) => {
       try {
         const swag = await item.open(ctx, args);
-        return { structuredContent: { reply: swagReply(swag) }, _meta: { swag }, content: [] };
+        const setupStep = ['name', 'categories'].includes(swag.card.step);
+        return { structuredContent: { reply: swagReply(swag), ...(setupStep && {
+          collectionName: swag.state.name || undefined, setupSaved: swag.state.setupSaved,
+        }) }, _meta: { swag }, content: [] };
       } catch (error) {
         return toolFailure(error, false);
       }
@@ -180,11 +192,13 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
 
   server.registerTool('collections_resume_swag_workflow', {
     title: 'Resume a saved swag collection',
-    description: 'Resume an existing saved conversational Swag Collection workflow for the authenticated user by exact collection name or collection id. Never creates a new draft or replays artwork or publication. ' + currentCardGuidance,
+    description: 'Find or resume an existing saved conversational Swag Collection workflow for the authenticated user by exact collection name or id. This tool does not render a widget. For a categories result call collections_open_swag_step with the returned collectionName and reopen=true if prompted. Never creates a new draft or replays artwork or publication.',
     inputSchema: swagResumeSchema,
     outputSchema: z.object({
       reply: z.string(),
       step: z.string().optional(),
+      collectionName: z.string().optional(),
+      reopen: z.boolean().optional(),
       resumed: z.boolean().optional(),
       success: z.boolean().optional(),
       code: z.string().optional(),
@@ -196,6 +210,15 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
   }, async (args, ctx) => {
     try {
       const swag = await resumeSwagConversation(ctx, args);
+      if (swag.card.step === 'categories') {
+        return { structuredContent: {
+          reply: `Setup for ${swag.state.name} is saved. Category selection is the next step.`,
+          step: 'categories', collectionName: swag.state.name, reopen: swag.card.opened,
+        }, _meta: { swag }, content: [] };
+      }
+      if (swag.card.step === 'name') {
+        return { structuredContent: { reply: swagReply(swag), step: 'name' }, _meta: { swag }, content: [] };
+      }
       return {
         structuredContent: { reply: swagReply(swag), step: swag.card.step, resumed: true },
         _meta: { swag },

@@ -1,10 +1,12 @@
 import { CATALOG_PRODUCT_CARD_MIME } from './catalogProductCard.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const SWAG_SETUP_URI = 'ui://shelfmerch/swag-setup-v1.html';
-export const SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v4.html';
+export const SWAG_SETUP_URI = 'ui://shelfmerch/swag-setup-v2.html';
+export const SWAG_SETUP_LEGACY_URIS = ['ui://shelfmerch/swag-setup-v1.html'];
+export const SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v5.html';
 export const PREVIOUS_SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v3.html';
 export const SWAG_CATEGORIES_LEGACY_URIS = [
+  'ui://shelfmerch/swag-categories-v4.html',
   'ui://shelfmerch/swag-categories-v3.html',
   'ui://shelfmerch/swag-categories-v2.html',
   'ui://shelfmerch/swag-categories-v1.html',
@@ -59,7 +61,7 @@ function startSwagSetupCard(step) {
       ? withTimeout(bridge.callTool('collections_swag_card_action', args), 15_000)
       : rpc('tools/call', { name: 'collections_swag_card_action', arguments: args })));
     if (result?.isError || !result?._meta?.swagResult) {
-      throw new Error(result?.content?.[0]?.text || 'ShelfMerch could not verify this step.');
+      throw new Error(result?._meta?.swagError?.message || result?.content?.[0]?.text || 'ShelfMerch could not verify this step.');
     }
     return result._meta.swagResult;
   }
@@ -86,14 +88,16 @@ function startSwagSetupCard(step) {
     current = state;
     const complete = state.card.completed;
     const cardRoot = document.querySelector('.sm-card');
-    if (complete && step === 'categories') {
+    if (complete && step === 'categories' && !state.card.superseded) {
       cardRoot?.classList.add('sm-compact');
       by('title').textContent = '✓ Categories selected';
       by('summary').replaceChildren();
       by('summary').hidden = true;
     } else if (complete) {
       cardRoot?.classList.remove('sm-compact');
-      by('title').textContent = 'Collection setup complete';
+      by('title').textContent = state.card.superseded
+        ? (step === 'name' ? 'Setup continued in another card' : 'Category selection continued in another card')
+        : 'Collection setup complete';
       const rows = Object.entries(state.card.summary).flatMap(([label, value]) => {
         const term = document.createElement('dt');
         const detail = document.createElement('dd');
@@ -110,6 +114,7 @@ function startSwagSetupCard(step) {
       const categories = by('categories');
       if (!categories.children.length) renderCategories(categories, state.state.catalogCategoryTree || []);
       if (!categories.children.length) status.textContent = 'No catalog categories are available.';
+      else if (status.textContent === 'No catalog categories are available.') status.textContent = '';
     }
     renderControls();
   }
@@ -211,10 +216,16 @@ function startSwagSetupCard(step) {
     if (!next || !['categories', 'products'].includes(next.step) || next.reference === sentReference && sentReference) return;
     if (!next.reference) throw new Error('The next step needs a fresh link. Select Open next step.');
     const prompt = next.step === 'categories' ? 'Continue to category selection.' : 'Show products for my selected categories.';
-    const context = await rpc('ui/update-model-context', { structuredContent: { swagCollection: {
-      reference: current.reference, cardReference: next.reference, step: next.step,
-    } } }, 5000);
-    if (context?.isError) throw new Error('ChatGPT could not receive the saved step.');
+    try {
+      const context = await rpc('ui/update-model-context', { structuredContent: { swagCollection: {
+        reference: current.reference, cardReference: next.reference, step: next.step,
+        collectionName: current.state.name, setupSaved: current.state.setupSaved,
+      } } }, 5000);
+      if (context?.isError) throw new Error('ChatGPT could not receive the saved step.');
+    } catch (error) {
+      if (next.step !== 'categories') throw error;
+      // Category selection can recover the authenticated user's saved workflow.
+    }
     const bridge = window.openai;
     const result = typeof bridge?.sendFollowUpMessage === 'function'
       ? await withTimeout(bridge.sendFollowUpMessage({ prompt, scrollToBottom: true }), 8000)
@@ -279,7 +290,8 @@ function startSwagSetupCard(step) {
         sentReference = undefined;
         status.textContent = 'ChatGPT has not opened the next card yet. You can request it again.';
       } else if (saved.card.completed && saved.nextCard) await handoff();
-      else if (saved.card.completed) status.textContent = 'Use the next card in this conversation.';
+      else if (saved.card.completed) status.textContent = step === 'name' && !saved.card.superseded
+        ? 'If the category picker is missing, ask ChatGPT to reopen it.' : 'Use the latest card in this conversation.';
     } catch { status.textContent = 'ShelfMerch could not check the saved step. Try again.'; }
     finally { busy = false; renderControls(); }
   });
@@ -291,9 +303,13 @@ function startSwagSetupCard(step) {
     current = swag;
     busy = true;
     const cached = window.openai?.widgetState?.swagHandoff;
-    if (cached?.cardId === current.card.id) sentReference = cached.reference;
+    if (cached?.cardId === swag.card.id) sentReference = cached.reference;
     try { show(await action('status'), true); }
-    catch { uncertain = true; status.textContent = 'Check the saved step before continuing.'; }
+    catch {
+      uncertain = true;
+      show(swag, true);
+      status.textContent = 'Check the saved step before continuing.';
+    }
     finally { busy = false; renderControls(); }
   }
 
@@ -348,7 +364,8 @@ input[type=checkbox]{accent-color:var(--sm-text);margin:0} p{margin:0} #status:e
 }
 
 export function readSwagSetupApp(uri) {
-  return { contents: [{ uri, mimeType: CATALOG_PRODUCT_CARD_MIME, text: swagSetupAppHtml(uri === SWAG_SETUP_URI ? 'name' : 'categories'),
+  const setup = uri === SWAG_SETUP_URI || SWAG_SETUP_LEGACY_URIS.includes(uri);
+  return { contents: [{ uri, mimeType: CATALOG_PRODUCT_CARD_MIME, text: swagSetupAppHtml(setup ? 'name' : 'categories'),
     _meta: { ui: { prefersBorder: false }, 'openai/ui': { availableDisplayModes: ['inline'], preferredDisplayMode: 'inline' } },
   }] };
 }
