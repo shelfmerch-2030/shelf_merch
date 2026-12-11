@@ -1,5 +1,6 @@
 import { Queue } from 'bullmq';
 import { ensureRedisReady, getRedis } from '../config/redis.js';
+import { bullmqPrefix } from '../config/deployment.js';
 import { logger } from '../config/logger.js';
 import { processCsvImport } from '../modules/imports/imports.service.js';
 import { runShopifyImportJob } from '../modules/catalog/shopifyImportJob.service.js';
@@ -34,7 +35,7 @@ const MERGE_SYNC_PAYLOAD_KEYS = ['tenantId', 'connectionId', 'requestedByUserId'
 const localDeliveryTimers = new Map();
 
 function makeQueue(name) {
-  const queue = new Queue(name, { connection: getRedis() });
+  const queue = new Queue(name, { connection: getRedis(), prefix: bullmqPrefix() });
   queue.on('error', (err) => {
     logger.error({ err: err.message, queue: name }, 'queue connection error');
   });

@@ -1,5 +1,6 @@
 import { UnrecoverableError, Worker } from 'bullmq';
 import { getRedis } from '../config/redis.js';
+import { bullmqPrefix } from '../config/deployment.js';
 import { logger } from '../config/logger.js';
 import { MERGE_HRIS_SYNC_QUEUE, MERGE_SCHEDULE_JOB_NAME } from '../modules/integrations/merge/merge.constants.js';
 import { MergeConnection } from '../modules/integrations/merge/mergeConnection.model.js';
@@ -92,6 +93,7 @@ export async function processMergeHrisSyncJob(job) {
 export function startMergeHrisSyncWorker() {
   const worker = new Worker(MERGE_HRIS_SYNC_QUEUE, processMergeHrisSyncJob, {
     connection: getRedis(),
+    prefix: bullmqPrefix(),
     // Two jobs at once. Each Linked Account is still limited to one import by
     // the DB lease, and Merge rate limits are per account. Raising this would
     // add database and memory pressure for large directories without helping

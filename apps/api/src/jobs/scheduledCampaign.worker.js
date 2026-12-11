@@ -1,5 +1,6 @@
 import { Worker } from 'bullmq';
 import { ensureRedisReady, getRedis } from '../config/redis.js';
+import { bullmqPrefix } from '../config/deployment.js';
 import { logger } from '../config/logger.js';
 import { recoverPointsDeliveries } from '../modules/campaigns/pointsLaunch.service.js';
 import {
@@ -32,7 +33,7 @@ async function runDueScheduled() {
   }
 }
 
-async function processScheduledJob(job) {
+export async function processScheduledJob(job) {
   const campaignId = job?.data?.campaignId;
   const tenantId = job?.data?.tenantId;
   if (campaignId && tenantId) {
@@ -57,6 +58,7 @@ export async function startScheduledCampaignWorker() {
   if (await ensureRedisReady()) {
     worker = new Worker(SCHEDULED_CAMPAIGN_QUEUE, processScheduledJob, {
       connection: getRedis(),
+      prefix: bullmqPrefix(),
     });
     worker.on('failed', (_job, err) =>
       logger.error({ err: err.message }, 'scheduled campaign job failed'),

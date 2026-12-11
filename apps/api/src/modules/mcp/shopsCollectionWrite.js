@@ -11,7 +11,7 @@ import { publishCollectionToShop } from '../shops/shopCatalogSync.js';
 import { isCollectionLinkedToShop } from '../collections/collectionQueries.js';
 import { listingKey, listingKeysFromCollection } from '../shops/listingKeys.js';
 import { employeeReaderFromContext } from './employeesRead.js';
-import { executeMcpWrite, prepareMcpWrite } from './mcpWriteSafety.js';
+import { executeMcpWrite, loadMcpActor, prepareMcpWrite } from './mcpWriteSafety.js';
 import { McpCollectionClaim } from './mcpCollectionClaim.model.js';
 import { McpSwagWorkflow } from './mcpSwagWorkflow.model.js';
 
@@ -600,9 +600,9 @@ async function guardActiveDraft(tenantId, userId, name) {
   await assertSwagWorkflowAllowsDraft({ tenantId, userId, name });
 }
 
-async function guardActivePublish(tenantId, userId, collectionId, shopId) {
+async function guardActivePublish({ tenantId, userId, collectionId, shopId, workflowPublish, execution }) {
   const { assertSwagWorkflowAllowsPublish } = await import('./swagWorkflow.js');
-  await assertSwagWorkflowAllowsPublish({ tenantId, userId, collectionId, shopId });
+  await assertSwagWorkflowAllowsPublish({ tenantId, userId, collectionId, shopId, workflowPublish, execution });
 }
 
 async function assertNoDuplicateListing(tenantId, shop, collection) {
@@ -655,7 +655,7 @@ async function presentPublished(tenantId, collectionId, shopId) {
   };
 }
 
-export async function prepareCollectionPublish({ tenantId, actorUserId, input, now }) {
+export async function prepareCollectionPublish({ tenantId, actorUserId, input, now, workflowPublish }) {
   const requested = publishSchema.safeParse(businessInput(input));
   if (!requested.success) throw invalid();
   const planned = {};
@@ -669,7 +669,8 @@ export async function prepareCollectionPublish({ tenantId, actorUserId, input, n
       assertAdmin(actor);
       planned.collection = await loadOwnedCollection(tenantId, requested.data.collectionId);
       planned.shop = await resolveShop(tenantId, shopSelector(requested.data));
-      await guardActivePublish(tenantId, actorUserId, planned.collection._id, planned.shop._id);
+      await guardActivePublish({ tenantId, userId: actorUserId, collectionId: planned.collection._id,
+        shopId: planned.shop._id, workflowPublish });
       assertCanPublish(planned.collection);
       if (!isCollectionLinkedToShop(planned.collection, planned.shop._id)) {
         await assertNoDuplicateListing(tenantId, planned.shop, planned.collection);
@@ -697,10 +698,16 @@ export async function prepareCollectionPublish({ tenantId, actorUserId, input, n
 }
 
 export async function executeCollectionPublish({
-  tenantId, actorUserId, input, confirmationId, idempotencyKey, now,
+  tenantId, actorUserId, input, confirmationId, idempotencyKey, now, workflowPublish,
 }) {
   const requested = publishSchema.safeParse(businessInput(input));
   if (!requested.success) throw invalid();
+  const execution = { confirmationId, idempotencyKey };
+  // Reject requests outside the workflow before they can consume its confirmation
+  // or access its idempotency record, even if they supply the same identifiers.
+  assertAdmin(await loadMcpActor({ tenantId, actorUserId }));
+  await guardActivePublish({ tenantId, userId: actorUserId, collectionId: requested.data.collectionId,
+    shopId: requested.data.shopId, workflowPublish, execution });
   return executeMcpWrite({
     tenantId,
     actorUserId,
@@ -712,8 +719,7 @@ export async function executeCollectionPublish({
     authorize: async (actor) => {
       assertAdmin(actor);
       const collection = await loadOwnedCollection(tenantId, requested.data.collectionId);
-      const shop = await resolveShop(tenantId, shopSelector(requested.data));
-      await guardActivePublish(tenantId, actorUserId, collection._id, shop._id);
+      await resolveShop(tenantId, shopSelector(requested.data));
       assertCanPublish(collection);
     },
     validate: async () => requested.data,
@@ -733,7 +739,8 @@ export async function executeCollectionPublish({
     execute: async (actor) => {
       const collection = await loadOwnedCollection(tenantId, requested.data.collectionId);
       const shop = await resolveShop(tenantId, shopSelector(requested.data));
-      await guardActivePublish(tenantId, actor.user.userId, collection._id, shop._id);
+      await guardActivePublish({ tenantId, userId: actor.user.userId, collectionId: collection._id,
+        shopId: shop._id, workflowPublish, execution });
       assertCanPublish(collection);
       const before = new Set((shop.activeListingKeys || []).map(String));
       if (!isCollectionLinkedToShop(collection, shop._id)) {

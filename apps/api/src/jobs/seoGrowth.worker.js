@@ -1,5 +1,6 @@
 import { Queue, Worker } from "bullmq";
 import { getRedis, ensureRedisReady } from "../config/redis.js";
+import { bullmqPrefix } from "../config/deployment.js";
 import { logger } from "../config/logger.js";
 import { processSeoTick } from "../modules/seoGrowth/seoGrowth.service.js";
 import {
@@ -62,7 +63,8 @@ export async function startSeoGrowthWorker() {
     };
   }
   const connection = getRedis();
-  const queue = new Queue("seo-growth", { connection });
+  const prefix = bullmqPrefix();
+  const queue = new Queue("seo-growth", { connection, prefix });
   await queue.add(
     "tick",
     {},
@@ -73,7 +75,7 @@ export async function startSeoGrowthWorker() {
       removeOnFail: 20,
     },
   );
-  const worker = new Worker("seo-growth", tick, { connection, concurrency: 1 });
+  const worker = new Worker("seo-growth", tick, { connection, prefix, concurrency: 1 });
   worker.on("error", () => logger.error("SEO queue connection error"));
   worker.on("failed", () => logger.error("SEO queue tick failed"));
   return {

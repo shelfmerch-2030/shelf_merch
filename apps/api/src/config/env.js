@@ -134,6 +134,10 @@ const envSchema = z.object({
   MCP_PRIVATE_S3_REGION: z.string().trim().default('ap-south-1'),
   MCP_S3_PDF_UPLOAD_ENABLED: z.enum(['true', 'false']).default('false'),
   MCP_S3_POINTS_IMPORT_ENABLED: z.enum(['true', 'false']).default('false'),
+  /** Explicit MCP workflow feature flags (default enabled; set "false" to kill-switch in any environment). */
+  MCP_GUIDED_SWAG_ENABLED: z.enum(['true', 'false']).optional().default('true'),
+  MCP_CONVERSATIONAL_POINTS_ENABLED: z.enum(['true', 'false']).optional().default('true'),
+  MCP_WALLET_TOPUP_ENABLED: z.enum(['true', 'false']).optional().default('true'),
   STORAGE_DRIVER: z.enum(['auto', 'local', 's3', 'r2']).default('auto'),
 
   RAZORPAY_KEY_ID: z.string().optional().default(''),
@@ -149,6 +153,16 @@ const envSchema = z.object({
   EMAIL_USER: z.string().optional().default(''),
   EMAIL_PASSWORD: z.string().optional().default(''),
   EMAIL_FROM: z.string().optional().default(''),
+  /** live | capture | stub. Unset defaults to "capture" in staging, "live" in production/local. */
+  EMAIL_MODE: z.enum(['live', 'capture', 'stub']).optional(),
+  /** Optional custom/capture SMTP host & port (e.g. Mailpit/Mailhog/Mailtrap for staging capture). */
+  EMAIL_HOST: z.string().optional().default(''),
+  EMAIL_PORT: z.coerce.number().int().positive().optional().default(1025),
+  EMAIL_SECURE: z.enum(['true', 'false']).optional().default('false'),
+  EMAIL_CAPTURE_HOST: z.string().optional().default(''),
+  EMAIL_CAPTURE_PORT: z.coerce.number().int().positive().optional().default(1025),
+  /** Comma-separated test recipients or @domains allowed to receive real emails from staging. */
+  EMAIL_TEST_ALLOWLIST: z.string().optional().default(''),
   /**
    * Public base URL for transactional email brand images (no trailing slash).
    * Production: set https://shelfmerch.io/email-assets (or leave empty — same default).
@@ -236,6 +250,10 @@ const envSchema = z.object({
   API_RUNS_WEBHOOK_WORKER: z.enum(['true', 'false']).optional().default('true'),
   /** Email webhook alerts (stalled deliveries, endpoint disabled). Unset = only when APP_ENV is production. */
   WEBHOOK_ALERT_EMAILS: z.enum(['true', 'false']).optional(),
+  /** Explicit BullMQ Redis key prefix. Unset defaults to "shelfmerch:<APP_ENV>" so staging/prod never overlap. */
+  QUEUE_PREFIX: z.string().trim().optional().default(''),
+  /** Optional legacy BullMQ prefix (e.g. "bull") to drain in-flight/delayed jobs during prefix cutover. */
+  QUEUE_LEGACY_DRAIN_PREFIX: z.string().trim().optional().default(''),
 
   /** SEO growth engine + Copilot Claude — server-only; never expose via VITE_ or client bundles. */
   ANTHROPIC_API_KEY: z.string().optional().default(''),
@@ -394,8 +412,14 @@ export const msg91Configured = () =>
   Boolean(env.MSG91_AUTH_KEY && env.MSG91_OTP_TEMPLATE_ID);
 
 /** Never open real SMTP in the Vitest suite (root .env often has credentials). */
-export const emailConfigured = () =>
-  !isTest && Boolean(env.EMAIL_USER && env.EMAIL_PASSWORD);
+export const emailConfigured = () => {
+  if (env.NODE_ENV === 'test') return false;
+  return Boolean(
+    (env.EMAIL_USER && env.EMAIL_PASSWORD) ||
+      env.EMAIL_CAPTURE_HOST ||
+      env.EMAIL_HOST,
+  );
+};
 
 export const googleAuthConfigured = () =>
   Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);

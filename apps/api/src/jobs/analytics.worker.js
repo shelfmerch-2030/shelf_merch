@@ -1,5 +1,6 @@
 import { Queue, Worker } from 'bullmq';
 import { ensureRedisReady, getRedis } from '../config/redis.js';
+import { bullmqPrefix } from '../config/deployment.js';
 import { logger } from '../config/logger.js';
 import { computeSnapshot } from '../modules/reports/reports.service.js';
 
@@ -29,13 +30,14 @@ export async function startAnalyticsWorker() {
   }
 
   const connection = getRedis();
-  const queue = new Queue(QUEUE, { connection });
+  const prefix = bullmqPrefix();
+  const queue = new Queue(QUEUE, { connection, prefix });
   await queue.add(
     'snapshot',
     {},
     { repeat: { every: EVERY_MS }, jobId: 'analytics-snapshot', removeOnComplete: true, removeOnFail: 50 },
   );
-  const worker = new Worker(QUEUE, runSnapshot, { connection });
+  const worker = new Worker(QUEUE, runSnapshot, { connection, prefix });
   worker.on('failed', (_job, err) => logger.error({ err: err.message }, 'analytics job failed'));
   return {
     close: async () => {

@@ -9,6 +9,7 @@ import { startScheduledCampaignWorker } from './scheduledCampaign.worker.js';
 import { startMergeHrisSyncWorker } from './mergeHrisSync.worker.js';
 import { startSeoGrowthWorker } from './seoGrowth.worker.js';
 import { startWebhookDeliveryWorker } from './webhookDelivery.worker.js';
+import { startLegacyQueueDrainWorkers } from './legacyDrain.js';
 
 async function main() {
   await connectDb();
@@ -21,6 +22,7 @@ async function main() {
     startMergeHrisSyncWorker(),
     await startSeoGrowthWorker(),
     startWebhookDeliveryWorker({ label: 'worker' }),
+    ...startLegacyQueueDrainWorkers(),
   ];
   logger.info(
     'Background workers running (csv-import, shopify-import, notifications, analytics, scheduled-campaigns, merge-hris-sync, seo-growth, webhook-delivery)',

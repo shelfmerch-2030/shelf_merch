@@ -38,7 +38,6 @@ import {
 
 const ROLES = new Set(rolesForTenantArea('shops', 'write'));
 const STEPS = ['name', 'categories', 'products', 'artwork', 'customize', 'review', 'store', 'publish', 'done'];
-const publishOpen = new Set();
 
 const placementSchema = z.object({
   centerXPercent: z.number().finite(),
@@ -501,30 +500,44 @@ async function acceptStore(row, input) {
   }
 }
 
-export function openSwagWorkflowPublish(workflowId) {
-  publishOpen.add(String(workflowId));
-}
-
-export function closeSwagWorkflowPublish(workflowId) {
-  publishOpen.delete(String(workflowId));
-}
-
 export async function assertSwagWorkflowAllowsDraft({ tenantId, userId, name }) {
   const row = await McpSwagWorkflow.findOne({ tenantId, userId, status: 'active', conversation: { $exists: false } });
   if (!row?.name || normalize(row.name) !== normalize(name) || row.collectionId) return;
   throw new ApiError(409, 'Choose products in the swag collection picker before saving this draft.', 'WORKFLOW_STEP');
 }
 
-export async function assertSwagWorkflowAllowsPublish({ tenantId, userId, collectionId, shopId }) {
-  const managed = await McpSwagWorkflow.findOne({ tenantId, 'conversation.draftId': collectionId }).select('_id destinationShopId');
-  if (managed) {
-    if (!publishOpen.has(String(managed._id))) {
+export async function assertSwagWorkflowAllowsPublish({ tenantId, userId, collectionId, shopId, workflowPublish, execution }) {
+  const managed = await McpSwagWorkflow.exists({ tenantId, 'conversation.draftId': collectionId });
+  const { workflowId, revision } = workflowPublish ?? {};
+  if (managed || revision !== undefined) {
+    const now = new Date();
+    // Only the card handler passes this reference. Verify its persisted lease and
+    // exact confirmation on every replica, including immediately before the write.
+    const allowed = managed && String(managed._id) === String(workflowId) && Number.isInteger(revision)
+      && (!execution || (execution.confirmationId && execution.idempotencyKey))
+      && await McpSwagWorkflow.exists({
+        _id: workflowId, tenantId, userId, __v: revision, status: 'active', collectionId,
+        destinationShopId: shopId,
+        'conversation.draftId': collectionId,
+        'conversation.expiresAt': { $gt: now },
+        'conversation.operation.action': execution ? 'confirmPublish' : 'reviewPublish',
+        'conversation.operation.retryAfter': { $gt: now },
+        ...(execution && {
+          'conversation.publishAttempt.collectionId': String(collectionId),
+          'conversation.publishAttempt.shopId': String(shopId),
+          'conversation.publishAttempt.confirmationId': execution.confirmationId,
+          'conversation.publishAttempt.idempotencyKey': execution.idempotencyKey,
+        }),
+      });
+    if (!allowed) {
       throw new ApiError(409, 'Use the active Swag Collection card for this draft.', 'WORKFLOW_STEP');
     }
-    if (shopId && managed.destinationShopId && String(managed.destinationShopId) !== String(shopId)) {
-      throw new ApiError(409, 'Publish this collection to the store chosen in the swag workflow.', 'WORKFLOW_STEP');
-    }
     return;
+  }
+  if (workflowId) {
+    if (await McpSwagWorkflow.exists({ _id: workflowId, tenantId, userId, status: 'active',
+      conversation: { $exists: false }, collectionId, destinationShopId: shopId })) return;
+    throw new ApiError(409, 'Confirm the store in the swag collection workflow before publishing.', 'WORKFLOW_STEP');
   }
   const row = await McpSwagWorkflow.findOne({ tenantId, userId, status: 'active', conversation: { $exists: false } });
   if (!row) return;
@@ -532,12 +545,7 @@ export async function assertSwagWorkflowAllowsPublish({ tenantId, userId, collec
   const ownsCollection = row.collectionId && String(row.collectionId) === String(collectionId);
   const ownsName = collection && normalize(row.name) === normalize(collection.name);
   if (!ownsCollection && !ownsName) return;
-  if (!publishOpen.has(String(row._id))) {
-    throw new ApiError(409, 'Confirm the store in the swag collection workflow before publishing.', 'WORKFLOW_STEP');
-  }
-  if (shopId && row.destinationShopId && String(row.destinationShopId) !== String(shopId)) {
-    throw new ApiError(409, 'Publish this collection to the store chosen in the swag workflow.', 'WORKFLOW_STEP');
-  }
+  throw new ApiError(409, 'Confirm the store in the swag collection workflow before publishing.', 'WORKFLOW_STEP');
 }
 
 async function publishWorkflow(row, actorUserId) {
@@ -545,31 +553,22 @@ async function publishWorkflow(row, actorUserId) {
     collectionId: String(row.collectionId),
     shopId: String(row.destinationShopId),
   };
-  openSwagWorkflowPublish(row._id);
-  try {
-    const preview = await prepareCollectionPublish({
-      tenantId: row.tenantId,
-      actorUserId,
-      input,
-    });
-    const published = await executeCollectionPublish({
-      tenantId: row.tenantId,
-      actorUserId,
-      input,
-      confirmationId: preview.confirmationId,
-      idempotencyKey: randomBytes(16).toString('hex'),
-    });
-    const collection = await loadCollection(row);
-    if (published.status !== 'ready' || published.shopId !== input.shopId || published.id !== input.collectionId ||
-        !collection?.productRefs?.length || !collection.productRefs.every(ref =>
-          published.visibleProducts.some(product => product.catalogProductId === String(ref.catalogProductId)))) {
-      throw new ApiError(409, 'ShelfMerch could not verify publication.', 'WORKFLOW_STEP');
-    }
-    row.status = 'published';
-    row.lastError = '';
-  } finally {
-    closeSwagWorkflowPublish(row._id);
+  const workflowPublish = { workflowId: row._id };
+  const actor = { tenantId: row.tenantId, actorUserId };
+  const preview = await prepareCollectionPublish({ ...actor, input, workflowPublish });
+  const published = await executeCollectionPublish({
+    ...actor, input, workflowPublish,
+    confirmationId: preview.confirmationId,
+    idempotencyKey: randomBytes(16).toString('hex'),
+  });
+  const collection = await loadCollection(row);
+  if (published.status !== 'ready' || published.shopId !== input.shopId || published.id !== input.collectionId ||
+      !collection?.productRefs?.length || !collection.productRefs.every(ref =>
+        published.visibleProducts.some(product => product.catalogProductId === String(ref.catalogProductId)))) {
+    throw new ApiError(409, 'ShelfMerch could not verify publication.', 'WORKFLOW_STEP');
   }
+  row.status = 'published';
+  row.lastError = '';
 }
 
 async function advance(row, actorUserId, input) {
@@ -1103,17 +1102,11 @@ async function runSwagCardAction(row, action, input) {
         throw new ApiError(409, 'The selected destination store changed. Choose the store again.', 'CONFIRMATION_STALE');
       }
       const manifestHash = computePublishManifestHash(draft, shop);
-      openSwagWorkflowPublish(row._id);
-      let preview;
-      try {
-        preview = await prepareCollectionPublish({
-          tenantId: row.tenantId,
-          actorUserId: row.userId,
-          input: { collectionId: String(draft._id), shopId: String(shop._id) },
-        });
-      } finally {
-        closeSwagWorkflowPublish(row._id);
-      }
+      const preview = await prepareCollectionPublish({
+        ...actor,
+        workflowPublish: { workflowId: row._id, revision: row.__v },
+        input: { collectionId: String(draft._id), shopId: String(shop._id) },
+      });
       const existing = row.conversation.publishAttempt;
       const reuseKey = existing && existing.collectionId === String(draft._id)
         && existing.shopId === String(shop._id) && existing.manifestHash === manifestHash
@@ -1174,18 +1167,13 @@ async function runSwagCardAction(row, action, input) {
       }
       attempt.status = 'publishing';
       attempt.updatedAt = new Date();
-      openSwagWorkflowPublish(row._id);
-      try {
-        await executeCollectionPublish({
-          tenantId: row.tenantId,
-          actorUserId: row.userId,
-          input: { collectionId: String(draft._id), shopId: String(shop._id) },
-          confirmationId: attempt.confirmationId,
-          idempotencyKey: attempt.idempotencyKey,
-        });
-      } finally {
-        closeSwagWorkflowPublish(row._id);
-      }
+      await executeCollectionPublish({
+        ...actor,
+        workflowPublish: { workflowId: row._id, revision: row.__v },
+        input: { collectionId: String(draft._id), shopId: String(shop._id) },
+        confirmationId: attempt.confirmationId,
+        idempotencyKey: attempt.idempotencyKey,
+      });
       const verified = await verifyCollectionPublished(row.tenantId, draft._id, shop._id);
       if (!verified.verified) {
         attempt.status = 'uncertain';

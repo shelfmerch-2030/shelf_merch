@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { appEnv } from '../../config/deployment.js';
 import { env } from '../../config/env.js';
 import { readTemporaryS3Upload, signTemporaryS3Upload, temporaryS3UploadOrigin } from '../../services/storage.service.js';
 import { ApiError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
@@ -21,7 +20,7 @@ export const beginPointsUploadSchema = z.object({
 export const finishPointsUploadSchema = z.object({ setupId, cardId: pointsCardId, uploadId: z.string().regex(/^[a-f0-9]{32}$/) }).strict();
 
 export function directPointsUploadOrigin() {
-  return appEnv() === 'staging' && env.MCP_S3_POINTS_IMPORT_ENABLED === 'true' ? temporaryS3UploadOrigin() : null;
+  return env.MCP_S3_POINTS_IMPORT_ENABLED === 'true' ? temporaryS3UploadOrigin() : null;
 }
 
 async function uploadActor(ctx) {

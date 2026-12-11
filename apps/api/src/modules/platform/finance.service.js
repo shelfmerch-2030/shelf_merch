@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { Wallet } from '../wallets/wallet.model.js';
 import { Tenant } from '../tenants/tenant.model.js';
 import { Entity } from '../entities/entity.model.js';
@@ -53,29 +54,90 @@ async function getWalletAnyTenant(walletId) {
 
 /** Approve → fund_in via ledger.service — the ONLY way PO money enters (§3.8). */
 export async function approveFunding({ walletId, amount, performedBy }) {
-  const wallet = await getWalletAnyTenant(walletId);
-  if (wallet.fundingDocument.approvalStatus !== 'pending') {
-    throw new ApiError(422, 'This wallet has no pending funding request', 'NOT_PENDING');
+  // Ensure ledger idempotency index exists outside any MongoDB transaction.
+  await ledger.ensureLedgerIndexes();
+
+  const explicitAmount = Number(amount);
+  const hasExplicitAmount = Number.isFinite(explicitAmount) && explicitAmount > 0;
+
+  let wallet;
+  let creditAmount;
+  let planned = [];
+  let isOnline = false;
+  let transaction;
+
+  // Run claim + fund_in credit + planned allocations in one atomic MongoDB transaction:
+  // a crash or failure between claim and credit aborts cleanly with zero partial state.
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      wallet = await Wallet.findOneAndUpdate(
+        {
+          _id: walletId,
+          'fundingDocument.approvalStatus': 'pending',
+          ...(hasExplicitAmount ? {} : { 'fundingDocument.requestedAmount': { $gt: 0 } }),
+        },
+        {
+          $set: {
+            'fundingDocument.approvalStatus': 'approved',
+            'fundingDocument.plannedAllocations': [],
+          },
+        },
+        { returnDocument: 'before', session },
+      ).setOptions({ skipTenantGuard: true });
+
+      if (!wallet) {
+        const existing = await Wallet.findById(walletId)
+          .session(session)
+          .setOptions({ skipTenantGuard: true });
+        if (!existing) throw new NotFoundError('Wallet not found');
+        if (existing.fundingDocument?.approvalStatus !== 'pending') {
+          throw new ApiError(422, 'This wallet has no pending funding request', 'NOT_PENDING');
+        }
+        throw new ApiError(422, 'Enter an amount greater than zero', 'INVALID_AMOUNT');
+      }
+
+      creditAmount = hasExplicitAmount ? explicitAmount : wallet.fundingDocument.requestedAmount;
+      planned = wallet.fundingDocument.plannedAllocations ?? [];
+      isOnline = wallet.fundingMethod === 'online';
+      const docLabel = isOnline
+        ? `Online Payment ${wallet.fundingDocument.docNumber || ''}`.trim()
+        : `Funding approved (${wallet.fundingDocument.docType || 'PO'} ${wallet.fundingDocument.docNumber || ''})`.trim();
+
+      const approvalKey = `finance_approval:${wallet._id}:${wallet.updatedAt ? new Date(wallet.updatedAt).getTime() : 0}:${wallet.fundingDocument?.docNumber || ''}:${creditAmount}`;
+
+      transaction = await ledger.createTransaction(
+        {
+          tenantId: wallet.tenantId,
+          walletId: wallet._id,
+          type: 'fund_in',
+          amount: creditAmount,
+          description: docLabel,
+          performedBy,
+          idempotencyKey: approvalKey,
+        },
+        session,
+      );
+
+      if (planned.length > 0) {
+        await ledger.allocateToEntities(
+          {
+            tenantId: wallet.tenantId,
+            walletId: wallet._id,
+            allocations: planned.map((row, idx) => ({
+              entityId: row.entityId,
+              amount: row.amount,
+              idempotencyKey: `${approvalKey}:alloc:${idx}:${row.entityId}`,
+            })),
+            performedBy,
+          },
+          session,
+        );
+      }
+    });
+  } finally {
+    await session.endSession();
   }
-
-  const creditAmount = amount > 0 ? amount : wallet.fundingDocument.requestedAmount;
-  if (!creditAmount || creditAmount <= 0) {
-    throw new ApiError(422, 'Enter an amount greater than zero', 'INVALID_AMOUNT');
-  }
-
-  const isOnline = wallet.fundingMethod === 'online';
-  const docLabel = isOnline
-    ? `Online Payment ${wallet.fundingDocument.docNumber || ''}`.trim()
-    : `Funding approved (${wallet.fundingDocument.docType || 'PO'} ${wallet.fundingDocument.docNumber || ''})`.trim();
-
-  const transaction = await ledger.createTransaction({
-    tenantId: wallet.tenantId,
-    walletId: wallet._id,
-    type: 'fund_in',
-    amount: creditAmount,
-    description: docLabel,
-    performedBy,
-  });
 
   if (isOnline) {
     const payment = await Payment.findOne({
@@ -92,29 +154,6 @@ export async function approveFunding({ walletId, amount, performedBy }) {
       await createInvoiceForPayment({ tenantId: wallet.tenantId, payment });
     }
   }
-
-  const planned = wallet.fundingDocument.plannedAllocations ?? [];
-  if (planned.length > 0) {
-    await ledger.allocateToEntities({
-      tenantId: wallet.tenantId,
-      walletId: wallet._id,
-      allocations: planned.map((row) => ({
-        entityId: row.entityId,
-        amount: row.amount,
-      })),
-      performedBy,
-    });
-  }
-
-  await Wallet.updateOne(
-    { _id: wallet._id },
-    {
-      $set: {
-        'fundingDocument.approvalStatus': 'approved',
-        'fundingDocument.plannedAllocations': [],
-      },
-    },
-  ).setOptions({ skipTenantGuard: true });
 
   const refreshed = await getWalletAnyTenant(walletId);
   try {

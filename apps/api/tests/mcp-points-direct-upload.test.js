@@ -141,18 +141,21 @@ it('rejects other users, tenants, missing scopes, replaced grants and expired gr
   expect(read).not.toHaveBeenCalled();
 });
 
-it('fails closed with no private bucket or outside staging and allows a safe retry after a storage failure', async () => {
+it('fails closed when disabled or with no private bucket and allows a safe retry after a storage failure', async () => {
   const scope = await fixture();
   const bytes = spreadsheet('csv');
   const finish = await prepare(scope, bytes);
   const read = vi.fn().mockRejectedValueOnce(new Error('request contained sensitive information')).mockResolvedValueOnce(bytes);
   env.APP_ENV = 'production';
+  env.MCP_S3_POINTS_IMPORT_ENABLED = 'false';
+  expect(directPointsUploadOrigin()).toBeNull();
   await expect(finishPointsUpload(scope.ctx, finish, read)).rejects.toMatchObject({ code: 'FORBIDDEN' });
-  env.APP_ENV = 'staging';
+  env.MCP_S3_POINTS_IMPORT_ENABLED = 'true';
   env.MCP_PRIVATE_S3_BUCKET = env.S3_BUCKET_NAME;
   expect(directPointsUploadOrigin()).toBeNull();
   await expect(finishPointsUpload(scope.ctx, finish, read)).rejects.toMatchObject({ code: 'FORBIDDEN' });
   env.MCP_PRIVATE_S3_BUCKET = configuration.MCP_PRIVATE_S3_BUCKET;
+  expect(directPointsUploadOrigin()).toBe(`https://${configuration.MCP_PRIVATE_S3_BUCKET}.s3.${configuration.MCP_PRIVATE_S3_REGION}.amazonaws.com`);
   await expect(finishPointsUpload(scope.ctx, finish, read)).rejects.toMatchObject({ code: 'STORAGE_READ_FAILED',
     message: 'ShelfMerch could not read the uploaded spreadsheet. Try verifying again.' });
   expect((await McpPointsSetup.findOne(scope.filter)).employeeReview).toBeNull();

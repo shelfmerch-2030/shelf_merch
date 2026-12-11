@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
 import { env, emailConfigured } from '../config/env.js';
+import { appEnv, emailDeliveryMode, isEmailAllowlisted } from '../config/deployment.js';
 import { logger } from '../config/logger.js';
 import { ApiError } from '../utils/errors.js';
 import {
@@ -26,18 +27,67 @@ import {
 } from './email-templates/verification.template.js';
 
 let transporter;
+let captureTransporter;
+
+export function resetEmailTransporters() {
+  transporter = undefined;
+  captureTransporter = undefined;
+}
+
+function hasLiveSmtp() {
+  return Boolean(env.EMAIL_USER && env.EMAIL_PASSWORD);
+}
+
+function captureSmtpHost() {
+  return String(env.EMAIL_CAPTURE_HOST || env.EMAIL_HOST || '').trim();
+}
 
 function getTransporter() {
   if (!transporter) {
-    transporter = nodemailer.createTransport({
-      service: env.EMAIL_SERVICE,
-      auth: {
-        user: env.EMAIL_USER,
-        pass: env.EMAIL_PASSWORD.replace(/\s/g, ''),
-      },
-    });
+    if (env.EMAIL_HOST && !env.EMAIL_SERVICE) {
+      transporter = nodemailer.createTransport({
+        host: env.EMAIL_HOST,
+        port: env.EMAIL_PORT,
+        secure: env.EMAIL_SECURE === 'true',
+        auth: hasLiveSmtp()
+          ? { user: env.EMAIL_USER, pass: env.EMAIL_PASSWORD.replace(/\s/g, '') }
+          : undefined,
+      });
+    } else {
+      transporter = nodemailer.createTransport({
+        service: env.EMAIL_SERVICE,
+        auth: {
+          user: env.EMAIL_USER,
+          pass: env.EMAIL_PASSWORD.replace(/\s/g, ''),
+        },
+      });
+    }
   }
   return transporter;
+}
+
+function getCaptureTransporter() {
+  if (!captureTransporter) {
+    const host = captureSmtpHost();
+    const port = env.EMAIL_CAPTURE_HOST ? env.EMAIL_CAPTURE_PORT : env.EMAIL_PORT;
+    captureTransporter = nodemailer.createTransport({
+      host,
+      port,
+      secure: false,
+      ignoreTLS: true,
+    });
+  }
+  return captureTransporter;
+}
+
+function parseRecipients(to) {
+  if (Array.isArray(to)) {
+    return to.flatMap((entry) => parseRecipients(entry));
+  }
+  return String(to || '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
 }
 
 export function appUrl(path = '') {
@@ -86,12 +136,15 @@ function brandCidAttachments(html) {
  * Falls back to structured logging when credentials are not set (tests/dev).
  */
 export async function sendEmail({ to, subject, text, html, attachments }) {
-  if (!emailConfigured()) {
+  const mode = emailDeliveryMode();
+  const currentEnv = appEnv();
+
+  if (mode === 'stub' || !emailConfigured()) {
     logger.info({ to, subject, text }, 'EMAIL (stub — set EMAIL_USER + EMAIL_PASSWORD)');
     return { success: true, provider: 'stub' };
   }
 
-  const from = formatFromAddress(env.EMAIL_FROM || env.EMAIL_USER);
+  const from = formatFromAddress(env.EMAIL_FROM || env.EMAIL_USER || 'noreply@shelfmerch.local');
   // Real attachments (PDFs, etc.) always pass through. Brand CID images only in local/dev.
   const normalized = Array.isArray(attachments)
     ? attachments
@@ -99,6 +152,85 @@ export async function sendEmail({ to, subject, text, html, attachments }) {
       ? [attachments]
       : [];
   const merged = [...normalized, ...brandCidAttachments(html)];
+
+  // Staging (or explicit capture mode) must never send real emails to unapproved recipients.
+  if (currentEnv === 'staging' || mode === 'capture') {
+    const recipients = parseRecipients(to);
+    const approved = recipients.filter((recipient) => isEmailAllowlisted(recipient));
+    const unapproved = recipients.filter((recipient) => !isEmailAllowlisted(recipient));
+    const captureHost = captureSmtpHost();
+    let liveResult = null;
+    let captureResult = null;
+
+    if (approved.length && hasLiveSmtp()) {
+      const info = await getTransporter().sendMail({
+        from,
+        to: approved.join(', '),
+        subject,
+        text,
+        html,
+        attachments: merged.length ? merged : undefined,
+        headers: { 'X-ShelfMerch-Env': currentEnv },
+      });
+      liveResult = info;
+      logger.info(
+        { to: approved, subject, messageId: info.messageId, env: currentEnv },
+        'Email sent to allowlisted test recipient',
+      );
+    }
+
+    const toCapture = approved.length && !hasLiveSmtp() ? recipients : unapproved;
+    if (toCapture.length) {
+      if (captureHost) {
+        const info = await getCaptureTransporter().sendMail({
+          from,
+          to: toCapture.join(', '),
+          subject,
+          text,
+          html,
+          attachments: merged.length ? merged : undefined,
+          headers: {
+            'X-ShelfMerch-Env': currentEnv,
+            'X-ShelfMerch-Captured': 'true',
+          },
+        });
+        captureResult = info;
+        logger.info(
+          { to: toCapture, subject, messageId: info.messageId, captureHost, env: currentEnv },
+          'Email routed to capture-only SMTP',
+        );
+      } else {
+        logger.warn(
+          { to: toCapture, subject, env: currentEnv },
+          'EMAIL blocked in non-production (recipient not in EMAIL_TEST_ALLOWLIST and no capture SMTP configured)',
+        );
+      }
+    }
+
+    if (liveResult) {
+      return {
+        success: true,
+        provider: 'smtp',
+        messageId: liveResult.messageId,
+        capturedRecipients: toCapture,
+      };
+    }
+    if (captureResult) {
+      return {
+        success: true,
+        provider: 'capture_smtp',
+        messageId: captureResult.messageId,
+        capturedRecipients: toCapture,
+      };
+    }
+    return {
+      success: true,
+      provider: 'captured',
+      blocked: true,
+      capturedRecipients: toCapture,
+    };
+  }
+
   const info = await getTransporter().sendMail({
     from,
     to,

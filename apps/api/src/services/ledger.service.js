@@ -213,58 +213,58 @@ function sameAllocation(existing, { walletId, entityId, amount }) {
 }
 
 /** Allocate budget to multiple entities atomically (§7.4 /allocate). */
-export async function allocateToEntities({ tenantId, walletId, allocations, performedBy }) {
-  const session = await mongoose.startSession();
-  try {
-    let txns;
-    await session.withTransaction(async () => {
-      await requireWalletForFinancialWrite({ tenantId, walletId, session });
-      txns = [];
-      for (const { entityId, amount, idempotencyKey = null } of allocations) {
-        const entity = await Entity.findOne({ _id: entityId, tenantId }).session(session);
-        if (!entity) throw new NotFoundError(`Entity ${entityId} not found`);
-        if (String(entity.walletId) !== String(walletId)) {
-          throw new ApiError(422, 'Department is not linked to this wallet', 'ENTITY_WALLET_MISMATCH');
-        }
-        if (idempotencyKey) {
-          const existing = await WalletTransaction.findOne({ tenantId, idempotencyKey }).session(session);
-          if (existing) {
-            if (!sameAllocation(existing, { walletId, entityId, amount })) {
-              throw new ApiError(409, 'This allocation key was used for a different movement', 'ALLOCATION_KEY_CONFLICT');
-            }
-            txns.push(existing);
-            continue;
-          }
-        }
-        if (amount < 0) {
-          const remaining = Number(entity.allocatedAmount || 0) - Number(entity.spentAmount || 0);
-          if (Math.abs(amount) > remaining) {
-            throw new ApiError(422, 'Cannot withdraw budget that has already been spent', 'ALLOCATION_EXCEEDS_UNSPENT');
-          }
-        }
-        const txn = await createTransaction(
-          {
-            tenantId,
-            walletId,
-            type: 'allocation_to_entity',
-            amount,
-            relatedEntityId: entity._id,
-            description:
-              amount >= 0
-                ? `Budget allocation to ${entity.name}`
-                : `Budget returned from ${entity.name}`,
-            performedBy,
-            idempotencyKey,
-          },
-          session,
-        );
-        txns.push(txn);
-      }
-    });
-    return txns;
-  } finally {
-    await session.endSession();
+export async function allocateToEntities(
+  { tenantId, walletId, allocations, performedBy },
+  session = null,
+) {
+  if (allocations.some((row) => row?.idempotencyKey)) {
+    await ensureLedgerIndexes();
   }
+  return withSession(session, async (s) => {
+    await requireWalletForFinancialWrite({ tenantId, walletId, session: s });
+    const txns = [];
+    for (const { entityId, amount, idempotencyKey = null } of allocations) {
+      const entity = await Entity.findOne({ _id: entityId, tenantId }).session(s);
+      if (!entity) throw new NotFoundError(`Entity ${entityId} not found`);
+      if (String(entity.walletId) !== String(walletId)) {
+        throw new ApiError(422, 'Department is not linked to this wallet', 'ENTITY_WALLET_MISMATCH');
+      }
+      if (idempotencyKey) {
+        const existing = await WalletTransaction.findOne({ tenantId, idempotencyKey }).session(s);
+        if (existing) {
+          if (!sameAllocation(existing, { walletId, entityId, amount })) {
+            throw new ApiError(409, 'This allocation key was used for a different movement', 'ALLOCATION_KEY_CONFLICT');
+          }
+          txns.push(existing);
+          continue;
+        }
+      }
+      if (amount < 0) {
+        const remaining = Number(entity.allocatedAmount || 0) - Number(entity.spentAmount || 0);
+        if (Math.abs(amount) > remaining) {
+          throw new ApiError(422, 'Cannot withdraw budget that has already been spent', 'ALLOCATION_EXCEEDS_UNSPENT');
+        }
+      }
+      const txn = await createTransaction(
+        {
+          tenantId,
+          walletId,
+          type: 'allocation_to_entity',
+          amount,
+          relatedEntityId: entity._id,
+          description:
+            amount >= 0
+              ? `Budget allocation to ${entity.name}`
+              : `Budget returned from ${entity.name}`,
+          performedBy,
+          idempotencyKey,
+        },
+        s,
+      );
+      txns.push(txn);
+    }
+    return txns;
+  });
 }
 
 /** Transfer cash between two wallets of the same tenant atomically. */

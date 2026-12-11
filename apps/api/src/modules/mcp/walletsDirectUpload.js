@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
-import { appEnv } from '../../config/deployment.js';
 import { ApiError, ForbiddenError } from '../../utils/errors.js';
 import { readTemporaryS3Upload, signTemporaryS3Upload, temporaryS3UploadOrigin } from '../../services/storage.service.js';
 import { employeeReaderFromContext } from './employeesRead.js';
@@ -19,7 +18,7 @@ export const beginDirectPdfSchema = z.object({
 export const finishDirectPdfSchema = z.object({ ticketId, uploadId: ticketId }).strict();
 
 export function directPdfOrigin() {
-  return appEnv() === 'staging' && env.MCP_S3_PDF_UPLOAD_ENABLED === 'true' ? temporaryS3UploadOrigin() : null;
+  return env.MCP_S3_PDF_UPLOAD_ENABLED === 'true' ? temporaryS3UploadOrigin() : null;
 }
 
 async function ownedTicket(ctx, id) {

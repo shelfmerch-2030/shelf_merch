@@ -1,5 +1,6 @@
 import { Worker } from 'bullmq';
 import { getRedis } from '../config/redis.js';
+import { bullmqPrefix, webhookWorkerHeartbeatKey } from '../config/deployment.js';
 import { logger } from '../config/logger.js';
 import {
   CATALOG_SWEEP_EVERY_MS,
@@ -24,7 +25,7 @@ export async function processWebhookJob(job) {
 }
 
 /** Redis key refreshed while any webhook worker runs; /health reports it (services/opsWatch.service.js). */
-export const WEBHOOK_WORKER_HEARTBEAT_KEY = 'heartbeat:webhook-worker';
+export const WEBHOOK_WORKER_HEARTBEAT_KEY = webhookWorkerHeartbeatKey();
 const HEARTBEAT_EVERY_MS = 30_000;
 const HEARTBEAT_TTL_SEC = 90;
 
@@ -36,6 +37,7 @@ const HEARTBEAT_TTL_SEC = 90;
 export function startWebhookDeliveryWorker({ label = 'worker' } = {}) {
   const worker = new Worker(WEBHOOK_QUEUE, processWebhookJob, {
     connection: getRedis(),
+    prefix: bullmqPrefix(),
     // Deliveries are I/O-bound (10s timeout each); a slow client must not stall others.
     concurrency: 10,
   });
@@ -44,7 +46,7 @@ export function startWebhookDeliveryWorker({ label = 'worker' } = {}) {
 
   const beat = () =>
     getRedis()
-      .set(WEBHOOK_WORKER_HEARTBEAT_KEY, JSON.stringify({ at: new Date().toISOString(), pid: process.pid, label }), 'EX', HEARTBEAT_TTL_SEC)
+      .set(webhookWorkerHeartbeatKey(), JSON.stringify({ at: new Date().toISOString(), pid: process.pid, label }), 'EX', HEARTBEAT_TTL_SEC)
       .catch(() => {});
   void beat();
   const heartbeat = setInterval(beat, HEARTBEAT_EVERY_MS);

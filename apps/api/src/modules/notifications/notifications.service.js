@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Notification } from './notification.model.js';
 import { getNotificationQueue } from '../../jobs/queues.js';
 import { ensureRedisReady } from '../../config/redis.js';
@@ -19,6 +20,20 @@ import {
 
 /** Invite types are email-only — SMS must not fire (MSG91 OTP template is not transactional). */
 const EMAIL_ONLY_NOTIFICATION_TYPES = new Set(['redemption_invite', 'surprise_gift']);
+
+const DEFINITE_PRE_ENQUEUE_ERROR_RE =
+  /connection is closed|econnrefused|readonly|oom command not allowed|loading|noauth|wrongpass|not ready/i;
+
+function isDefinitePreEnqueueError(err) {
+  const msg = String(err?.message || err || '');
+  return DEFINITE_PRE_ENQUEUE_ERROR_RE.test(msg);
+}
+
+function scheduleInlineDelivery(deliver) {
+  if (env.NODE_ENV === 'test') return deliver();
+  setImmediate(deliver);
+  return undefined;
+}
 
 export async function deliverNotification({
   type,
@@ -116,18 +131,60 @@ export async function notify(payload, { durableInvitation = false } = {}) {
       logger.error({ err }, 'Direct notification delivery failed'),
     );
 
+  // Check Redis readiness BEFORE enqueueing so we know whether to queue or deliver inline.
+  const redisReady = await ensureRedisReady().catch(() => false);
+  if (!redisReady) {
+    await scheduleInlineDelivery(deliver);
+    return;
+  }
+
+  const jobId =
+    typeof payload.dedupeKey === 'string' && payload.dedupeKey.trim()
+      ? `notif-${payload.dedupeKey.trim().replace(/[:\s]+/g, '-')}`
+      : `notif-${crypto.randomUUID()}`;
+  const queue = getNotificationQueue();
+
   try {
-    if (!(await ensureRedisReady())) throw new Error('Redis not ready');
-    await getNotificationQueue().add(payload.type, deliveryPayload, {
+    await queue.add(payload.type, deliveryPayload, {
+      jobId,
+      attempts: 1,
       removeOnComplete: 100,
       removeOnFail: 50,
     });
-  } catch {
-    if (env.NODE_ENV === 'test') {
-      await deliver();
+  } catch (err) {
+    // Verify whether Redis actually persisted the job before deciding to fall back:
+    // - Confirmed absent (getJob === null) or definite pre-enqueue rejection → inline fallback (no silent loss).
+    // - Confirmed present or genuinely uncertain mid-write failure → skip inline fallback (no duplicate send).
+    let jobConfirmedMissing = false;
+    if (typeof queue.getJob === 'function') {
+      try {
+        const existing = await queue.getJob(jobId);
+        if (existing) {
+          logger.warn(
+            { err: err?.message, type: payload.type, jobId },
+            'Notification queue enqueue errored after job was persisted; skipping inline fallback',
+          );
+          return;
+        }
+        jobConfirmedMissing = true;
+      } catch {
+        jobConfirmedMissing = false;
+      }
+    }
+
+    if (jobConfirmedMissing || isDefinitePreEnqueueError(err)) {
+      logger.warn(
+        { err: err?.message, type: payload.type, jobId },
+        'Notification queue rejected job before persistence; falling back to inline delivery',
+      );
+      await scheduleInlineDelivery(deliver);
       return;
     }
-    setImmediate(deliver);
+
+    logger.error(
+      { err: err?.message, type: payload.type, jobId, deliveryUncertain: true },
+      'Notification queue enqueue failed with uncertain persistence; skipping inline fallback to prevent duplicate delivery',
+    );
   }
 }
 
@@ -149,9 +206,13 @@ export async function notifyPlatformAdmins({ type = 'ops_alert', title, body = '
     const userIds = [...new Set(assignments.map((a) => String(a.userId)))];
     if (!userIds.length) return { notified: 0 };
     const users = await User.find({ _id: { $in: userIds }, status: 'active' }).select('_id email').lean();
+    const seenEmails = new Set();
     for (const u of users) {
-      // sendEmail: false → in-app notification only.
-      await notify({ tenantId: null, userId: u._id, email: sendEmail ? u.email || undefined : undefined, type, title, body, link });
+      const normalizedEmail = typeof u.email === 'string' ? u.email.trim().toLowerCase() : '';
+      const shouldEmail = Boolean(sendEmail && normalizedEmail && !seenEmails.has(normalizedEmail));
+      if (shouldEmail) seenEmails.add(normalizedEmail);
+      // sendEmail: false (or duplicate admin email) → in-app notification only.
+      await notify({ tenantId: null, userId: u._id, email: shouldEmail ? u.email : undefined, type, title, body, link });
     }
     return { notified: users.length };
   } catch (err) {

@@ -5,14 +5,16 @@ import { Category } from '../src/modules/catalog/category.model.js';
 import { Collection } from '../src/modules/collections/collection.model.js';
 import { Shop } from '../src/modules/shops/shop.model.js';
 import * as swagRenderer from '../src/modules/copilot/swagRenderer.service.js';
+import { AuditLog } from '../src/modules/auditLogs/auditLog.model.js';
 import { McpSwagWorkflow } from '../src/modules/mcp/mcpSwagWorkflow.model.js';
+import { McpWriteConfirmation } from '../src/modules/mcp/mcpWriteConfirmation.model.js';
 import { uploadResourceDomains } from '../src/modules/mcp/chatFileUploadApp.js';
 import { registerSwagConversationTools } from '../src/modules/mcp/swagConversationTools.js';
 import {
   PREVIOUS_SWAG_PUBLISH_REVIEW_URI, SWAG_PUBLISHED_URI, SWAG_PUBLISH_CONFIRM_URI,
   SWAG_PUBLISH_REVIEW_URI, SWAG_STORE_URI,
 } from '../src/modules/mcp/swagPhase4App.js';
-import { prepareCollectionPublish } from '../src/modules/mcp/shopsCollectionWrite.js';
+import { executeCollectionPublish, prepareCollectionPublish } from '../src/modules/mcp/shopsCollectionWrite.js';
 import {
   openSwagConversationCard, readSwagConversation, resumeSwagConversation,
   submitSwagConversationAction, uploadSwagConversationArtwork,
@@ -301,6 +303,70 @@ describe('conversational swag Phase 4 store selection, review, publish, and resu
     expect(recovered.nextCard.step).toBe('published');
     expect(recovered.result.verified).toBe(true);
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(1);
+  });
+
+  it('isolates the active publish operation from other admins, direct calls, and repeated card requests', async () => {
+    const { reviewed, collectionId } = await reviewedDraft('Concurrent Publication');
+    const input = { collectionId, shopId: String(shop._id) };
+    const storeCard = (await tool(STORE, nextArgs(reviewed)))._meta.swag;
+    const selected = await action(storeCard, 'selectStore', input);
+    const reviewCard = (await tool(PUBLISH_REVIEW, nextArgs(selected)))._meta.swag;
+    const prepared = await action(reviewCard, 'reviewPublish', input);
+    const confirmCard = (await tool(PUBLISH_CONFIRM, nextArgs(prepared)))._meta.swag;
+    const filter = { tenantId: tenant._id, 'conversation.draftId': collectionId };
+    const workflow = await McpSwagWorkflow.findOne(filter).lean();
+    const { confirmationId, idempotencyKey } = workflow.conversation.publishAttempt;
+    const otherAdmin = await makeUser(tenant, 'company_admin', 'tenant');
+    const otherCtx = caller(tenant._id, otherAdmin.user._id);
+    const direct = { tenantId: tenant._id, actorUserId: user.user._id, input, confirmationId, idempotencyKey };
+
+    // Hold the legitimate request after its workflow lease is saved but before
+    // the underlying confirmation is consumed. Competing calls see the same DB state.
+    let reachedConsume;
+    const consuming = new Promise(resolve => { reachedConsume = resolve; });
+    let releaseConsume;
+    const released = new Promise(resolve => { releaseConsume = resolve; });
+    const updateConfirmation = McpWriteConfirmation.findOneAndUpdate.bind(McpWriteConfirmation);
+    const spy = vi.spyOn(McpWriteConfirmation, 'findOneAndUpdate').mockImplementation(async (...args) => {
+      if (args[0].confirmationId === confirmationId && args[1].$set?.status === 'consumed') {
+        reachedConsume();
+        await released;
+      }
+      return updateConfirmation(...args);
+    });
+    const confirmed = action(confirmCard, 'confirmPublish', input);
+    try {
+      await Promise.race([consuming, confirmed]);
+      const claimed = await McpSwagWorkflow.findOne(filter).lean();
+      expect(claimed.conversation.operation.action).toBe('confirmPublish');
+      const workflowPublish = { workflowId: claimed._id, revision: claimed.__v };
+
+      await expect(prepareCollectionPublish({ ...direct, actorUserId: otherAdmin.user._id }))
+        .rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
+      await expect(executeCollectionPublish(direct)).rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
+      await expect(executeCollectionPublish({ ...direct, workflowPublish, actorUserId: otherAdmin.user._id }))
+        .rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
+      await expect(executeCollectionPublish({ ...direct, workflowPublish, idempotencyKey: 'unrelated-publish-key' }))
+        .rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
+      await expect(executeCollectionPublish({ ...direct, workflowPublish, confirmationId: 'unrelated-confirmation-id' }))
+        .rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
+      await expect(executeCollectionPublish({ ...direct, workflowPublish: { ...workflowPublish, workflowId: shop._id } }))
+        .rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
+      await expect(executeCollectionPublish({ ...direct, workflowPublish: { ...workflowPublish, revision: workflow.__v } }))
+        .rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
+      await expect(action(confirmCard, 'confirmPublish', input)).rejects.toMatchObject({ code: 'CARD_BUSY' });
+      await expect(submitSwagConversationAction(otherCtx, submission(confirmCard, 'confirmPublish', input)))
+        .rejects.toMatchObject({ code: 'WORKFLOW_UNAVAILABLE' });
+      expect((await McpWriteConfirmation.findOne({ tenantId: tenant._id, confirmationId })).status).toBe('pending');
+      expect((await Collection.findOne({ _id: collectionId, tenantId: tenant._id }).select('status'))?.status)
+        .toBe('draft');
+    } finally {
+      releaseConsume();
+      await confirmed.finally(() => spy.mockRestore());
+    }
+    expect((await confirmed).result.verified).toBe(true);
+    expect(await AuditLog.countDocuments({ tenantId: tenant._id, action: 'collection.publish' })).toBe(1);
+    await expect(executeCollectionPublish(direct)).rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
   });
 
   it('resumes an expired workflow by unambiguous name and handles ambiguous lookups safely', async () => {

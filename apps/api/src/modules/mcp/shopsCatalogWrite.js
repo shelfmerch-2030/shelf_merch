@@ -6,11 +6,12 @@ import { Collection } from '../collections/collection.model.js';
 import { collectionsForShopFilter } from '../collections/collectionQueries.js';
 import { Shop } from '../shops/shop.model.js';
 import { listingKey } from '../shops/listingKeys.js';
-import { filterValidListingKeys, syncActiveListingKeys } from '../shops/shopCatalogSync.js';
+import { filterValidListingKeys, replaceReviewedListingKeys } from '../shops/shopCatalogSync.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { executeMcpWrite, prepareMcpWrite } from './mcpWriteSafety.js';
 
 const WRITE_ROLES = new Set(rolesForTenantArea('shops', 'write'));
+const STALE_PREVIEW_MESSAGE = 'The store changed since your preview. Review the updated selection and confirm again.';
 
 const listingKeysSchema = z.array(z.string().trim().min(1).max(80)).max(500);
 
@@ -148,6 +149,7 @@ function describeListing(listings, key) {
 function shopVersion(shop) {
   return {
     shopId: String(shop._id),
+    version: shop.__v ?? null,
     status: shop.status,
     activeListingKeys: (shop.activeListingKeys || []).map(String),
     featuredListingKeys: (shop.featuredListingKeys || []).map(String),
@@ -167,31 +169,18 @@ function safeResult(shop) {
   };
 }
 
-async function applyVisibility(actor, requested) {
-  const shop = await loadShop(actor.tenant._id, requested.shopId);
+async function applyVisibility(actor, requested, revision) {
   assertFeaturedSubset(requested.activeListingKeys, requested.featuredListingKeys);
-  await assertEligible(shop._id, actor.tenant._id, requested.activeListingKeys);
-  shop.featuredListingKeys = requested.featuredListingKeys;
-  try {
-    await syncActiveListingKeys(shop, actor.tenant._id, requested.activeListingKeys);
-  } catch (error) {
-    if (error?.name === 'VersionError') {
-      throw new ApiError(409, 'This preview is out of date', 'CONFIRMATION_STALE');
-    }
-    throw error;
-  }
-  const active = (shop.activeListingKeys || []).map(String);
-  const featured = (shop.featuredListingKeys || []).map(String);
-  if (!sameList(active, requested.activeListingKeys) || !sameList(featured, requested.featuredListingKeys)) {
-    throw new ApiError(409, 'The store listings changed before they could be saved', 'CONFIRMATION_STALE');
-  }
+  await assertEligible(revision.shopId, actor.tenant._id, requested.activeListingKeys);
+  const shop = await replaceReviewedListingKeys(actor.tenant._id, revision, requested);
+  if (!shop) throw new ApiError(409, STALE_PREVIEW_MESSAGE, 'CONFIRMATION_STALE');
   await writeAudit({
     tenantId: actor.tenant._id,
     req: { tenantId: actor.tenant._id, user: { userId: actor.user.userId, role: actor.user.role } },
     action: 'shop.catalog_visibility',
     entityType: 'Shop',
     entityId: shop._id,
-    after: { activeCount: active.length, featuredCount: featured.length },
+    after: { activeCount: shop.activeListingKeys.length, featuredCount: shop.featuredListingKeys.length },
   });
   return safeResult(shop);
 }
@@ -212,7 +201,7 @@ export async function prepareShopCatalogUpdate({ tenantId, actorUserId, input, n
       planned.listings = await assertEligible(planned.shop._id, tenantId, requested.activeListingKeys);
     },
     validate: async () => requested,
-    resourceState: async () => shopVersion(await loadShop(tenantId, requested.shopId)),
+    resourceState: async () => shopVersion(planned.shop),
     summary: async () => ({
       action: 'preview',
       shopId: requested.shopId,
@@ -246,6 +235,7 @@ export async function executeShopCatalogUpdate({
   now,
 }) {
   const requested = parseCatalog(input);
+  let reviewedRevision;
   return executeMcpWrite({
     tenantId,
     actorUserId,
@@ -261,7 +251,8 @@ export async function executeShopCatalogUpdate({
       await assertEligible(shop._id, tenantId, requested.activeListingKeys);
     },
     validate: async () => requested,
-    resourceState: async () => shopVersion(await loadShop(tenantId, requested.shopId)),
+    // Use the same snapshot for the confirmation hash and the conditional write.
+    resourceState: async () => (reviewedRevision ??= shopVersion(await loadShop(tenantId, requested.shopId))),
     reconcile: async () => {
       const shop = await Shop.findOne({ _id: requested.shopId, tenantId });
       if (!shop) return { outcome: 'uncertain' };
@@ -274,7 +265,7 @@ export async function executeShopCatalogUpdate({
       }
       return { outcome: 'absent' };
     },
-    execute: async (actor) => applyVisibility(actor, requested),
+    execute: async (actor) => applyVisibility(actor, requested, reviewedRevision),
   });
 }
 
@@ -330,7 +321,7 @@ const WRITE_ERRORS = {
   VALIDATION: 'Store listing details are not valid.',
   LISTING_KEY_INVALID: 'A listing key is not available on this store.',
   FEATURED_NOT_ACTIVE: 'Featured products must also be shown on the store.',
-  CONFIRMATION_STALE: 'This preview is out of date. Prepare the change again.',
+  CONFIRMATION_STALE: STALE_PREVIEW_MESSAGE,
   CONFIRMATION_EXPIRED: 'This confirmation has expired. Prepare the change again.',
   CONFIRMATION_REUSED: 'This confirmation was already used.',
   CONFIRMATION_INVALID: 'This confirmation is not valid.',

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import mongoose from 'mongoose';
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import request from 'supertest';
 import { connectTestDb, clearTestDb, disconnectTestDb } from './setup.js';
 import { createApp } from '../src/app.js';
@@ -8,6 +8,7 @@ import { Shop } from '../src/modules/shops/shop.model.js';
 import { Collection } from '../src/modules/collections/collection.model.js';
 import { CatalogProduct } from '../src/modules/catalog/catalogProduct.model.js';
 import { AuditLog } from '../src/modules/auditLogs/auditLog.model.js';
+import { McpWriteConfirmation } from '../src/modules/mcp/mcpWriteConfirmation.model.js';
 import { OauthGrantBinding } from '../src/modules/oauth/oauthGrantBinding.model.js';
 import { LOCAL_OAUTH_CLIENT_ID, LOCAL_OAUTH_REDIRECT_URI, mcpResourceUrl } from '../src/modules/oauth/oauth.config.js';
 import { listingKey } from '../src/modules/shops/listingKeys.js';
@@ -210,6 +211,7 @@ describe('store catalog visibility', () => {
     expect(updated.activeListingKeys).toEqual([capKey]);
     expect(updated.featuredListingKeys).toEqual([capKey]);
     const saved = await Shop.findOne({ _id: shop._id, tenantId: tenant._id });
+    expect(saved.selectedCatalogProductIds.map(String)).toEqual([capKey.split(':')[1]]);
     const stamp = saved.updatedAt.toISOString();
     const replay = await executeShopCatalogUpdate({
       tenantId: tenant._id,
@@ -221,6 +223,7 @@ describe('store catalog visibility', () => {
     expect(replay.activeListingKeys).toEqual([capKey]);
     const again = await Shop.findOne({ _id: shop._id, tenantId: tenant._id });
     expect(again.updatedAt.toISOString()).toBe(stamp);
+    expect(again.__v).toBe(saved.__v);
     expect((await Collection.findOne({ tenantId: tenant._id })).status).toBe('ready');
     const audits = JSON.stringify(await AuditLog.find({ tenantId: tenant._id }).lean());
     expect(audits).toContain('shop.catalog_visibility');
@@ -241,7 +244,7 @@ describe('store catalog visibility', () => {
     })).rejects.toMatchObject({ code: 'FEATURED_NOT_ACTIVE' });
   });
 
-  it('rejects other roles, other tenants, stale membership, and concurrent overwrites', async () => {
+  it('rejects other roles, other tenants, and stale store reviews', async () => {
     const manager = await makeUser(tenant, 'entity_manager', 'entity', { assignedEntityIds: [] });
     await expect(prepareShopCatalogUpdate({
       tenantId: tenant._id,
@@ -292,38 +295,82 @@ describe('store catalog visibility', () => {
       confirmationId: owned.confirmationId,
       idempotencyKey: 'cross-catalog',
     })).rejects.toMatchObject({ code: 'CONFIRMATION_INVALID' });
+  });
 
-    const first = await prepareShopCatalogUpdate({
-      tenantId: tenant._id,
-      actorUserId: admin.user._id,
-      input: input([teeKey], [teeKey]),
+  it('rejects a stale preview even when a confirmed write keeps the same listings', async () => {
+    const args = { tenantId: tenant._id, actorUserId: admin.user._id, input: input([teeKey, capKey], [teeKey]) };
+    const first = await prepareShopCatalogUpdate(args);
+    const second = await prepareShopCatalogUpdate(args);
+    vi.spyOn(mongoose, 'now').mockReturnValue(shop.updatedAt);
+    try {
+      await executeShopCatalogUpdate({ ...args, confirmationId: first.confirmationId, idempotencyKey: 'no-op-first' });
+      await expect(executeShopCatalogUpdate({
+        ...args, confirmationId: second.confirmationId, idempotencyKey: 'no-op-second',
+      })).rejects.toMatchObject({ code: 'CONFIRMATION_STALE' });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('applies a confirmed update to a legacy store without listing arrays or a version', async () => {
+    await Shop.collection.updateOne({ _id: shop._id, tenantId: tenant._id }, {
+      $unset: { activeListingKeys: '', featuredListingKeys: '', __v: '' },
     });
-    const second = await prepareShopCatalogUpdate({
-      tenantId: tenant._id,
-      actorUserId: admin.user._id,
-      input: input([capKey], [capKey]),
+    const args = { tenantId: tenant._id, actorUserId: admin.user._id, input: input([capKey], [capKey]) };
+    const preview = await prepareShopCatalogUpdate(args);
+    await expect(executeShopCatalogUpdate({
+      ...args, confirmationId: preview.confirmationId, idempotencyKey: 'legacy-catalog',
+    })).resolves.toMatchObject({ activeListingKeys: [capKey], featuredListingKeys: [capKey] });
+  });
+
+  it('allows only one write after two requests consume separate confirmations for the same revision', async () => {
+    const actor = { tenantId: tenant._id, actorUserId: admin.user._id };
+    const first = await prepareShopCatalogUpdate({ ...actor, input: input([teeKey], [teeKey]) });
+    const second = await prepareShopCatalogUpdate({ ...actor, input: input([capKey], [capKey]) });
+    const firstArgs = { ...actor, input: input([teeKey], [teeKey]), confirmationId: first.confirmationId, idempotencyKey: 'race-tee' };
+    const secondArgs = { ...actor, input: input([capKey], [capKey]), confirmationId: second.confirmationId, idempotencyKey: 'race-cap' };
+
+    // Both confirmations must be consumed before the first write. Then let the
+    // second execution proceed after that write, when a fresh read would hide the race.
+    let releaseFirst;
+    const secondConsumed = new Promise((resolve) => { releaseFirst = resolve; });
+    let releaseSecond;
+    const firstFinished = new Promise((resolve) => { releaseSecond = resolve; });
+    const consume = McpWriteConfirmation.findOneAndUpdate.bind(McpWriteConfirmation);
+    const consumedIds = [];
+    const spy = vi.spyOn(McpWriteConfirmation, 'findOneAndUpdate').mockImplementation(async (...args) => {
+      const confirmation = await consume(...args);
+      const confirmationId = args[0].confirmationId;
+      if (confirmationId === first.confirmationId || confirmationId === second.confirmationId) {
+        if (confirmation) consumedIds.push(confirmationId);
+        if (confirmationId === second.confirmationId) {
+          releaseFirst();
+          await firstFinished;
+        } else {
+          await secondConsumed;
+        }
+      }
+      return confirmation;
     });
-    const raced = await Promise.allSettled([
-      executeShopCatalogUpdate({
-        tenantId: tenant._id,
-        actorUserId: admin.user._id,
-        input: input([teeKey], [teeKey]),
-        confirmationId: first.confirmationId,
-        idempotencyKey: 'race-tee',
-      }),
-      executeShopCatalogUpdate({
-        tenantId: tenant._id,
-        actorUserId: admin.user._id,
-        input: input([capKey], [capKey]),
-        confirmationId: second.confirmationId,
-        idempotencyKey: 'race-cap',
-      }),
-    ]);
-    const won = raced.filter((entry) => entry.status === 'fulfilled');
-    expect(won).toHaveLength(1);
+    try {
+      const firstRun = executeShopCatalogUpdate(firstArgs).finally(releaseSecond);
+      const secondRun = executeShopCatalogUpdate(secondArgs).finally(releaseFirst);
+      const [winner, stale] = await Promise.allSettled([firstRun, secondRun]);
+      expect(consumedIds).toEqual(expect.arrayContaining([first.confirmationId, second.confirmationId]));
+      expect(winner).toMatchObject({ status: 'fulfilled', value: { activeListingKeys: [teeKey], featuredListingKeys: [teeKey] } });
+      expect(stale).toMatchObject({ status: 'rejected', reason: {
+        code: 'CONFIRMATION_STALE', status: 409, message: expect.stringContaining('Review the updated selection'),
+      } });
+      await expect(executeShopCatalogUpdate(firstArgs)).resolves.toEqual(winner.value);
+      await expect(executeShopCatalogUpdate(secondArgs)).rejects.toMatchObject({ code: 'CONFIRMATION_STALE' });
+    } finally {
+      spy.mockRestore();
+    }
     const finalShop = await Shop.findOne({ _id: shop._id, tenantId: tenant._id });
-    expect(finalShop.activeListingKeys).toEqual(won[0].value.activeListingKeys);
-    expect(finalShop.featuredListingKeys).toEqual(won[0].value.featuredListingKeys);
+    expect(finalShop.activeListingKeys).toEqual([teeKey]);
+    expect(finalShop.featuredListingKeys).toEqual([teeKey]);
+    expect(finalShop.__v).toBe(shop.__v + 1);
+    expect(await AuditLog.countDocuments({ tenantId: tenant._id, action: 'shop.catalog_visibility' })).toBe(1);
   });
 });
 
@@ -372,6 +419,10 @@ describe('store catalog MCP tools', () => {
     expect(JSON.stringify(preview)).not.toContain('secret-tee');
     const stored = await Shop.findOne({ _id: shop._id, tenantId: tenant._id });
     expect(stored.activeListingKeys).toEqual([teeKey, capKey]);
+    const stalePreview = rpcBody(await mcpRequest(writeToken, 'tools/call', {
+      name: 'shops_prepare_catalog_update',
+      arguments: input([capKey], [capKey]),
+    })).result.structuredContent;
     const created = await mcpRequest(writeToken, 'tools/call', {
       name: 'shops_execute_catalog_update',
       arguments: {
@@ -383,5 +434,15 @@ describe('store catalog MCP tools', () => {
     const body = rpcBody(created).result;
     expect(body.isError).not.toBe(true);
     expect(body.structuredContent.activeListingKeys).toEqual([teeKey]);
+    const stale = rpcBody(await mcpRequest(writeToken, 'tools/call', {
+      name: 'shops_execute_catalog_update',
+      arguments: {
+        ...input([capKey], [capKey]),
+        confirmationId: stalePreview.confirmationId,
+        idempotencyKey: 'tool-catalog-stale',
+      },
+    })).result;
+    expect(stale.isError).toBe(true);
+    expect(stale.content[0].text).toContain('Review the updated selection and confirm again.');
   });
 });

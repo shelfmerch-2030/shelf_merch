@@ -2,7 +2,11 @@ import { createMcpHandler, McpServer, requireScopes } from '@modelcontextprotoco
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { logger } from '../../config/logger.js';
 import { getRequestContext } from '../../config/requestContext.js';
-import { appEnv } from '../../config/deployment.js';
+import {
+  mcpConversationalPointsEnabled,
+  mcpGuidedSwagEnabled,
+  mcpWalletTopupEnabled,
+} from '../../config/deployment.js';
 import { MCP_RESULT_CARD_MIME, MCP_RESULT_CARD_URI, MCP_RESULT_CARD_LEGACY_URIS, readWorkspaceResultCard, registerWorkspaceResultTool } from './mcpResultCard.js';
 import {
   CATALOG_SEARCH_DESCRIPTION,
@@ -510,7 +514,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
   () => {
     const server = new McpServer({ name: 'shelfmerch', version: '0.1.0' });
     const registerResultTool = (name, spec, handler) => registerWorkspaceResultTool(server, name, spec, handler);
-    const conversationalSwag = appEnv() !== 'production';
+    const conversationalSwag = mcpGuidedSwagEnabled();
     const freshSwagGuidance = conversationalSwag
       ? 'For a new Create Swag Collection request, use collections_open_swag_setup. If there is already a legacy Swag Collection in this conversation, continue using its existing tools.' : '';
     if (conversationalSwag) registerSwagConversationTools(server, requireScopes, CATALOG_PRODUCT_CARD_MIME);
@@ -535,7 +539,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
       }, async () => readPointsSetupApp(uri));
     }
-    const conversationalPoints = appEnv() !== 'production';
+    const conversationalPoints = mcpConversationalPointsEnabled();
     server.registerTool('campaigns_open_points_setup', {
       title: 'Set up Send Points',
       description: conversationalPoints
@@ -1648,7 +1652,8 @@ export const shelfMerchMcpHandler = createMcpHandler(
         },
       );
     }
-    if (appEnv() !== 'production') {
+    const walletTopupEnabled = mcpWalletTopupEnabled();
+    if (walletTopupEnabled) {
       const scope = { securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }] };
       server.registerTool('wallets_open_topup', {
         title: 'Top up organisation wallet',
@@ -1684,10 +1689,10 @@ export const shelfMerchMcpHandler = createMcpHandler(
       });
     }
     const walletSetupDocTools = [
-      ['wallets_prepare_document_upload', 'Prepare wallet document upload', 'Prepare a PDF upload for wallet setup or reopen an existing ticket. Pass the exact docType already selected by the user when available. Reopen a known ticket using ticketId. If the card is unavailable, share browserUploadUrl so the user can sign in and upload. Verify with wallets_get_document_upload before preparing the wallet operation.' + (appEnv() === 'production' ? '' : ' For a new existing-wallet top-up, use wallets_open_topup instead. If a Purchase Order was explicitly selected outside the card and a PDF handoff is needed, pass topup and docType Purchase Order. Online Payment needs no PDF or document number.'), walletsChatPrepareDocumentUploadInputSchema, walletsChatPrepareDocumentUploadOutputSchema, false, prepareChatWalletDocumentUploadForCaller, 'Document upload ticket failed.', walletsDocumentUploadText, walletsDocumentUploadError],
+      ['wallets_prepare_document_upload', 'Prepare wallet document upload', 'Prepare a PDF upload for wallet setup or reopen an existing ticket. Pass the exact docType already selected by the user when available. Reopen a known ticket using ticketId. If the card is unavailable, share browserUploadUrl so the user can sign in and upload. Verify with wallets_get_document_upload before preparing the wallet operation.' + (!walletTopupEnabled ? '' : ' For a new existing-wallet top-up, use wallets_open_topup instead. If a Purchase Order was explicitly selected outside the card and a PDF handoff is needed, pass topup and docType Purchase Order. Online Payment needs no PDF or document number.'), walletsChatPrepareDocumentUploadInputSchema, walletsChatPrepareDocumentUploadOutputSchema, false, prepareChatWalletDocumentUploadForCaller, 'Document upload ticket failed.', walletsDocumentUploadText, walletsDocumentUploadError],
       ['wallets_get_document_upload', 'Get wallet document upload', 'Check an existing PO/agreement upload ticket. Reuse a pending ticket and offer browserUploadUrl if the card is unavailable. Use a ready ticket as documentTicketId for wallet setup or top-up. If expired or unavailable, open a fresh upload only when needed.', walletsGetDocumentUploadInputSchema, walletsChatGetDocumentUploadOutputSchema, true, getChatWalletDocumentUploadForCaller, 'Document upload status failed.', walletsDocumentUploadText, walletsDocumentUploadError],
     ];
-    if (appEnv() !== 'production') {
+    if (walletTopupEnabled) {
       walletSetupDocTools.push(['wallets_recover_document_type', 'Recover wallet document type',
         'Save an exact document type explicitly chosen by the user on an older verified ticket that has no saved type. Keep the same PDF. An existing type cannot be changed.',
         walletsRecoverDocumentTypeInputSchema, walletsRecoverDocumentTypeOutputSchema, true, recoverWalletDocumentTypeForCaller,
@@ -1757,7 +1762,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           scopeChallenge: requireScopes('wallets:setup'),
           _meta: {
             securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }],
-            ...(appEnv() === 'production' ? {} : { ui: { visibility: ['model', 'app'] }, 'openai/widgetAccessible': true }),
+            ...(!walletTopupEnabled ? {} : { ui: { visibility: ['model', 'app'] }, 'openai/widgetAccessible': true }),
           },
         },
         async (args, ctx) => {
@@ -1772,7 +1777,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
             return {
               isError: true,
               content: [{ type: 'text', text: errorFor(err, fallback) }],
-              ...(appEnv() !== 'production' && ['CONFIRMATION_EXPIRED', 'CONFIRMATION_STALE'].includes(err?.code)
+              ...(walletTopupEnabled && ['CONFIRMATION_EXPIRED', 'CONFIRMATION_STALE'].includes(err?.code)
                 ? { _meta: { topupReviewExpired: true } } : {}),
             };
           }

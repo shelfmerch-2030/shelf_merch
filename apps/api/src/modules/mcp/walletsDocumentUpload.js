@@ -4,7 +4,7 @@ import { env } from '../../config/env.js';
 import { ApiError, ForbiddenError } from '../../utils/errors.js';
 import { rolesForTenantArea } from '../../middleware/tenantAccess.middleware.js';
 import { persistPrivateWalletPdf, uploadFile } from '../../services/storage.service.js';
-import { appEnv } from '../../config/deployment.js';
+import { mcpWalletTopupEnabled } from '../../config/deployment.js';
 import { Wallet } from '../wallets/wallet.model.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { McpWalletDocumentTicket, WALLET_DOCUMENT_TRANSFER_METHODS, WALLET_DOCUMENT_TYPES } from './mcpWalletDocumentTicket.model.js';
@@ -185,7 +185,7 @@ export async function prepareWalletDocumentUpload({ tenantId, actorUserId, input
   await ensureIndexes();
   const actor = await loadMcpActor({ tenantId, actorUserId });
   assertWriter(actor);
-  const topup = input.topup && appEnv() !== 'production' ? await walletTopupContext(tenantId, input.topup) : undefined;
+  const topup = input.topup && mcpWalletTopupEnabled() ? await walletTopupContext(tenantId, input.topup) : undefined;
   const ticketId = randomBytes(16).toString('hex');
   const uploadToken = randomBytes(24).toString('base64url');
   const expiresAt = new Date(Date.now() + TICKET_TTL_MS);
@@ -291,7 +291,7 @@ async function storeWalletDocument(ticket, loadFile, transferMethod) {
   if (!file) {
     throw new ApiError(415, 'Only PDF documents are accepted for wallet funding.', 'UNSUPPORTED_FILE_TYPE');
   }
-  const privateUpload = ticket.directUpload || (appEnv() === 'staging' && env.MCP_S3_PDF_UPLOAD_ENABLED === 'true');
+  const privateUpload = ticket.directUpload || env.MCP_S3_PDF_UPLOAD_ENABLED === 'true';
   const url = privateUpload ? await persistPrivateWalletPdf({ tenantId: ticket.tenantId, ticketId, file })
     : (await uploadFile({ tenantId: ticket.tenantId, kind: 'document', file })).url;
   // Invalidate bearer token after first successful store (replay prevention).
@@ -391,7 +391,7 @@ export async function prepareChatWalletDocumentUploadForCaller(ctx, args) {
     if (existing.status === 'consumed') {
       throw new ApiError(409, 'This document was already used.', 'CONFIRMATION_REUSED');
     }
-    if (appEnv() === 'production') return existing;
+    if (!mcpWalletTopupEnabled()) return existing;
     const caller = requireCaller(ctx);
     const filter = {
       tenantId: caller.tenantId, userId: caller.user.userId, ticketId: args.ticketId,
@@ -407,7 +407,7 @@ export async function prepareChatWalletDocumentUploadForCaller(ctx, args) {
     }
     return saved?.topup ? { ...existing, topup: saved.topup } : existing;
   }
-  if (appEnv() !== 'production' && args.topup && !args.docType) {
+  if (mcpWalletTopupEnabled() && args.topup && !args.docType) {
     throw new ApiError(422, 'An exact document type is required for this top-up.', 'DOC_TYPE_REQUIRED');
   }
   const upload = await prepareWalletDocumentUploadForCaller(ctx, args);

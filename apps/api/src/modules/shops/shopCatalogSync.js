@@ -37,13 +37,17 @@ async function loadPublishedCollections(shopId, tenantId) {
   });
 }
 
-function syncLegacyCatalogIds(shop, activeKeys) {
+function catalogIdsFromListingKeys(activeKeys) {
   const catalogIds = [
     ...new Set(
       activeKeys.map((k) => parseListingKey(k)?.catalogProductId).filter(Boolean),
     ),
   ];
-  shop.selectedCatalogProductIds = catalogIds.map((id) => new mongoose.Types.ObjectId(id));
+  return catalogIds.map((id) => new mongoose.Types.ObjectId(id));
+}
+
+function syncLegacyCatalogIds(shop, activeKeys) {
+  shop.selectedCatalogProductIds = catalogIdsFromListingKeys(activeKeys);
 }
 
 /** Build listing keys from legacy selectedCatalogProductIds when activeListingKeys is empty. */
@@ -160,6 +164,27 @@ export async function syncActiveListingKeys(shop, tenantId, activeListingKeys) {
   syncLegacyCatalogIds(shop, valid);
   await shop.save();
   return shop;
+}
+
+/** Apply validated listings only if the store still matches the reviewed revision. */
+export async function replaceReviewedListingKeys(tenantId, revision, { activeListingKeys, featuredListingKeys }) {
+  return Shop.findOneAndUpdate(
+    {
+      _id: revision.shopId,
+      tenantId,
+      __v: revision.version,
+      status: revision.status,
+      updatedAt: new Date(revision.updatedAt),
+      // Older stores can omit empty listing arrays.
+      activeListingKeys: revision.activeListingKeys.length ? revision.activeListingKeys : { $in: [[], null] },
+      featuredListingKeys: revision.featuredListingKeys.length ? revision.featuredListingKeys : { $in: [[], null] },
+    },
+    {
+      $set: { activeListingKeys, featuredListingKeys, selectedCatalogProductIds: catalogIdsFromListingKeys(activeListingKeys) },
+      $inc: { __v: 1 },
+    },
+    { returnDocument: 'after', runValidators: true },
+  );
 }
 
 /** @deprecated Legacy catalog-product visibility — prefer syncActiveListingKeys. */

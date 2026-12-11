@@ -1,7 +1,7 @@
 import { catalogProductCardResourceDomains, catalogSiteOrigin } from './catalogProductCard.js';
 import { storageImageOrigins } from '../../services/storage.service.js';
 import { directPdfOrigin } from './walletsDirectUpload.js';
-import { appEnv } from '../../config/deployment.js';
+import { appEnv, mcpWalletTopupEnabled } from '../../config/deployment.js';
 import { env } from '../../config/env.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 import { WALLET_DOCUMENT_TYPES } from './mcpWalletDocumentTicket.model.js';
@@ -25,7 +25,7 @@ export function uploadAppToolMeta(config) {
 export function uploadAppResult(output, config) {
   const { ticketId, expiresAt, uploadPageUrl, swagCollectionId, browserUploadUrl, docType, status = 'pending' } = output;
   const manual = config.tool === 'wallets_store_chat_document';
-  const guidance = manual && appEnv() !== 'production'
+  const guidance = manual && mcpWalletTopupEnabled()
     ? (status === 'ready' ? 'The PDF is already saved on this ticket. ' : 'Use this card for the PDF. ') +
       'Wait for the user to click Verify upload and continue. Leave top-up details, review, and submission in the card.'
     : status === 'ready'
@@ -965,11 +965,13 @@ export function uploadWidgetConfig({ tool, statusTool, button, mime, extension, 
   return { tool, statusTool, button, mime, extension, maxMb, next,
     ...(followUpPrompt ? { followUpPrompt } : {}),
     ...(tool === 'wallets_store_chat_document' ? {
-      documentTypes: WALLET_DOCUMENT_TYPES, manualVerification: appEnv() !== 'production',
-      topupOrigin: env.CLIENT_URL || (appEnv() === 'staging' ? env.APP_URL : 'http://localhost:8080'),
+      documentTypes: WALLET_DOCUMENT_TYPES, manualVerification: mcpWalletTopupEnabled(),
+      topupOrigin: env.CLIENT_URL || env.APP_URL || 'http://localhost:8080',
     } : {}),
+    ...(tool === 'wallets_store_chat_document' && directPdfOrigin()
+      ? { directOrigin: directPdfOrigin() } : {}),
     ...(tool === 'wallets_store_chat_document' && appEnv() === 'staging'
-      ? { directOrigin: directPdfOrigin(), pdfDiagnostic: true } : {}) };
+      ? { pdfDiagnostic: true } : {}) };
 }
 
 export function uploadWidgetHeader({ title, hint }, heading = 'h1', id = 'upload-title') {

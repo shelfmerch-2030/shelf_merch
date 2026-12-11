@@ -215,8 +215,25 @@ export async function attemptDelivery(deliveryId, now = new Date()) {
   }
 
   const body = JSON.stringify(event.payload);
-  const { header } = signPayload(decryptToken(endpoint.encryptedSecret), body);
   const attempts = delivery.attempts + 1;
+  let header;
+  try {
+    const secret = decryptToken(endpoint.encryptedSecret);
+    if (!secret) throw new Error('Empty webhook signing secret');
+    ({ header } = signPayload(secret, body));
+  } catch (err) {
+    logger.error(
+      { deliveryId: String(delivery._id), endpointId: String(endpoint._id), err: err?.message },
+      'Webhook secret decryption or signing failed',
+    );
+    await finish({
+      attempts,
+      lastAttemptAt: now,
+      status: 'failed',
+      error: 'Webhook signing failed (endpoint secret could not be decrypted)',
+    });
+    return { status: 'failed' };
+  }
   let result;
   try {
     result = await post(endpoint.url, body, {
@@ -271,8 +288,12 @@ export async function sweepDueDeliveries({ now = new Date(), limit = 200 } = {})
     .lean();
   let attempted = 0;
   for (const d of due) {
-    const r = await attemptDelivery(d._id, now);
-    if (!r.skipped) attempted += 1;
+    try {
+      const r = await attemptDelivery(d._id, now);
+      if (!r.skipped) attempted += 1;
+    } catch (err) {
+      logger.error({ deliveryId: String(d._id), err: err?.message }, 'Webhook delivery sweep item failed');
+    }
   }
   return { attempted };
 }
