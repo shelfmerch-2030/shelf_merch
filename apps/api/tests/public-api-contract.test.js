@@ -185,6 +185,16 @@ describe('every documented response matches the OpenAPI schema', () => {
     expectDocumented(await call('delete', `/catalog/imported/${tee._id}`, live), 'delete', '/catalog/imported/{product_id}');
   });
 
+  it('pricing', async () => {
+    expectDocumented(await call('get', '/decoration-pricing', live), 'get', '/decoration-pricing');
+    const q = await call('post', '/pricing/quote', live, { product_id: String(tee._id), quantity: 2, print_areas: [{ area: 'front', width_in: 4, height_in: 4 }] });
+    expect(q.status).toBe(200);
+    expectDocumented(q, 'post', '/pricing/quote');
+    const bad = await call('post', '/pricing/quote', live, { product_id: String(tee._id), print_areas: [{ area: 'nope', width_in: 4, height_in: 4 }] });
+    expect(bad.status).toBe(422);
+    expectDocumented(bad, 'post', '/pricing/quote');
+  });
+
   it('files, and orders placed with file_id and rotation', async () => {
     const png = Buffer.alloc(33);
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png, 0);

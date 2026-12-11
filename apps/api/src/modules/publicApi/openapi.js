@@ -70,6 +70,7 @@ export function buildOpenApi(serverUrl) {
       { name: 'SKU mappings', description: 'Map your own SKUs to ShelfMerch products, then send your SKUs in `items[].sku`. Mappings belong to the workspace and are shared by test and live keys.' },
       { name: 'Events', description: 'The events sent to your webhook endpoints in the last 30 days — catch up after downtime. Same ids as the webhooks, so dedupe on `id`.' },
       { name: 'Account', description: 'Service status and data protection.' },
+      { name: 'Pricing', description: 'What ShelfMerch charges for a product decorated with your design — base price plus decoration (method × printed size per print area). Quote before you publish a product, so you know your cost and margin. Same rules as orders.' },
       { name: 'Catalog', description: 'Import the ShelfMerch catalog into your platform and keep it in sync. Order imported products by `variant_id` (or `product_id` + size/color) — no SKUs of your own needed.' },
     ],
     paths: {
@@ -251,6 +252,30 @@ export function buildOpenApi(serverUrl) {
       '/files/{id}': {
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         get: { tags: ['Orders'], summary: 'Retrieve a file', responses: { 200: json(ref('File'), 'File'), ...errorResponses(401, 403, 404) } },
+      },
+      '/pricing/quote': {
+        post: {
+          tags: ['Pricing'],
+          summary: 'Price a design without ordering',
+          description:
+            'Your cost per unit for a catalog product decorated with a design: variant price + decoration for each print area (method × printed width × height, from the live rate card). ' +
+            'Send the printed artwork size per area — no artwork file needed, so you can call it while a merchant edits a design (debounce it) and again when they publish. ' +
+            'An order with the same print_areas is charged the same. Fails like an order would: unknown area (`print_area_not_found`), artwork larger than the area (`artwork_out_of_bounds`), method not offered (`decoration_method_unavailable`). ' +
+            'Store `rate_card_updated_at` with the product: when GET /decoration-pricing reports a newer `updated_at`, quote again to re-check your margin.',
+          requestBody: { required: true, content: { 'application/json': { schema: ref('PriceQuoteRequest') } } },
+          responses: { 200: json(ref('PriceQuote'), 'Quote'), ...errorResponses(400, 401, 403, 404, 422, 429) },
+        },
+      },
+      '/decoration-pricing': {
+        get: {
+          tags: ['Pricing'],
+          summary: 'The decoration rate card',
+          description:
+            'The live rates behind every decoration charge, for showing a rate table or estimating instantly in your own editor. ' +
+            'Per location: `per_sq_in` → max(min_price, rate_per_sq_in × width_in × height_in); `tiers` → tier_prices[i] for the first tier with sq in ≤ max_sq_in (the last tier is open-ended). ' +
+            'Locations add up; prices are GST-inclusive, rounded to whole rupees. While `enabled` is false nothing is charged. Use POST /pricing/quote for the exact price of a design.',
+          responses: { 200: json(ref('DecorationRateCard'), 'Rate card'), ...errorResponses(401, 403, 429) },
+        },
       },
       '/shipping/validate-address': {
         post: {
@@ -792,6 +817,127 @@ export function buildOpenApi(serverUrl) {
             estimated_delivery: { type: ['string', 'null'], format: 'date-time' },
             delivered_at: { type: ['string', 'null'], format: 'date-time' },
             events: { type: 'array', items: ref('TrackingEvent'), description: 'Newest first.' },
+          },
+        },
+        PriceQuoteRequest: {
+          type: 'object',
+          required: ['product_id'],
+          additionalProperties: false,
+          properties: {
+            product_id: { type: 'string', description: 'Catalog product id, product SKU, or one of its variant SKUs.' },
+            variant_id: { type: 'string', description: 'Price one variant; omit to price every available variant.' },
+            quantity: { type: 'integer', minimum: 1, maximum: 10000, default: 1, description: 'Only affects line_total — decoration is a per-unit charge with no quantity breaks.' },
+            print_areas: {
+              type: 'array',
+              maxItems: 10,
+              description: 'The design. Omit for a blank product.',
+              items: {
+                type: 'object',
+                required: ['area', 'width_in', 'height_in'],
+                additionalProperties: false,
+                properties: {
+                  area: { type: 'string', description: 'Print area key from the catalog product (print_areas[].key).' },
+                  method: { type: 'string', enum: DECORATION_METHODS, description: 'Default: the method suggested for the area.' },
+                  width_in: { type: 'number', exclusiveMinimum: 0, maximum: 100, description: 'Printed artwork width, inches.' },
+                  height_in: { type: 'number', exclusiveMinimum: 0, maximum: 100, description: 'Printed artwork height, inches.' },
+                },
+              },
+            },
+          },
+        },
+        PriceQuote: {
+          type: 'object',
+          properties: {
+            object: { const: 'price_quote' },
+            product_id: { type: 'string' },
+            sku: { type: 'string' },
+            name: { type: 'string' },
+            currency: { const: 'INR' },
+            tax_inclusive: { type: 'boolean' },
+            quantity: { type: 'integer' },
+            base_price: { type: 'number', description: 'The variant price when variant_id is sent, else the product price.' },
+            decoration_price: { type: 'number', description: 'Per-unit decoration: the sum of decoration[].price.' },
+            unit_price: { type: 'number', description: 'base_price + decoration_price — what ShelfMerch charges per unit.' },
+            line_total: { type: 'number', description: 'unit_price × quantity (shipping not included).' },
+            decoration: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  area: { type: 'string' },
+                  label: { type: 'string' },
+                  method: { type: 'string' },
+                  method_label: { type: 'string' },
+                  width_in: { type: 'number' },
+                  height_in: { type: 'number' },
+                  sq_in: { type: 'number' },
+                  size_tier: { type: ['string', 'null'], description: 'Tier name when the rate card prices by size tier.' },
+                  price: { type: 'number' },
+                  available_methods: { type: 'array', items: { type: 'string' }, description: 'Methods you can choose for this area; the first is the default.' },
+                },
+              },
+            },
+            variants: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  sku: { type: 'string' },
+                  size: { type: ['string', 'null'] },
+                  color: { type: ['string', 'null'] },
+                  base_price: { type: 'number' },
+                  decoration_price: { type: 'number' },
+                  unit_price: { type: 'number' },
+                },
+              },
+            },
+            decoration_enabled: { type: 'boolean', description: 'false: decoration is not charged right now (prices are base only).' },
+            rate_card_updated_at: { type: ['string', 'null'], format: 'date-time' },
+            print_areas: {
+              type: 'array',
+              description: 'Every print area of the product, with the methods you can choose there.',
+              items: {
+                type: 'object',
+                properties: {
+                  key: { type: 'string' },
+                  label: { type: 'string' },
+                  width_in: { type: 'number' },
+                  height_in: { type: 'number' },
+                  available_methods: { type: 'array', items: { type: 'string' } },
+                },
+              },
+            },
+          },
+        },
+        DecorationRateCard: {
+          type: 'object',
+          properties: {
+            object: { const: 'decoration_rate_card' },
+            enabled: { type: 'boolean', description: 'false: no decoration is charged.' },
+            currency: { const: 'INR' },
+            tax_inclusive: { type: 'boolean' },
+            pricing_basis: { type: 'string', enum: ['per_sq_in', 'tiers'] },
+            default_method: { type: 'string' },
+            size_tiers: {
+              type: 'array',
+              items: { type: 'object', properties: { label: { type: 'string' }, max_sq_in: { type: ['number', 'null'], description: 'null on the last, open-ended tier.' } } },
+            },
+            methods: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  method: { type: 'string' },
+                  label: { type: 'string' },
+                  enabled: { type: 'boolean' },
+                  rate_per_sq_in: { type: 'number' },
+                  min_price: { type: 'number' },
+                  tier_prices: { type: 'array', items: { type: 'number' }, description: 'One price per size_tiers entry.' },
+                },
+              },
+            },
+            updated_at: { type: ['string', 'null'], format: 'date-time', description: 'When the rates last changed (null: never edited).' },
           },
         },
         AddressValidation: {

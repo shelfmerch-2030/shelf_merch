@@ -3,6 +3,7 @@ import { useDocsMeta } from "../useDocsMeta";
 import "./api-docs.css";
 
 const NAV = [
+  { to: "#2026-12-11", label: "2026-12-11" },
   { to: "#2026-12-10", label: "2026-12-10" },
   { to: "#2026-12-07", label: "2026-12-07" },
   { to: "#2026-11-28", label: "2026-11-28" },
@@ -29,6 +30,17 @@ export function ApiChangelogPage() {
         Every change within v1 is additive: existing fields and endpoints keep working. Behaviour changes are marked
         below.
       </p>
+
+      <DocsHeading id="2026-12-11">2026-12-11</DocsHeading>
+      <ul>
+        <li><b>Price a design before you publish:</b> <code>POST /pricing/quote</code> returns your cost per unit for a catalog
+          product with a design (product or variant price + decoration per print area, by method × printed size), without
+          an artwork file or an order. Same charge as an order with the same <code>print_areas</code>.</li>
+        <li><b>Decoration rate card:</b> <code>GET /decoration-pricing</code> returns the live rates (per sq in or size
+          tiers, per method) and <code>updated_at</code>, so you can estimate in your own editor and re-check margins when
+          rates change. Both need the <code>catalog:read</code> scope. See{" "}
+          <a href="/docs/api#price-a-design">Price a design</a>.</li>
+      </ul>
 
       <DocsHeading id="2026-12-10">2026-12-10</DocsHeading>
       <ul>
