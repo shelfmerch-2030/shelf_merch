@@ -17,6 +17,7 @@ import { getContactRead } from '../contacts/contacts.service.js';
 import { employeeReaderFromContext } from './employeesRead.js';
 import { executeMcpWrite, prepareMcpWrite } from './mcpWriteSafety.js';
 import { McpPointsDraftClaim } from './mcpPointsDraftClaim.model.js';
+import { ensureMcpIndexes } from './mcpIndexes.js';
 import { captureDraftProof, draftProof, proveDraft, draftRecipientsVersion } from './pointsDraftRecovery.js';
 
 const INCOMPLETE_CAMPAIGN_STATUSES = ['draft', 'recipients_uploaded', 'credits_allocated', 'approved'];
@@ -244,9 +245,8 @@ async function draftPayload(tenantId, input) {
   return hashDraft(input);
 }
 
-async function ensureClaims() {
-  claimsReady ??= McpPointsDraftClaim.syncIndexes();
-  await claimsReady;
+function ensureClaims() {
+  return ensureMcpIndexes();
 }
 
 async function incompleteCampaign(tenantId, campaignId) {

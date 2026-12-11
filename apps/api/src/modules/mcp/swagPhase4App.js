@@ -24,29 +24,41 @@ function startSwagPhase4Card(step) {
     window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
   }
 
-  function rpc(method, params) {
+  function withTimeout(promise, timeout) {
+    let timer;
+    return Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('ShelfMerch did not respond in time.')), timeout);
+    })]).finally(() => clearTimeout(timer));
+  }
+
+  function rpc(method, params, timeout = 30_000) {
     const id = ++ordinal;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        reject(new Error('ShelfMerch did not respond in time.'));
-      }, 30000);
+    const response = new Promise((resolve, reject) => {
       pending.set(id, message => {
-        clearTimeout(timer);
-        pending.delete(id);
         if (message.error) reject(new Error(message.error.message || 'Action failed.'));
         else resolve(message.result);
       });
       window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
     });
+    return withTimeout(response, timeout).finally(() => pending.delete(id));
+  }
+
+  function unwrap(result) {
+    while (result && !result.content && !result._meta && !result.isError && (result.mcp_tool_result || result.call_tool_result || result.result)) {
+      result = result.mcp_tool_result ?? result.call_tool_result ?? result.result;
+    }
+    return result;
   }
 
   async function action(name, input) {
     const args = { reference: current.reference, cardId: current.card.id, action: name,
       ...(name !== 'status' && name !== 'renewHandoff' && { revision: current.card.revision, input }),
     };
-    const result = await rpc('tools/call', { name: 'collections_swag_card_action', arguments: args });
-    if (result?.isError || result?._meta?.swagError || result?.structuredContent?.success === false) {
+    const bridge = window.openai;
+    const result = unwrap(await (typeof bridge?.callTool === 'function'
+      ? withTimeout(bridge.callTool('collections_swag_card_action', args), 45_000)
+      : rpc('tools/call', { name: 'collections_swag_card_action', arguments: args }, 45_000)));
+    if (result?.isError || result?._meta?.swagError || result?.structuredContent?.success === false || !result?._meta?.swagResult) {
       const error = new Error(result?._meta?.swagError?.message || result?.structuredContent?.message || result?.content?.[0]?.text || 'Action failed.');
       error.code = result?._meta?.swagError?.code || result?.structuredContent?.code;
       throw error;
@@ -300,12 +312,15 @@ function startSwagPhase4Card(step) {
       : next.step === 'confirmPublish' ? 'Continue to publication confirmation.'
       : 'Show my published collection.';
     await rpc('ui/update-model-context', {
-      structuredContent: { swagCollection: { reference: current.reference, cardReference: next.reference, step: next.step } },
-    });
+      structuredContent: { swagCollection: {
+        reference: current.reference, cardReference: next.reference, step: next.step,
+        collectionName: current.state?.name,
+      } },
+    }, 5000).catch(() => {});
     const bridge = window.openai;
     const sent = bridge && typeof bridge.sendFollowUpMessage === 'function'
-      ? await bridge.sendFollowUpMessage({ prompt })
-      : await rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] });
+      ? await withTimeout(bridge.sendFollowUpMessage({ prompt, scrollToBottom: true }), 15_000)
+      : await rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }, 15_000);
     if (sent?.isError) throw new Error('Could not open the next step.');
     sentReference = next.reference;
     bridge?.setWidgetState?.({ swagHandoff: next.reference });
@@ -408,7 +423,8 @@ function startSwagPhase4Card(step) {
   });
 
   async function boot(payload) {
-    const initial = payload?._meta?.swag || payload?.swag;
+    const data = unwrap(payload);
+    const initial = data?._meta?.swag || data?.swag;
     if (!initial || current) return;
     const cached = window.openai?.widgetState?.swagHandoff;
     if (typeof cached === 'string') sentReference = cached;

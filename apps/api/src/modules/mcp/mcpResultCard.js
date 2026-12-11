@@ -92,7 +92,8 @@ export function workspaceResultCard(title, result) {
   const populated = sections.filter(section => section.hero || section.status || section.rows.length);
   return { title, sections: populated,
     ...(output.preview ? { note: 'Review the details before confirming in chat.' }
-      : !populated.length ? { note: 'See the conversation for details.' } : {}) };
+      : !populated.length ? { note: output.availability === 'not_configured' && output.message
+        ? output.message : 'See the conversation for details.' } : {}) };
 }
 
 export function registerWorkspaceResultTool(server, name, spec, handler) {

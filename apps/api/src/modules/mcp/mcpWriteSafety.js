@@ -6,13 +6,12 @@ import { AuditLog } from '../auditLogs/auditLog.model.js';
 import { ApiError } from '../../utils/errors.js';
 import { McpWriteConfirmation } from './mcpWriteConfirmation.model.js';
 import { McpWriteIdempotency } from './mcpWriteIdempotency.model.js';
+import { ensureMcpIndexes } from './mcpIndexes.js';
 
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
 const DEFAULT_LEASE_MS = 30 * 1000;
 const SENSITIVE_KEY = /token|email|phone|password|razorpay|authorization|secret|cookie|otp|assertion|verifier|refresh|bearer|gstin|address|payment/i;
 const SAFE_ERROR_CODE = /^[A-Z0-9_]+$/;
-
-let indexesReady;
 
 function clockOf(now) {
   return typeof now === 'function' ? now() : new Date();
@@ -97,12 +96,8 @@ function redactFor(context, value) {
   return redactSensitive(value, { preserveKeys });
 }
 
-async function ensureIndexes() {
-  indexesReady ??= Promise.all([
-    McpWriteConfirmation.syncIndexes(),
-    McpWriteIdempotency.syncIndexes(),
-  ]);
-  return indexesReady;
+function ensureIndexes() {
+  return ensureMcpIndexes();
 }
 
 export async function loadMcpActor({ tenantId, actorUserId, session = null }) {

@@ -12,6 +12,7 @@ import * as orders from './publicOrders.service.js';
 import { listApiProducts } from './publicProducts.service.js';
 import * as skuMappings from './publicSkuMappings.service.js';
 import * as catalog from './publicCatalog.service.js';
+import * as pricing from './publicPricing.service.js';
 import * as apiFiles from './apiFiles.service.js';
 import { uploader } from '../../middleware/upload.middleware.js';
 import * as catalogImports from '../catalogSync/catalogImport.service.js';
@@ -389,6 +390,44 @@ publicApiRouter.get(
   requireApiScope('orders:read'),
   validate({ params: z.object({ id: str(40) }) }),
   asyncHandler(async (req, res) => res.json(await apiFiles.getFile({ apiKey: req.apiKey, id: req.params.id }))),
+);
+
+// ---- pricing (what ShelfMerch charges for a decorated product, before ordering) ----
+publicApiRouter.get(
+  '/decoration-pricing',
+  requireApiScope('catalog:read'),
+  asyncHandler(async (req, res) => res.json(await pricing.getPublicRateCard())),
+);
+
+const pricingQuoteBody = z
+  .object({
+    // Catalog product id (or its SKU) from GET /catalog/products.
+    product_id: str(120),
+    // Price one variant; omit to price every available variant.
+    variant_id: z.string().regex(/^[a-f\d]{24}$/i, 'variant_id must be a catalog variant id').optional(),
+    quantity: z.number().int().min(1).max(10000).optional(),
+    // The design: printed artwork size and method per print area. Omit for a blank product.
+    print_areas: z
+      .array(
+        z
+          .object({
+            area: str(60),
+            method: z.enum(DECORATION_METHODS).optional(),
+            width_in: z.number().positive().max(100),
+            height_in: z.number().positive().max(100),
+          })
+          .strict(),
+      )
+      .max(10)
+      .optional(),
+  })
+  .strict();
+
+publicApiRouter.post(
+  '/pricing/quote',
+  requireApiScope('catalog:read'),
+  validate({ body: pricingQuoteBody }),
+  asyncHandler(async (req, res) => res.json(await pricing.quoteDesignPrice({ body: req.body }))),
 );
 
 // ---- shipping ----
