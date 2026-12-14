@@ -1,0 +1,632 @@
+[
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Bags",
+    "skus": [
+      "XG-B18-220"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Bags",
+    "childCategory": "Backpacks",
+    "categoryIds": [],
+    "skus": [
+      "XG-B13-525"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Bags",
+    "childCategory": "Backpacks",
+    "skus": [
+      "XG-B14-350"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Bags",
+    "childCategory": "Backpacks",
+    "categoryIds": [
+      "6abcb9c4eedd724a52beaebf"
+    ],
+    "categoryLabels": [
+      "Accessories",
+      "Bags",
+      "Backpacks"
+    ],
+    "skus": [
+      "ANT-SECUREX-1199"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Bags",
+    "childCategory": "Laptop Bags",
+    "skus": [
+      "XG-B01-285",
+      "XG-B02-550",
+      "XG-B03-550",
+      "XG-B04-385",
+      "XG-B05-225",
+      "XG-B12-800"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Bags",
+    "childCategory": "Tote Bags",
+    "categoryIds": [],
+    "skus": [
+      "SHOP-7701919498306",
+      "SHOP-7712691486786"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Drinkware",
+    "childCategory": "Bottles",
+    "categoryIds": [],
+    "skus": [
+      "SHOP-8233958342722",
+      "SHOP-8233963159618",
+      "SHOP-8233989767234",
+      "SHOP-8234007494722",
+      "SHOP-8234024992834",
+      "SHOP-8234026205250",
+      "SHOP-8234027450434",
+      "SHOP-8234027745346",
+      "SHOP-8234028400706",
+      "SHOP-8234030202946",
+      "SHOP-8234969137218",
+      "SHOP-8234992861250",
+      "SHOP-8234993385538",
+      "SHOP-8234993647682",
+      "SHOP-8234994303042",
+      "SHOP-8234996858946",
+      "SHOP-8234997776450",
+      "SHOP-8235001380930",
+      "SHOP-8235002658882"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "legacy-only",
+    "subcategory": "Drinkware",
+    "childCategory": "Bottles",
+    "categoryIds": [
+      "6abcb9c5eedd724a52beaec6",
+      "6ac48e736e25fbf2f0f06a0d",
+      "6ac6112243e7aed16753d0d6",
+      "6ac6111043e7aed16753d0d4",
+      "6abcd6c9f8d922610e3bc6dc"
+    ],
+    "categoryLabels": [
+      "Accessories",
+      "Drinkware",
+      "Bottles",
+      "Electronics & Gadgets",
+      "Gadgets",
+      "Mobile Stands",
+      "Office Essentials"
+    ],
+    "skus": [
+      "ANT-DW-999"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Drinkware",
+    "childCategory": "Mugs",
+    "categoryIds": [],
+    "skus": [
+      "SHOP-7703107371074",
+      "SHOP-8235006984258",
+      "SHOP-8235007868994",
+      "SHOP-8235009146946",
+      "SHOP-8235009704002",
+      "SHOP-8235010424898",
+      "SHOP-8235012161602",
+      "SHOP-8235049025602",
+      "SHOP-8235055284290",
+      "SHOP-8247363764290"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Drinkware",
+    "childCategory": "Tumblers",
+    "categoryIds": [],
+    "skus": [
+      "SHOP-8235059216450"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "legacy-only",
+    "subcategory": "Electronics & Gadgets",
+    "categoryIds": [
+      "6abcd6c9f8d922610e3bc6dc",
+      "6ac48e736e25fbf2f0f06a0d",
+      "6ac610ad43e7aed16753d0ca"
+    ],
+    "categoryLabels": [
+      "Accessories",
+      "Electronics & Gadgets",
+      "Gadgets",
+      "Speakers & Headphones"
+    ],
+    "skus": [
+      "SHOP-8233210609730",
+      "SHOP-8233940516930",
+      "SHOP-8236312330306"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "legacy-only",
+    "subcategory": "Electronics & Gadgets",
+    "categoryIds": [
+      "6abcd6c9f8d922610e3bc6dc",
+      "6ac48e736e25fbf2f0f06a0d",
+      "6ac610ad43e7aed16753d0ca",
+      "6ac6112243e7aed16753d0d6",
+      "6ac610d943e7aed16753d0cf"
+    ],
+    "categoryLabels": [
+      "Accessories",
+      "Electronics & Gadgets",
+      "Gadgets",
+      "Speakers & Headphones",
+      "Mobile Stands",
+      "Digital Clocks"
+    ],
+    "skus": [
+      "SHOP-7710964547650"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "legacy-only",
+    "subcategory": "Electronics & Gadgets",
+    "categoryIds": [
+      "6abcd6c9f8d922610e3bc6dc",
+      "6ac48e736e25fbf2f0f06a0d",
+      "6ac610cd43e7aed16753d0cd"
+    ],
+    "categoryLabels": [
+      "Accessories",
+      "Electronics & Gadgets",
+      "Gadgets",
+      "Wireless Chargers"
+    ],
+    "skus": [
+      "ANT-EG-TCH-07",
+      "ANT-TCH03-1200",
+      "ANT-WDAC-1300"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "legacy-only",
+    "subcategory": "Electronics & Gadgets",
+    "categoryIds": [
+      "6abcd6c9f8d922610e3bc6dc",
+      "6ac48e736e25fbf2f0f06a0d",
+      "6ac610f143e7aed16753d0d1"
+    ],
+    "categoryLabels": [
+      "Accessories",
+      "Electronics & Gadgets",
+      "Gadgets",
+      "Cables"
+    ],
+    "skus": [
+      "SHOP-8235542511682",
+      "SHOP-8235570888770"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "legacy-only",
+    "subcategory": "Electronics & Gadgets",
+    "categoryIds": [
+      "6abcd6c9f8d922610e3bc6dc",
+      "6ac48e736e25fbf2f0f06a0d",
+      "6ac6112243e7aed16753d0d6"
+    ],
+    "categoryLabels": [
+      "Accessories",
+      "Electronics & Gadgets",
+      "Gadgets",
+      "Mobile Stands"
+    ],
+    "skus": [
+      "ANT-EG-349"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "legacy-only",
+    "subcategory": "Electronics & Gadgets",
+    "categoryIds": [
+      "6abcd6c9f8d922610e3bc6dc",
+      "6ac610cd43e7aed16753d0cd",
+      "6ac48e736e25fbf2f0f06a0d"
+    ],
+    "categoryLabels": [
+      "Accessories",
+      "Electronics & Gadgets",
+      "Gadgets",
+      "Wireless Chargers"
+    ],
+    "skus": [
+      "SHOP-7710964613186"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Stationery",
+    "childCategory": "Card Holders",
+    "categoryIds": [],
+    "skus": [
+      "XG-VC-01",
+      "XG-VC-02",
+      "XG-VC-05",
+      "XG-VC-07",
+      "XG-VC-08",
+      "XG-VC-09"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Stationery",
+    "childCategory": "Card Holders",
+    "skus": [
+      "XG-VC-07-PRO-1"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Stationery",
+    "childCategory": "Desk Organisers",
+    "categoryIds": [],
+    "skus": [
+      "XG-D01"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Stationery",
+    "childCategory": "Desk Organisers",
+    "skus": [
+      "SHOP-8390064013378",
+      "XG-D02",
+      "XG-D03",
+      "XG-D04",
+      "XG-D05"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Stationery",
+    "childCategory": "Diaries",
+    "categoryIds": [],
+    "skus": [
+      "SHOP-8235082776642",
+      "SHOP-8235083104322"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Stationery",
+    "childCategory": "Keychains",
+    "categoryIds": [],
+    "skus": [
+      "SHOP-7701919400002"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Stationery",
+    "childCategory": "Keychains",
+    "skus": [
+      "XG-K1-18",
+      "XG-K10-35",
+      "XG-K2-18",
+      "XG-K4-18"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Stationery",
+    "childCategory": "Pens & Pencils",
+    "categoryIds": [],
+    "skus": [
+      "SHOP-8235085234242",
+      "SHOP-8235085758530",
+      "SHOP-8235526488130"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "taxonomy",
+    "subcategory": "Stationery",
+    "childCategory": "Pens & Pencils",
+    "skus": [
+      "XG-PB05",
+      "XG-PB06",
+      "XG-PB08"
+    ]
+  },
+  {
+    "category": "Accessories",
+    "accessoriesScope": "legacy-only",
+    "subcategory": "Travel Accessories",
+    "categoryIds": [
+      "6abcb9c3eedd724a52beaebb"
+    ],
+    "categoryLabels": [
+      "Accessories",
+      "Travel Accessories"
+    ],
+    "skus": [
+      "ANT-EG-1999"
+    ]
+  },
+  {
+    "category": "Apparel",
+    "accessoriesScope": "outside",
+    "subcategory": "Apparel",
+    "childCategory": "Caps",
+    "categoryIds": [],
+    "skus": [
+      "ACCA-1022"
+    ]
+  },
+  {
+    "category": "Apparel",
+    "accessoriesScope": "outside",
+    "subcategory": "Apparel",
+    "childCategory": "Crew Neck",
+    "categoryIds": [],
+    "skus": [
+      "APOV-1001",
+      "APRN-1004",
+      "APRN-1006",
+      "APRN-1006-6BBE",
+      "APRN-1025",
+      "TM-235-CP-1"
+    ]
+  },
+  {
+    "category": "Apparel",
+    "accessoriesScope": "outside",
+    "subcategory": "Apparel",
+    "childCategory": "Hoodies & Sweatshirts",
+    "categoryIds": [],
+    "skus": [
+      "APHO-1011",
+      "APHO-1012",
+      "TM-201-CP-1"
+    ]
+  },
+  {
+    "category": "Apparel",
+    "accessoriesScope": "outside",
+    "subcategory": "Apparel",
+    "childCategory": "Jackets",
+    "categoryIds": [],
+    "skus": [
+      "SHOP-7709312942146"
+    ]
+  },
+  {
+    "category": "Apparel",
+    "accessoriesScope": "outside",
+    "subcategory": "Apparel",
+    "childCategory": "Polo",
+    "categoryIds": [],
+    "skus": [
+      "APPT-1039",
+      "APPT-1040",
+      "APPT-1044",
+      "APPT-1053",
+      "SHOP-7685173575746",
+      "SHOP-7703107502146",
+      "SHOP-8231917125698",
+      "SHOP-8253573234754"
+    ]
+  },
+  {
+    "category": "Home & Living",
+    "accessoriesScope": "outside",
+    "subcategory": "Home Appliances",
+    "categoryIds": [],
+    "skus": [
+      "ANT-EG-2149",
+      "ANT-EG-3150"
+    ]
+  },
+  {
+    "category": "Home & Living",
+    "accessoriesScope": "outside",
+    "subcategory": "Kitchenware",
+    "categoryIds": [],
+    "skus": [
+      "ANT-EG-1549",
+      "ANT-EG-1775",
+      "ANT-EG-2049",
+      "ANT-EG-3899-CREAM",
+      "ANT-EG-999"
+    ]
+  },
+  {
+    "category": "Home & Living",
+    "accessoriesScope": "outside",
+    "subcategory": "Kitchenware",
+    "categoryIds": [
+      "6ac4d1f4ab6612c207737432"
+    ],
+    "categoryLabels": [
+      "Home & Living",
+      "Kitchenware"
+    ],
+    "skus": [
+      "ANT-EG-2199-CREAMYELLOW"
+    ]
+  },
+  {
+    "category": "Office",
+    "accessoriesScope": "outside",
+    "categoryIds": [
+      "6a2cd92e027969e09d57bca7"
+    ],
+    "categoryLabels": [
+      "Office"
+    ],
+    "skus": [
+      "D236",
+      "D247"
+    ]
+  },
+  {
+    "category": "Sports",
+    "accessoriesScope": "outside",
+    "subcategory": "Indoor",
+    "childCategory": "Table Tennis",
+    "categoryIds": [],
+    "skus": [
+      "APRN-1007"
+    ]
+  },
+  {
+    "category": "Technology",
+    "accessoriesScope": "legacy-only",
+    "categoryIds": [
+      "6a2cd92e027969e09d57bca8"
+    ],
+    "categoryLabels": [
+      "Technology"
+    ],
+    "skus": [
+      "ANT-EG-1476",
+      "XECH-AEROCHARGE-WHT",
+      "XECH-AIRWAVE-WHT",
+      "XECH-ARC-BLK",
+      "XECH-ATMOS-WHT",
+      "XECH-BEAM-CRM",
+      "XECH-BEAMPLUS-CRM",
+      "XECH-BLENDER-WHT",
+      "XECH-BLENDXL-DUAL-WHT",
+      "XECH-BLENDXL-DUO-CHR",
+      "XECH-BONSAI-WHT",
+      "XECH-BRAINLAMP-WHT",
+      "XECH-DESKBOSS-DARK-BLK",
+      "XECH-DESKBOSS-WHT",
+      "XECH-DESKYLITE-WHT",
+      "XECH-DESKYLITEBELL-WHT",
+      "XECH-ELLIPSE-WHT",
+      "XECH-EON-WHT",
+      "XECH-EONMAX-WHT",
+      "XECH-FUTUREFAN-BLK",
+      "XECH-FUTUREFANPRO-WHT",
+      "XECH-GUSTOLITE-WHT",
+      "XECH-HIVE-WHT",
+      "XECH-HOTBOX2-CRM",
+      "XECH-HUE2-WHT",
+      "XECH-HYDROBOIL-BLK",
+      "XECH-HYDROBOIL-GO-CRM",
+      "XECH-HYDROBOIL-MINI-WHT",
+      "XECH-HYDROBOIL-PRO-BLK",
+      "XECH-IMPERIA-BLK",
+      "XECH-ISOOTHE-CHR",
+      "XECH-ISOOTHE-WHT",
+      "XECH-ISOOTHEPRO-GRY",
+      "XECH-JETSTEAM-WHT",
+      "XECH-LUMOS-WHT",
+      "XECH-LUMOSX-WHT",
+      "XECH-MAGNETO-BLK",
+      "XECH-MAGNETO-WHT",
+      "XECH-MINICHEF-CRM",
+      "XECH-MYCAFE2-BLK",
+      "XECH-NEBULA2-BLU",
+      "XECH-NEBULALITE-BLU",
+      "XECH-NOVA-WHT",
+      "XECH-ORACLE-CRM",
+      "XECH-POWERBASE-WHT",
+      "XECH-POWERBASELITE-WHT",
+      "XECH-POWERBASEMAX-BLK",
+      "XECH-POWERBASEMAX-WHT",
+      "XECH-POWERBASEULTRA-BLK",
+      "XECH-POWERBASEULTRA-WHT",
+      "XECH-PRISM-WHT",
+      "XECH-PRISMLITE-WHT",
+      "XECH-PRISMPRO-WHT",
+      "XECH-PRISMULTRA-WHT",
+      "XECH-PULSE2-BLK",
+      "XECH-PULSE2X-BLK",
+      "XECH-QUESTMAX-WHT",
+      "XECH-QUESTNEO-WHT",
+      "XECH-QUESTULTRA-WHT",
+      "XECH-RETROJAM-BLK",
+      "XECH-RETRONAUT-BLK",
+      "XECH-RETRONAUT-CRM",
+      "XECH-SCOOP-CRM",
+      "XECH-SENSY-WHT",
+      "XECH-SOLARBEAM-CRM",
+      "XECH-SOLARISX-CUSTOM",
+      "XECH-SOLARISX-EARTH",
+      "XECH-SOLARISX-MARS",
+      "XECH-SOLARISX-MOON",
+      "XECH-SOLARISXLITE-CUSTOM",
+      "XECH-SOLARISXLITE-EARTH",
+      "XECH-SOLARISXLITE-MARS",
+      "XECH-SOLARISXLITE-MOON",
+      "XECH-SOLARISXNEO-CUSTOM",
+      "XECH-SOLARISXNEO-EARTH",
+      "XECH-SOLARISXNEO-MARS",
+      "XECH-SOLARISXNEO-MOON",
+      "XECH-STEAMXFOLD-CRM",
+      "XECH-T2-WHT",
+      "XECH-T2C-WHT",
+      "XECH-TELLIVIBE2-WHT",
+      "XECH-TORCHX-SLV",
+      "XECH-TYPEWRITER-WHT",
+      "XECH-VGUNNEO-WHT",
+      "XECH-VGUNULTRA2-BLK",
+      "XECH-XBOARD-TRQ",
+      "XECH-XCHARGELITE-BLK",
+      "XECH-XCHARGELITE-WHT",
+      "XECH-XCHARGEMAGPRO-WHT",
+      "XECH-XCHARGENEO-WHT",
+      "XECH-XCHARGEPRO-WHT",
+      "XECH-XJET-BLK",
+      "XECH-XJETNEO-WHT",
+      "XECH-ZEN-SIL",
+      "XG-T07",
+      "XG-T08",
+      "XG-T09",
+      "XG-T59",
+      "XG-T61",
+      "XG-T79"
+    ]
+  }
+]
