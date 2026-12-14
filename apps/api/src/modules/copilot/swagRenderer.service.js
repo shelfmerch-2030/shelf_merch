@@ -35,12 +35,28 @@ export async function ownRendererProfile(profile, identity) {
   await fs.chown(profile, identity.uid, identity.gid);
 }
 
-export function chromeSpawnOptions(identity) {
+/** Like `env -i` for privilege-dropped Chrome: Crashpad needs HOME, never root session/secrets. */
+export function chromeEnvironment(identity, env = process.env) {
+  if (!identity) return undefined;
   return {
+    HOME: env.SWAG_RENDERER_HOME || '/var/lib/shelfmerch-renderer',
+    USER: env.SWAG_RENDERER_USER || 'shelfmerch-renderer',
+    LOGNAME: env.SWAG_RENDERER_USER || 'shelfmerch-renderer',
+    PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    LANG: env.SWAG_RENDERER_LANG || 'C.UTF-8',
+  };
+}
+
+export function chromeSpawnOptions(identity, env = process.env) {
+  const options = {
     windowsHide: true,
     stdio: ['ignore', 'ignore', 'pipe'],
-    ...(identity ? { uid: identity.uid, gid: identity.gid } : {}),
   };
+  if (!identity) return options;
+  options.uid = identity.uid;
+  options.gid = identity.gid;
+  options.env = chromeEnvironment(identity, env);
+  return options;
 }
 
 export async function rendererVersion() {
