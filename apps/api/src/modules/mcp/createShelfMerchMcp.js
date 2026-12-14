@@ -95,12 +95,14 @@ import {
   WALLETS_EXECUTE_PAYMENT_ORDER_DESCRIPTION,
   WALLETS_EXECUTE_PAYMENT_VERIFY_DESCRIPTION,
   WALLETS_EXECUTE_SETUP_DESCRIPTION,
+  WALLETS_OPEN_SETUP_DESCRIPTION,
   WALLETS_PREPARE_PAYMENT_ORDER_DESCRIPTION,
   WALLETS_PREPARE_PAYMENT_VERIFY_DESCRIPTION,
   WALLETS_PREPARE_SETUP_DESCRIPTION,
   executeWalletPaymentOrderForCaller,
   executeWalletPaymentVerifyForCaller,
   executeWalletSetupForCaller,
+  openWalletSetupForCaller,
   prepareWalletPaymentOrderForCaller,
   prepareWalletPaymentVerifyForCaller,
   prepareWalletSetupForCaller,
@@ -110,6 +112,8 @@ import {
   walletsExecutePaymentVerifyOutputSchema,
   walletsExecuteSetupInputSchema,
   walletsExecuteSetupOutputSchema,
+  walletsOpenSetupInputSchema,
+  walletsOpenSetupOutputSchema,
   walletsPreparePaymentOrderInputSchema,
   walletsPreparePaymentOrderOutputSchema,
   walletsPreparePaymentVerifyInputSchema,
@@ -1681,7 +1685,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       const scope = { securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }] };
       server.registerTool('wallets_open_topup', {
         title: 'Top up organisation wallet',
-        description: 'Open the payment method selector for an existing organisation wallet after collecting its walletId and amount. Use this first for a new top-up. Let the user choose Purchase Order or Online Payment in this card. Do not open an upload card, create a payment order, or request a document type while waiting for their choice.',
+        description: 'Open the payment method selector for an existing organisation wallet after collecting its walletId and amount. Use this first for a new top-up on a wallet that already exists. Do not use for first-time organisation budget setup — use wallets_open_setup. Let the user choose Purchase Order or Online Payment in this card. Do not open an upload card, create a payment order, or request a document type while waiting for their choice.',
         inputSchema: walletTopupContextSchema,
         scopeChallenge: requireScopes('wallets:setup'),
         annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -1813,8 +1817,32 @@ export const shelfMerchMcpHandler = createMcpHandler(
       );
     }
 
+    server.registerTool('wallets_open_setup', {
+      title: 'Set up organisation budget',
+      description: WALLETS_OPEN_SETUP_DESCRIPTION,
+      inputSchema: walletsOpenSetupInputSchema,
+      outputSchema: walletsOpenSetupOutputSchema,
+      scopeChallenge: requireScopes('wallets:setup'),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+      _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }] },
+    }, async (args, ctx) => {
+      try {
+        const output = await openWalletSetupForCaller(ctx, args);
+        return {
+          content: [{ type: 'text', text: output.reply }],
+          structuredContent: output,
+        };
+      } catch (err) {
+        logger.error({ errName: err?.name, errCode: err?.code }, 'MCP wallets_open_setup failed');
+        return {
+          isError: true,
+          content: [{ type: 'text', text: walletsSetupError(err, 'Could not open organisation budget setup.') }],
+        };
+      }
+    });
+
     const walletSetupTools = [
-      ['wallets_prepare_setup', 'Prepare organization wallet setup', WALLETS_PREPARE_SETUP_DESCRIPTION, walletsPrepareSetupInputSchema, walletsPrepareSetupOutputSchema, false, prepareWalletSetupForCaller, 'Wallet setup preview failed.'],
+      ['wallets_prepare_setup', 'Set up organisation budget', WALLETS_PREPARE_SETUP_DESCRIPTION, walletsPrepareSetupInputSchema, walletsPrepareSetupOutputSchema, false, prepareWalletSetupForCaller, 'Wallet setup preview failed.'],
       ['wallets_execute_setup', 'Create organization wallet', WALLETS_EXECUTE_SETUP_DESCRIPTION, walletsExecuteSetupInputSchema, walletsExecuteSetupOutputSchema, true, executeWalletSetupForCaller, 'Wallet setup failed.'],
       ['wallets_prepare_payment_order', 'Prepare wallet Razorpay order', WALLETS_PREPARE_PAYMENT_ORDER_DESCRIPTION, walletsPreparePaymentOrderInputSchema, walletsPreparePaymentOrderOutputSchema, false, prepareWalletPaymentOrderForCaller, 'Payment order preview failed.'],
       ['wallets_execute_payment_order', 'Create wallet Razorpay order', WALLETS_EXECUTE_PAYMENT_ORDER_DESCRIPTION, walletsExecutePaymentOrderInputSchema, walletsExecutePaymentOrderOutputSchema, true, executeWalletPaymentOrderForCaller, 'Payment order failed.'],

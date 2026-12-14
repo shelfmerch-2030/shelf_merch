@@ -27,6 +27,7 @@ const requestSchema = z.object({
 
 export const BUDGET_PREPARE_DESCRIPTION = [
   'Preview a company wallet budget top-up / allocation to one or more existing departments (dashboard Allocate Budget top-up flow).',
+  'Do NOT use this for first-time organisation / organization budget setup or creating the initial wallet — use wallets_open_setup / wallets_prepare_setup instead.',
   'Company admins only. Amounts must be positive INR deltas assigning unallocated organization wallet cash to a department.',
   'Returning, reclaiming, or withdrawing department budget back to the organization wallet is not supported — do not offer or attempt negative amounts.',
   'Use wallet_list_balances for unallocatedAmount and entities_list for entityId and current allocatedAmount.',
