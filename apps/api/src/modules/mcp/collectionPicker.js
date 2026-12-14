@@ -344,7 +344,9 @@ async function presentTicket(ticket, { pickerPageUrl = '', matchCount } = {}) {
   };
 }
 
-export async function prepareCollectionProductPicker({ tenantId, actorUserId, input, swagWorkflowId, categoryIds }) {
+export async function prepareCollectionProductPicker({
+  tenantId, actorUserId, input, swagWorkflowId, categoryIds, preserveLegacyAccessories = false,
+}) {
   await ensureIndexes();
   const actor = await loadMcpActor({ tenantId, actorUserId });
   assertAdmin(actor);
@@ -353,7 +355,7 @@ export async function prepareCollectionProductPicker({ tenantId, actorUserId, in
   const index = indexSwagCategories((await listCatalogCategories()).categories);
   const exactIds = categoryIds || parsed.data.categoryIds;
   const { selected, legacy, ambiguous, unknown } = resolveSwagCategories(index, exactIds || parsed.data.categories,
-    { allowLegacyNames: !exactIds });
+    { allowLegacyNames: !exactIds, preserveLegacyAccessories });
   if (ambiguous.length) throw invalid('More than one catalog category matches. Choose its full category path.');
   if (unknown.length) throw invalid('One or more selected catalog categories are no longer available.');
   const categories = normalizeCategories([...selected.map(item => item.label), ...legacy]);
@@ -598,6 +600,7 @@ export async function prepareCollectionProductPickerForCaller(ctx, args) {
     tenantId: caller.tenantId,
     actorUserId: caller.user.userId,
     input: args,
+    preserveLegacyAccessories: true,
   });
 }
 

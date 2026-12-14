@@ -2,6 +2,8 @@ import { categoryFilter, categoryFilterNames } from '../catalog/catalogFilters.j
 
 const normalize = value => String(value).trim().toLowerCase().replace(/\s+/g, ' ');
 const pathLabel = path => path.join(' > ');
+const categoryIdPattern = /^[a-f\d]{24}$/i;
+const isBareCategoryName = value => !value.includes('>') && !categoryIdPattern.test(normalize(value));
 
 /**
  * Turn stored category paths (e.g. "Apparel > Apparel > Polo") into clean,
@@ -66,19 +68,22 @@ export function indexSwagCategories(nodes, ancestors = [], entries = []) {
   return entries;
 }
 
-export function resolveSwagCategories(index, values, { allowLegacyNames = false } = {}) {
+export function resolveSwagCategories(index, values, { allowLegacyNames = false, preserveLegacyAccessories = false } = {}) {
   const selected = new Map();
   const unknown = [];
   const ambiguous = [];
   const legacy = [];
+  // Apply the override only to requests composed entirely of bare names.
+  const legacyAccessories = preserveLegacyAccessories && allowLegacyNames && values.every(isBareCategoryName);
   for (const value of values) {
     const key = normalize(value);
-    const matches = /^[a-f\d]{24}$/i.test(key) ? index.filter(item => item.id === key)
+    const matches = categoryIdPattern.test(key) ? index.filter(item => item.id === key)
       : value.includes('>') ? index.filter(item => pathLabel(item.path.map(normalize)) === pathLabel(value.split('>').map(normalize)))
         : index.filter(item => normalize(item.name) === key);
-    if (matches.length === 1) selected.set(matches[0].id, matches[0]);
-    else if (matches.length > 1) ambiguous.push(value);
-    else if (allowLegacyNames && !value.includes('>') && !/^[a-f\d]{24}$/i.test(key)) legacy.push(value);
+    if (matches.length > 1) ambiguous.push(value);
+    else if (legacyAccessories && key === 'accessories') legacy.push('Accessories');
+    else if (matches.length === 1) selected.set(matches[0].id, matches[0]);
+    else if (allowLegacyNames && isBareCategoryName(value)) legacy.push(value);
     else unknown.push(value);
   }
   return { selected: [...selected.values()], unknown, ambiguous, legacy };
