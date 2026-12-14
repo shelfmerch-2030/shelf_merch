@@ -14,6 +14,51 @@ const unavailable = message => new ApiError(503, message, 'SWAG_RENDERER_UNAVAIL
 let active = false;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 export const rendererConfigured = () => Boolean(process.env.SWAG_RENDERER_EXECUTABLE);
+
+/** Drop Chromium only. Production API may stay root; Chrome keeps its sandbox. */
+export function chromiumIdentity({
+  platform = process.platform,
+  getuid = typeof process.getuid === 'function' ? process.getuid.bind(process) : null,
+  env = process.env,
+} = {}) {
+  if (platform === 'win32' || typeof getuid !== 'function' || getuid() !== 0) return null;
+  const uid = Number.parseInt(env.SWAG_RENDERER_UID || '999', 10);
+  const gid = Number.parseInt(env.SWAG_RENDERER_GID || '987', 10);
+  if (!Number.isInteger(uid) || uid <= 0 || !Number.isInteger(gid) || gid <= 0) {
+    throw unavailable('Renderer identity is not configured for root execution.');
+  }
+  return { uid, gid };
+}
+
+export async function ownRendererProfile(profile, identity) {
+  if (!identity) return;
+  await fs.chown(profile, identity.uid, identity.gid);
+}
+
+/** Like `env -i` for privilege-dropped Chrome: Crashpad needs HOME, never root session/secrets. */
+export function chromeEnvironment(identity, env = process.env) {
+  if (!identity) return undefined;
+  return {
+    HOME: env.SWAG_RENDERER_HOME || '/var/lib/shelfmerch-renderer',
+    USER: env.SWAG_RENDERER_USER || 'shelfmerch-renderer',
+    LOGNAME: env.SWAG_RENDERER_USER || 'shelfmerch-renderer',
+    PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    LANG: env.SWAG_RENDERER_LANG || 'C.UTF-8',
+  };
+}
+
+export function chromeSpawnOptions(identity, env = process.env) {
+  const options = {
+    windowsHide: true,
+    stdio: ['ignore', 'ignore', 'pipe'],
+  };
+  if (!identity) return options;
+  options.uid = identity.uid;
+  options.gid = identity.gid;
+  options.env = chromeEnvironment(identity, env);
+  return options;
+}
+
 export async function rendererVersion() {
   if (!rendererConfigured()) throw unavailable('Automatic artwork is not configured. You can use the existing designer.');
   let manifest, bundle;
@@ -29,7 +74,7 @@ export async function rendererVersion() {
 }
 
 /** One bounded, API-owned browser job. No UI, customer session or remote URL. */
-export async function withSwagRenderer(run, { signal } = {}) {
+export async function withSwagRenderer(run, { signal, identity = chromiumIdentity() } = {}) {
   const version = await rendererVersion();
   if (active) throw new ApiError(503, 'Artwork rendering is busy. Your saved design has not changed.', 'SWAG_RENDERER_BUSY');
   active = true;
@@ -38,10 +83,11 @@ export async function withSwagRenderer(run, { signal } = {}) {
   const close = error => { stopped = true; for (const row of pending.values()) { clearTimeout(row.timer); row.reject(error || unavailable('Renderer stopped')); } pending.clear(); };
   try {
     profile = await fs.mkdtemp(path.join(profileRoot, 'shelfmerch-render-'));
+    await ownRendererProfile(profile, identity);
     child = spawn(process.env.SWAG_RENDERER_EXECUTABLE, ['--headless=new', '--disable-gpu', '--disable-extensions', '--no-first-run',
       '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync',
       '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'],
-    { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    chromeSpawnOptions(identity));
     child.stderr.on('data', bytes => { if (diagnostics.length < 4000) diagnostics += String(bytes).slice(0, 4000 - diagnostics.length); });
     child.once('error', error => { exit = error; close(error); });
     child.once('exit', () => { exit = unavailable('Renderer exited before completion'); close(exit); });
