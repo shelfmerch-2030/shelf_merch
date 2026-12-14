@@ -164,6 +164,12 @@ const envSchema = z.object({
   /** Comma-separated test recipients or @domains allowed to receive real emails from staging. */
   EMAIL_TEST_ALLOWLIST: z.string().optional().default(''),
   /**
+   * Staging-only: when true, signup verification OTP emails are sent via configured live SMTP
+   * to any signup recipient (bypass EMAIL_TEST_ALLOWLIST for that mail only). Never enables
+   * invitations, password resets, campaigns, or other mail. Ignored outside APP_ENV=staging.
+   */
+  STAGING_SIGNUP_OTP_REAL_EMAIL: z.enum(['true', 'false']).optional().default('false'),
+  /**
    * Public base URL for transactional email brand images (no trailing slash).
    * Production: set https://shelfmerch.io/email-assets (or leave empty — same default).
    * Local/dev: leave empty → CID inline images for SMTP testing (no data URIs).
