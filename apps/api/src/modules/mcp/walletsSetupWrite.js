@@ -84,17 +84,18 @@ const paymentVerifySchema = z.object({
 }).strict();
 
 export const WALLETS_OPEN_SETUP_DESCRIPTION = [
-  'Open first-time organisation / organization budget (wallet) setup when the user asks to set up organisation budget, create company budget, configure initial wallet, or similar.',
-  'Call this immediately for those natural-language requests so ChatGPT opens the interactive organisation budget setup form (budget name, amount, period, billing address, PIN, mobile, GSTIN, funding method).',
+  'Company admins only. Start the guided ShelfMerch organisation / organization budget setup when the user asks to set up organisation budget, create company budget, configure initial wallet, or similar.',
+  'Call this immediately with no required arguments so the interactive budget setup card opens.',
+  'Pass name, amount, or fundingMethod only if the user already provided them. Let the interactive card collect budget name, amount, period, billing address, PIN, mobile, GSTIN, funding method, optional PO upload, review, and explicit confirmation.',
   'Do not ask for those fields in chat. Do not call wallets_prepare_setup to open the form, and never call wallets_prepare_setup with missing required fields.',
-  'After the user submits this form, call wallets_prepare_setup with the completed form values for validation and preview.',
+  'Opening this card does not create a wallet. Preview validation still uses wallets_prepare_setup after the card submits completed values.',
   'Do not use for department budget allocation (budget_prepare_allocation) or topping up an existing funded wallet (wallets_open_topup / wallets_prepare_topup).',
 ].join(' ');
 
 export const WALLETS_PREPARE_SETUP_DESCRIPTION = [
   'Preview first-time organization budget (wallet) setup — dashboard EmptyBudgetState → Step1Wallet.',
-  'Call only after the wallets_open_setup interactive form is submitted, or after a completed document-upload handoff, with every required field already filled.',
-  'Do not call this tool to open the setup form, and do not call it with missing required fields. Prefer wallets_open_setup for natural-language first-time setup so the form opens.',
+  'Call only with completed values from the wallets_open_setup interactive card (or after a completed document-upload handoff).',
+  'Do not call this tool to open the setup form, and do not call it with missing required fields. Prefer wallets_open_setup for natural-language first-time setup so the card opens.',
   'Required validated fields remain budget name, billing address, PIN, mobile, GSTIN, plus amount, period, and funding method from the form. Do not weaken those checks.',
   'Period start/end match the dashboard date inputs: use YYYY-MM-DD (example 2026-04-01). Same optional/nullable rules as POST /wallets/setup.',
   'Funding methods: po_upload (Upload Agreement / PO) or online (Pay Online / Razorpay).',
@@ -136,14 +137,15 @@ export const WALLETS_EXECUTE_PAYMENT_VERIFY_DESCRIPTION = [
   'Never marks funding successful without signature verification. Wallet funding stays pending finance approval.',
 ].join(' ');
 
-/** Same fields as prepare — ChatGPT opens this interactive form when wallets_open_setup is selected. */
-export const walletsOpenSetupInputSchema = setupRequestSchema;
+/** Zero-required-input launcher — interactive card collects required budget/billing fields. */
+export const walletsOpenSetupInputSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  amount: z.coerce.number().nonnegative().optional(),
+  fundingMethod: z.enum(['po_upload', 'online']).optional(),
+}).strict();
 export const walletsOpenSetupOutputSchema = z.object({
   reply: z.string(),
   availability: z.enum(['not_configured', 'configured']),
-  nextTool: z.literal('wallets_prepare_setup').optional(),
-  collectInChat: z.literal(false).optional(),
-  setup: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const walletsPrepareSetupInputSchema = setupRequestSchema;
@@ -930,11 +932,10 @@ function requireCaller(ctx) {
 }
 
 /**
- * Natural-language entry: ChatGPT opens the interactive setup form from this tool's
- * input schema. After the user submits completed values, return them for prepare —
- * do not run prepare until that completed submission.
+ * Natural-language launcher: opens the interactive organisation budget card.
+ * Does not create a wallet and does not run prepare — the card submits completed values.
  */
-export async function openWalletSetup({ tenantId, input }) {
+export async function openWalletSetup({ tenantId, input = {} }) {
   const balances = await listWalletBalancesRead({ tenantId });
   if (balances.availability !== 'not_configured') {
     return {
@@ -942,18 +943,18 @@ export async function openWalletSetup({ tenantId, input }) {
       availability: 'configured',
     };
   }
-  const parsed = setupRequestSchema.safeParse(businessInput(input));
-  if (!parsed.success) throw invalidDetails();
+  const prefill = {};
+  if (input?.name) prefill.name = String(input.name).trim();
+  if (input?.amount != null && input.amount !== '') prefill.amount = Number(input.amount);
+  if (input?.fundingMethod) prefill.fundingMethod = input.fundingMethod;
   return {
-    reply: 'Organisation budget setup form submitted. Call wallets_prepare_setup with these exact completed values for validation and preview. Do not re-ask for fields in chat.',
+    reply: 'Continue in the organisation budget setup card. Enter budget and billing details there — do not ask for those fields in chat. Opening this card does not create a wallet.',
     availability: 'not_configured',
-    nextTool: 'wallets_prepare_setup',
-    collectInChat: false,
-    setup: parsed.data,
+    prefill,
   };
 }
 
-export async function openWalletSetupForCaller(ctx, args) {
+export async function openWalletSetupForCaller(ctx, args = {}) {
   const caller = requireCaller(ctx);
   assertWriter({
     tenant: { _id: caller.tenantId },
@@ -964,7 +965,9 @@ export async function openWalletSetupForCaller(ctx, args) {
       scopeId: caller.user.scopeId,
     },
   });
-  return openWalletSetup({ tenantId: caller.tenantId, input: args });
+  const parsed = walletsOpenSetupInputSchema.safeParse(args || {});
+  if (!parsed.success) throw invalidDetails();
+  return openWalletSetup({ tenantId: caller.tenantId, input: parsed.data });
 }
 
 export async function prepareWalletSetupForCaller(ctx, args) {

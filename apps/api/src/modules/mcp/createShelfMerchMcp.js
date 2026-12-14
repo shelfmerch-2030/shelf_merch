@@ -95,14 +95,12 @@ import {
   WALLETS_EXECUTE_PAYMENT_ORDER_DESCRIPTION,
   WALLETS_EXECUTE_PAYMENT_VERIFY_DESCRIPTION,
   WALLETS_EXECUTE_SETUP_DESCRIPTION,
-  WALLETS_OPEN_SETUP_DESCRIPTION,
   WALLETS_PREPARE_PAYMENT_ORDER_DESCRIPTION,
   WALLETS_PREPARE_PAYMENT_VERIFY_DESCRIPTION,
   WALLETS_PREPARE_SETUP_DESCRIPTION,
   executeWalletPaymentOrderForCaller,
   executeWalletPaymentVerifyForCaller,
   executeWalletSetupForCaller,
-  openWalletSetupForCaller,
   prepareWalletPaymentOrderForCaller,
   prepareWalletPaymentVerifyForCaller,
   prepareWalletSetupForCaller,
@@ -112,8 +110,6 @@ import {
   walletsExecutePaymentVerifyOutputSchema,
   walletsExecuteSetupInputSchema,
   walletsExecuteSetupOutputSchema,
-  walletsOpenSetupInputSchema,
-  walletsOpenSetupOutputSchema,
   walletsPreparePaymentOrderInputSchema,
   walletsPreparePaymentOrderOutputSchema,
   walletsPreparePaymentVerifyInputSchema,
@@ -495,6 +491,7 @@ import { pointsSetupErrorPayload } from './pointsSetupErrors.js';
 import { readPointsSetupApp } from './pointsSetupApp.js';
 import { registerSwagConversationTools } from './swagConversationTools.js';
 import { registerStoreCreateTools } from './storeCreateTools.js';
+import { registerWalletSetupUiTools } from './walletSetupTools.js';
 import { beginPointsUpload, beginPointsUploadSchema, directPointsUploadOrigin, finishPointsUpload, finishPointsUploadSchema,
   POINTS_IMPORT_SCOPES } from './pointsDirectUpload.js';
 
@@ -537,6 +534,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
     const freshSwagGuidance = conversationalSwag
       ? 'For a new Create Swag Collection request, use collections_open_swag_setup. If there is already a legacy Swag Collection in this conversation, continue using its existing tools.' : '';
     registerStoreCreateTools(server, requireScopes, CATALOG_PRODUCT_CARD_MIME);
+    registerWalletSetupUiTools(server, requireScopes, CATALOG_PRODUCT_CARD_MIME);
     if (conversationalSwag) registerSwagConversationTools(server, requireScopes, CATALOG_PRODUCT_CARD_MIME);
     for (const [index, uri] of [MCP_RESULT_CARD_URI, ...MCP_RESULT_CARD_LEGACY_URIS].entries()) server.registerResource(index ? `workspace_result_card_legacy_${index}` : 'workspace_result_card', uri, {
       title: 'ShelfMerch workspace result',
@@ -1816,30 +1814,6 @@ export const shelfMerchMcpHandler = createMcpHandler(
         },
       );
     }
-
-    server.registerTool('wallets_open_setup', {
-      title: 'Set up organisation budget',
-      description: WALLETS_OPEN_SETUP_DESCRIPTION,
-      inputSchema: walletsOpenSetupInputSchema,
-      outputSchema: walletsOpenSetupOutputSchema,
-      scopeChallenge: requireScopes('wallets:setup'),
-      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
-      _meta: { securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }] },
-    }, async (args, ctx) => {
-      try {
-        const output = await openWalletSetupForCaller(ctx, args);
-        return {
-          content: [{ type: 'text', text: output.reply }],
-          structuredContent: output,
-        };
-      } catch (err) {
-        logger.error({ errName: err?.name, errCode: err?.code }, 'MCP wallets_open_setup failed');
-        return {
-          isError: true,
-          content: [{ type: 'text', text: walletsSetupError(err, 'Could not open organisation budget setup.') }],
-        };
-      }
-    });
 
     const walletSetupTools = [
       ['wallets_prepare_setup', 'Set up organisation budget', WALLETS_PREPARE_SETUP_DESCRIPTION, walletsPrepareSetupInputSchema, walletsPrepareSetupOutputSchema, false, prepareWalletSetupForCaller, 'Wallet setup preview failed.'],

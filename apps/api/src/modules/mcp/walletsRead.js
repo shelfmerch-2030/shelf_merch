@@ -11,7 +11,7 @@ import { hidesOrganizationWallet } from './walletVisibility.js';
 export const WALLET_BALANCES_DESCRIPTION = [
   'List ShelfMerch organization wallet balances for a company admin in the signed-in workspace.',
   'Company admins see every wallet. balance is organization cash. allocatedAmount is outstanding earmarks (allocations minus department spends), not the sum of department allocatedAmount columns. unallocatedAmount is balance minus allocatedAmount. fundingPending is true while a funding request awaits finance approval.',
-  'If availability is not_configured, present the returned setup offer. If the user agrees, call wallets_open_setup immediately so its interactive organisation budget form opens — do not ask for amount or billing fields in chat, and do not call wallets_prepare_setup until that form is submitted.',
+  'If availability is not_configured, present the returned setup offer. If the user agrees, call wallets_open_setup immediately with no required arguments so the interactive organisation budget card opens — do not ask for amount or billing fields in chat, and do not call wallets_prepare_setup until that card submits completed values.',
   'Wallet setup requires wallets:setup. Creating or funding a wallet requires explicit confirmation. Only offer initial setup when availability is not_configured.',
   'Entity managers do not receive organization wallet cash, the organization allocated total, or organization unallocated cash. Department allocated, spent, and remaining amounts come from entities_list.',
   'Funding documents, tax ids, contact details, and owner ids are not returned.',
