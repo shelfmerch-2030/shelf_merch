@@ -491,6 +491,7 @@ import { pointsSetupErrorPayload } from './pointsSetupErrors.js';
 import { readPointsSetupApp } from './pointsSetupApp.js';
 import { registerSwagConversationTools } from './swagConversationTools.js';
 import { registerStoreCreateTools } from './storeCreateTools.js';
+import { registerWalletSetupUiTools } from './walletSetupTools.js';
 import { beginPointsUpload, beginPointsUploadSchema, directPointsUploadOrigin, finishPointsUpload, finishPointsUploadSchema,
   POINTS_IMPORT_SCOPES } from './pointsDirectUpload.js';
 
@@ -533,6 +534,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
     const freshSwagGuidance = conversationalSwag
       ? 'For a new Create Swag Collection request, use collections_open_swag_setup. If there is already a legacy Swag Collection in this conversation, continue using its existing tools.' : '';
     registerStoreCreateTools(server, requireScopes, CATALOG_PRODUCT_CARD_MIME);
+    registerWalletSetupUiTools(server, requireScopes, CATALOG_PRODUCT_CARD_MIME);
     if (conversationalSwag) registerSwagConversationTools(server, requireScopes, CATALOG_PRODUCT_CARD_MIME);
     for (const [index, uri] of [MCP_RESULT_CARD_URI, ...MCP_RESULT_CARD_LEGACY_URIS].entries()) server.registerResource(index ? `workspace_result_card_legacy_${index}` : 'workspace_result_card', uri, {
       title: 'ShelfMerch workspace result',
@@ -1681,7 +1683,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       const scope = { securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }] };
       server.registerTool('wallets_open_topup', {
         title: 'Top up organisation wallet',
-        description: 'Open the payment method selector for an existing organisation wallet after collecting its walletId and amount. Use this first for a new top-up. Let the user choose Purchase Order or Online Payment in this card. Do not open an upload card, create a payment order, or request a document type while waiting for their choice.',
+        description: 'Open the payment method selector for an existing organisation wallet after collecting its walletId and amount. Use this first for a new top-up on a wallet that already exists. Do not use for first-time organisation budget setup — use wallets_open_setup. Let the user choose Purchase Order or Online Payment in this card. Do not open an upload card, create a payment order, or request a document type while waiting for their choice.',
         inputSchema: walletTopupContextSchema,
         scopeChallenge: requireScopes('wallets:setup'),
         annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -1814,7 +1816,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
     }
 
     const walletSetupTools = [
-      ['wallets_prepare_setup', 'Prepare organization wallet setup', WALLETS_PREPARE_SETUP_DESCRIPTION, walletsPrepareSetupInputSchema, walletsPrepareSetupOutputSchema, false, prepareWalletSetupForCaller, 'Wallet setup preview failed.'],
+      ['wallets_prepare_setup', 'Set up organisation budget', WALLETS_PREPARE_SETUP_DESCRIPTION, walletsPrepareSetupInputSchema, walletsPrepareSetupOutputSchema, false, prepareWalletSetupForCaller, 'Wallet setup preview failed.'],
       ['wallets_execute_setup', 'Create organization wallet', WALLETS_EXECUTE_SETUP_DESCRIPTION, walletsExecuteSetupInputSchema, walletsExecuteSetupOutputSchema, true, executeWalletSetupForCaller, 'Wallet setup failed.'],
       ['wallets_prepare_payment_order', 'Prepare wallet Razorpay order', WALLETS_PREPARE_PAYMENT_ORDER_DESCRIPTION, walletsPreparePaymentOrderInputSchema, walletsPreparePaymentOrderOutputSchema, false, prepareWalletPaymentOrderForCaller, 'Payment order preview failed.'],
       ['wallets_execute_payment_order', 'Create wallet Razorpay order', WALLETS_EXECUTE_PAYMENT_ORDER_DESCRIPTION, walletsExecutePaymentOrderInputSchema, walletsExecutePaymentOrderOutputSchema, true, executeWalletPaymentOrderForCaller, 'Payment order failed.'],

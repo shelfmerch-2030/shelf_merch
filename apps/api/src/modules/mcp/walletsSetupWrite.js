@@ -7,6 +7,7 @@ import { Wallet } from '../wallets/wallet.model.js';
 import { walletContactFieldsRequired } from '../wallets/walletContact.validation.js';
 import {
   assertTenantDocumentUrl,
+  listWalletBalancesRead,
   setupWallet,
 } from '../wallets/wallets.service.js';
 import {
@@ -82,14 +83,26 @@ const paymentVerifySchema = z.object({
   razorpaySignature: z.string().trim().min(1).max(200),
 }).strict();
 
-export const WALLETS_PREPARE_SETUP_DESCRIPTION = [
+export const WALLETS_OPEN_SETUP_DESCRIPTION = [
+  'Company admins only. Start the guided ShelfMerch organisation / organization budget setup when the user asks to set up organisation budget, create company budget, configure initial wallet, or similar.',
+  'Call this immediately with no required arguments so the interactive budget setup card opens.',
+  'Pass name, amount, or fundingMethod only if the user already provided them. Let the interactive card collect budget name, amount, period, billing address, PIN, mobile, GSTIN, funding method, optional PO upload, review, and explicit confirmation.',
+  'Do not ask for those fields in chat. Do not call wallets_prepare_setup to open the form, and never call wallets_prepare_setup with missing required fields.',
+  'Opening this card does not create a wallet. Preview validation still uses wallets_prepare_setup after the card submits completed values.',
+  'Do not use for department budget allocation (budget_prepare_allocation) or topping up an existing funded wallet (wallets_open_topup / wallets_prepare_topup).',
+].join(' ');
 
-  'Do NOT use this for Request top-up on an existing funded wallet — use wallets_prepare_topup (PO) or wallets_prepare_payment_order (online).',  'Preview organization budget (wallet) setup — dashboard EmptyBudgetState → Step1Wallet.',
-  'Collect every required field before calling: budget name, amount (INR), Period start (validFrom), Period end (validTo), billing address, PIN, mobile, GSTIN, and funding method.',
-  'Period start/end match the dashboard date inputs: use YYYY-MM-DD (example 2026-04-01). Same optional/nullable rules as POST /wallets/setup — still ask for them so the preview matches the dashboard Budget summary.',
+export const WALLETS_PREPARE_SETUP_DESCRIPTION = [
+  'Preview first-time organization budget (wallet) setup — dashboard EmptyBudgetState → Step1Wallet.',
+  'Call only with completed values from the wallets_open_setup interactive card (or after a completed document-upload handoff).',
+  'Do not call this tool to open the setup form, and do not call it with missing required fields. Prefer wallets_open_setup for natural-language first-time setup so the card opens.',
+  'Required validated fields remain budget name, billing address, PIN, mobile, GSTIN, plus amount, period, and funding method from the form. Do not weaken those checks.',
+  'Period start/end match the dashboard date inputs: use YYYY-MM-DD (example 2026-04-01). Same optional/nullable rules as POST /wallets/setup.',
   'Funding methods: po_upload (Upload Agreement / PO) or online (Pay Online / Razorpay).',
   'If po_upload and amount > 0: call wallets_prepare_document_upload, wait for the PDF upload, verify it with wallets_get_document_upload, then call this tool with documentTicketId.',
   'Do not claim a file pasted into chat was uploaded to ShelfMerch.',
+  'Do NOT use for department budget allocation — use budget_prepare_allocation.',
+  'Do NOT use for Request top-up on an existing funded wallet — use wallets_open_topup / wallets_prepare_topup or wallets_prepare_payment_order.',
   'Company admins only. Nothing is saved. Applying requires wallets_execute_setup after explicit user confirmation.',
 ].join(' ');
 
@@ -123,6 +136,17 @@ export const WALLETS_EXECUTE_PAYMENT_VERIFY_DESCRIPTION = [
   'Use after hosted checkout for online wallet setup or existing-wallet top-up.',
   'Never marks funding successful without signature verification. Wallet funding stays pending finance approval.',
 ].join(' ');
+
+/** Zero-required-input launcher — interactive card collects required budget/billing fields. */
+export const walletsOpenSetupInputSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  amount: z.coerce.number().nonnegative().optional(),
+  fundingMethod: z.enum(['po_upload', 'online']).optional(),
+}).strict();
+export const walletsOpenSetupOutputSchema = z.object({
+  reply: z.string(),
+  availability: z.enum(['not_configured', 'configured']),
+});
 
 export const walletsPrepareSetupInputSchema = setupRequestSchema;
 export const walletsExecuteSetupInputSchema = setupRequestSchema.extend({
@@ -905,6 +929,45 @@ function requireCaller(ctx) {
     throw new ForbiddenError('Organization wallet setup is not available for this account');
   }
   return caller;
+}
+
+/**
+ * Natural-language launcher: opens the interactive organisation budget card.
+ * Does not create a wallet and does not run prepare — the card submits completed values.
+ */
+export async function openWalletSetup({ tenantId, input = {} }) {
+  const balances = await listWalletBalancesRead({ tenantId });
+  if (balances.availability !== 'not_configured') {
+    return {
+      reply: 'An organisation budget already exists. Use wallets_open_topup to add funds, or budget_prepare_allocation to fund departments. Do not restart first-time setup.',
+      availability: 'configured',
+    };
+  }
+  const prefill = {};
+  if (input?.name) prefill.name = String(input.name).trim();
+  if (input?.amount != null && input.amount !== '') prefill.amount = Number(input.amount);
+  if (input?.fundingMethod) prefill.fundingMethod = input.fundingMethod;
+  return {
+    reply: 'Continue in the organisation budget setup card. Enter budget and billing details there — do not ask for those fields in chat. Opening this card does not create a wallet.',
+    availability: 'not_configured',
+    prefill,
+  };
+}
+
+export async function openWalletSetupForCaller(ctx, args = {}) {
+  const caller = requireCaller(ctx);
+  assertWriter({
+    tenant: { _id: caller.tenantId },
+    user: {
+      userId: caller.user.userId,
+      role: caller.user.role,
+      scopeType: caller.user.scopeType,
+      scopeId: caller.user.scopeId,
+    },
+  });
+  const parsed = walletsOpenSetupInputSchema.safeParse(args || {});
+  if (!parsed.success) throw invalidDetails();
+  return openWalletSetup({ tenantId: caller.tenantId, input: parsed.data });
 }
 
 export async function prepareWalletSetupForCaller(ctx, args) {
