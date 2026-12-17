@@ -387,11 +387,17 @@ export async function checkAllocationWallet(ctx, walletId, includeDepartments) {
   const wallet = await loadWallet(tenantId, walletId);
   if (wallet.currency !== 'INR') throw new ForbiddenError();
   if (!includeDepartments) return;
-  const { departments } = await listDepartments({ tenantId, user: actor.user, walletId });
+  const { departments, suggestedDepartments } = await listDepartments({ tenantId, user: actor.user, walletId });
+  const auth = ctx.http?.authInfo ?? ctx.authInfo;
+  const canManage = auth?.scopes?.includes('entities:write') === true;
   return {
     walletName: wallet.name,
     ...money(wallet.balance, wallet.allocatedAmount),
-    departments: departments.map(({ entityId, name, allocatedAmount }) => ({ entityId, name, allocatedAmount })),
+    canManage,
+    suggestions: canManage ? suggestedDepartments.filter(row => !row.alreadyExists) : [],
+    departments: departments.map(({ entityId, name, allocatedAmount, manager }) => ({
+      entityId, name, allocatedAmount, manager,
+    })),
   };
 }
 

@@ -1,10 +1,10 @@
 import { startAllocation, allocationStyles } from './budgetAllocationApp.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const MCP_RESULT_CARD_URI = 'ui://shelfmerch/workspace-result-v5.html';
+export const MCP_RESULT_CARD_URI = 'ui://shelfmerch/workspace-result-v6.html';
 export const MCP_RESULT_CARD_LEGACY_URIS = [
   'ui://shelfmerch/workspace-result-v1.html', 'ui://shelfmerch/workspace-result-v2.html',
-  'ui://shelfmerch/workspace-result-v3.html', 'ui://shelfmerch/workspace-result-v4.html',
+  'ui://shelfmerch/workspace-result-v3.html', 'ui://shelfmerch/workspace-result-v4.html', 'ui://shelfmerch/workspace-result-v5.html',
 ];
 export const MCP_RESULT_CARD_MIME = 'text/html;profile=mcp-app';
 

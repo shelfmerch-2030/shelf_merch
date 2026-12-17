@@ -111,56 +111,78 @@ it('keeps top-up and history follow-ups natural', async () => {
   }
 });
 
-it('opens an inline allocation, filters departments and requires explicit confirmation', async () => {
+async function withWizard(data, run) {
   const view = new Window();
   try {
-    const funds = { walletName: wallet.name, ...wallet };
-    const department = { entityId: '123456789012345678901234', name: 'Marketing', allocatedAmount: 2000 };
-    const after = { balance: 50000, allocatedAmount: 13000, unallocatedAmount: 37000 };
-    const confirmationId = 'private-confirmation-for-review';
-    const callTool = vi.fn()
-      .mockResolvedValueOnce({ _meta: { allocation: { ...funds, departments: [
-        { ...department, name: 'Design', entityId: '000000000000000000000000' }, department,
-      ] } } })
-      .mockResolvedValueOnce({ _meta: { allocation: { confirmationId, preview: {
-        walletId: wallet.id, walletName: wallet.name, before: funds, after, departments: [{ ...department, amount: 500 }],
-      } } } })
-      .mockResolvedValueOnce({ _meta: { allocation: { ...after, departments: [{ ...department, allocatedAmount: 2500 }], netChange: 500 } } });
+    const callTool = vi.fn().mockResolvedValueOnce({ _meta: { allocation: { ...wallet, walletName: 'Test Wallet', ...data } } });
     const sendFollowUpMessage = vi.fn();
     view.openai = { callTool, sendFollowUpMessage, toolResponseMetadata: { workspaceResultCard: overview() } };
     view.document.write(readWorkspaceResultCard().contents[0].text);
     view.eval(view.document.querySelector('script').textContent);
     const find = selector => view.document.querySelector(selector);
-    const change = (selector, value, event = 'input') => {
-      find(selector).value = value;
-      find(selector).dispatchEvent(new view.Event(event));
+    const button = label => [...view.document.querySelectorAll('button')].find(el => el.textContent.includes(label));
+    const type = (label, value) => {
+      const input = [...view.document.querySelectorAll('label')].find(el => el.textContent.includes(label)).querySelector('input');
+      input.value = value;
+      input.dispatchEvent(new view.Event('input'));
     };
-    find('button').click();
-    await vi.waitFor(() => expect(find('select')).toBeTruthy());
+    button('Allocate department budget').click();
+    await vi.waitFor(() => expect(find('.allocation .sm-value')).toBeTruthy());
     expect(callTool).toHaveBeenCalledWith('budget_card_open', { walletId: wallet.id });
-    change('input[type=search]', 'market');
-    expect(find('select').options).toHaveLength(2);
-    change('select', '1', 'change');
-    for (const invalid of ['-2', '0', '123.456', '37501']) {
-      change('#amount', invalid);
-      expect(find('.sm-primary').disabled).toBe(true);
-    }
-    change('#amount', '500');
-    expect(find('main').textContent).toContain('37,000.00');
-    find('.sm-primary').click();
-    await vi.waitFor(() => expect(find('h1').textContent).toBe('Review Allocation'));
-    const args = { walletId: wallet.id, entityId: department.entityId, amount: 500 };
-    expect(callTool).toHaveBeenLastCalledWith('budget_card_review', args);
-    expect(find('main').textContent).not.toMatch(/budget_|[a-f0-9]{24}|private-confirmation/);
-    const confirm = find('.sm-primary');
-    confirm.click();
-    confirm.click();
-    await vi.waitFor(() => expect(find('h1').textContent).toBe('Budget allocated'));
-    expect(callTool).toHaveBeenCalledTimes(3);
-    expect(callTool).toHaveBeenLastCalledWith('budget_card_confirm', { ...args, confirmationId });
-    expect(find('.sm-value').textContent).toContain('37,000.00');
+    await run({ find, button, type, callTool, view });
     expect(sendFollowUpMessage).not.toHaveBeenCalled();
   } finally {
     await view.happyDOM.abort();
   }
+}
+
+const marketing = { entityId: '123456789012345678901234', name: 'Marketing', allocatedAmount: 2000,
+  manager: { name: 'Mia', assigned: true } };
+
+it('skips onboarding for a configured department and confirms exactly once', async () => {
+  await withWizard({ departments: [marketing] }, async ({ find, type, button, callTool }) => {
+    for (const invalid of ['-2', '0', '123.456', '37501']) {
+      type('Add budget', invalid);
+      expect(button('Review allocation').disabled).toBe(true);
+    }
+    type('Add budget', '500');
+    const input = { walletId: wallet.id, allocations: [{ entityId: marketing.entityId, amount: 500 }] };
+    const confirmationId = 'private-confirmation-for-review';
+    callTool.mockResolvedValueOnce({ _meta: { allocation: {
+      rows: [{ name: 'Marketing', amount: 500, manager: 'Mia' }], before: 37500, total: 500, after: 37000,
+      steps: 1, next: { step: 'allocate', input, confirmationId },
+    } } }).mockResolvedValueOnce({ _meta: { allocation: { balance: 50000, allocatedAmount: 13000, unallocatedAmount: 37000 } } });
+    button('Review allocation').click();
+    await vi.waitFor(() => expect(find('h1').textContent).toBe('Review Allocation'));
+    expect(callTool).toHaveBeenLastCalledWith('budget_card_batch', input);
+    expect(find('main').textContent).not.toMatch(/budget_|[a-f0-9]{24}|private-confirmation/);
+    const confirm = button('Confirm allocation');
+    confirm.click();
+    confirm.click();
+    await vi.waitFor(() => expect(find('h1').textContent).toBe('Budget allocated'));
+    expect(callTool).toHaveBeenCalledTimes(3);
+    expect(callTool).toHaveBeenLastCalledWith('budget_card_allocate', { ...input, confirmationId });
+    expect(find('.sm-value').textContent).toContain('37,000.00');
+  });
+});
+
+it('keeps new department and manager details across edits and cancels without saving', async () => {
+  await withWizard({ departments: [], canManage: true }, async ({ find, type, button, callTool }) => {
+    for (const name of ['Design', 'Sales']) {
+      type('New department', name);
+      button('Add department').click();
+    }
+    button('Continue with 2').click();
+    button('Continue to budget').click();
+    expect(find('[role=status]').textContent).toContain('manager name');
+    type('Manager name', 'Ada');
+    type('Work email', 'ada@example.test');
+    button('Back to departments').click();
+    button('Continue with 2').click();
+    expect(find('input[type=email]').value).toBe('ada@example.test');
+    button('Back to departments').click();
+    button('Cancel').click();
+    expect(find('h1').textContent).toBe('Organisation Budget Overview');
+    expect(callTool).toHaveBeenCalledTimes(1);
+  });
 });

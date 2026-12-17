@@ -256,7 +256,12 @@ describe('wallet read tools', () => {
     const denied = await callTool(token, 'budget_card_open', { walletId: String(foreign._id) });
     expect(denied.isError).toBe(true);
     const data = (await open())._meta.allocation;
-    expect(data.departments).toEqual([{ name: 'Design', entityId: String(department._id), allocatedAmount: 0 }]);
+    expect(data.canManage).toBe(false);
+    const blocked = await mcpRequest(token, 'tools/call', {
+      name: 'budget_card_plan', arguments: { walletId, allocations: [] },
+    });
+    expect(blocked.status).toBe(403);
+    expect(data.departments).toMatchObject([{ name: 'Design', entityId: String(department._id), allocatedAmount: 0 }]);
     const args = { walletId, entityId: data.departments[0].entityId, amount: 500 };
     const tooMuch = await callTool(token, 'budget_card_review', { ...args, amount: 51000 });
     expect(tooMuch._meta.allocationError.refresh).toBe(true);
@@ -269,6 +274,53 @@ describe('wallet read tools', () => {
     expect((await confirm())._meta.allocation.unallocatedAmount).toBe(49500);
     expect((await confirm())._meta.allocation.allocatedAmount).toBe(500);
     expect(await WalletTransaction.countDocuments({ tenantId: tenant._id })).toBe(before + 1);
+  });
+
+  it('guides first-time setup, first managers and multi-department top-ups through separate confirmations', async () => {
+    const tenant = await makeTenant();
+    const admin = await makeUser(tenant, 'company_admin', 'tenant');
+    const wallet = await makeFundedWallet(tenant, { amount: 5000 });
+    const walletId = String(wallet._id);
+    const token = await issueOauth(tenant, admin, 'wallets:read wallets:allocate entities:read entities:write');
+    const call = (step, args = {}) => callTool(token, 'budget_card_' + step, { walletId, ...args });
+    const save = ({ step, input, confirmationId }) => call(step, { ...input, confirmationId });
+    const manager = name => ({ name, email: name.toLowerCase() + '@example.test', sendInvite: false });
+    const departments = [
+      { name: 'Design', manager: manager('Ada'), budget: 1000 },
+      { name: 'Operations', manager: manager('Max'), budget: 1200 },
+    ];
+    expect((await call('open'))._meta.allocation).toMatchObject({ canManage: true, departments: [] });
+    const setup = (await call('plan', { departments, allocations: [] }))._meta.allocation;
+    expect(setup).toMatchObject({ total: 2200, after: 2800, next: { step: 'setup' } });
+    expect((await call('open'))._meta.allocation.departments).toHaveLength(0);
+    const saved = (await save(setup.next))._meta.allocation;
+    expect(saved.unallocatedAmount).toBe(2800);
+    expect(saved.departments.map(d => d.managerName)).toEqual(['Ada', 'Max']);
+    expect((await save(setup.next))._meta.allocation.unallocatedAmount).toBe(2800);
+
+    const sales = await makeEntity(tenant, wallet, 'Sales');
+    const allocations = [
+      { entityId: String(sales._id), amount: 600 },
+      { entityId: saved.departments[0].entityId, amount: 400 },
+    ];
+    const mixed = await call('plan', { allocations, departments: [
+      { name: 'Support', manager: manager('Sue'), budget: 2000 },
+    ] });
+    expect(mixed._meta.allocationError.message).toMatch(/exceeds/);
+    const mixedReview = await call('plan', { allocations, departments: [
+      { name: 'Support', manager: manager('Sue'), budget: 200 },
+    ] });
+    expect(mixedReview._meta.allocation).toMatchObject({ total: 1200, after: 1600, steps: 2, next: { step: 'setup' } });
+    expect((await call('open'))._meta.allocation.departments).toHaveLength(3);
+    const withManager = [{ ...allocations[0], manager: manager('Sam') }, allocations[1]];
+    const plan = (await call('plan', { allocations: withManager }))._meta.allocation;
+    expect(plan.next.step).toBe('assign');
+    expect((await save(plan.next))._meta.allocation.managerName).toBe('Sam');
+    const review = (await call('batch', { allocations }))._meta.allocation;
+    expect(review).toMatchObject({ before: 2800, total: 1000, after: 1800 });
+    expect(review.rows.map(row => row.manager)).toEqual(['Sam', 'Ada']);
+    expect((await save(review.next))._meta.allocation.unallocatedAmount).toBe(1800);
+    expect((await save(review.next))._meta.allocation.unallocatedAmount).toBe(1800);
   });
 
   it('returns a tool error when the wallet query fails instead of offering setup', async () => {
