@@ -586,8 +586,9 @@ describe('MCP file upload UI', () => {
       await vi.waitFor(() => expect(element('topup-review').hidden).toBe(false));
       expect(element('document-details').hidden).toBe(true);
       expect(element('summary').hidden).toBe(true);
+      expect(element('review-wallet-name').textContent).toBe('Company budget');
       expect(element('review-amount').textContent).toContain('5,000');
-      for (const item of ['Company budget', 'misleading-agreement.pdf', docType, docType + ' number', 'REF-10', 'Finance approval required']) {
+      for (const item of ['misleading-agreement.pdf', docType, docType + ' number', 'REF-10', 'Finance approval required']) {
         expect(element('review-details').textContent).toContain(item);
       }
       expect(calledTools()).toEqual([config.tool, config.statusTool, 'wallets_prepare_topup']);
@@ -600,9 +601,17 @@ describe('MCP file upload UI', () => {
       expect(callTool).toHaveBeenLastCalledWith('wallets_execute_topup', {
         ...details, confirmationId: 'confirmation-from-server', idempotencyKey: 'wallet-pdf-topup:' + ticketId,
       });
-      stagedReplies.wallets_execute_topup({ structuredContent: { walletId, fundingApprovalStatus: 'pending' } });
+      stagedReplies.wallets_execute_topup({ structuredContent: {
+        walletId, fundingApprovalStatus: 'pending', currency: 'INR',
+        balance: 50000, allocatedAmount: 10000, unallocatedAmount: 40000,
+      } });
       await vi.waitFor(() => expect(element('status').textContent).toContain('Finance approval: pending'));
       expect(element('confirm-topup').hidden).toBe(true);
+      expect(element('review-approval').textContent).toBe('pending');
+      expect(element('review-approval').dataset.tone).toBe('pending');
+      expect(element('review-bar').hidden).toBe(false);
+      expect(element('receipt-balances').textContent).toContain('50,000');
+      expect(element('topup-review').classList.contains('is-complete')).toBe(true);
       element('confirm-topup').dispatchEvent(new view.Event('click'));
       expect(calledTools().filter(name => name === 'wallets_execute_topup')).toHaveLength(1);
       expect(sendFollowUpMessage).not.toHaveBeenCalled();
