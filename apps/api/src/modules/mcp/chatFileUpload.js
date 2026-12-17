@@ -13,15 +13,19 @@ const MB = 1024 * 1024;
 // https://help.openai.com/en/articles/9247338
 const DNS_HOSTNAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const FILE_HOST_SUFFIX = '.oaiusercontent.com';
-// These accounts were observed in ChatGPT's staging file transfers.
-// Azure account names alone do not prove OpenAI control or establish a regional naming policy.
-const OPENAI_AZURE_FILE_HOSTS = new Set([
-  'oaisdmntprcentralus',
-  'oaisdmntpreastus3',
-  'oaisdmntpraustraliaeast',
-  'oaisdmntprindiasocentral',
-  ...env.MCP_OPENAI_AZURE_FILE_ACCOUNTS,
-].map(account => `${account}.blob.core.windows.net`));
+// ChatGPT regional Azure accounts use the oaisdmntpr* prefix (account names are 3–24 chars).
+// Extra exact accounts can still be added via MCP_OPENAI_AZURE_FILE_ACCOUNTS.
+const OPENAI_AZURE_FILE_HOST = /^oaisdmntpr[a-z0-9]{1,14}\.blob\.core\.windows\.net$/;
+const EXTRA_OPENAI_AZURE_FILE_HOSTS = new Set(
+  env.MCP_OPENAI_AZURE_FILE_ACCOUNTS.map(account => `${account}.blob.core.windows.net`),
+);
+
+export function isAllowedChatDownloadHost(hostname) {
+  if (!hostname) return false;
+  if (hostname.endsWith(FILE_HOST_SUFFIX)) return true;
+  if (OPENAI_AZURE_FILE_HOST.test(hostname)) return true;
+  return EXTRA_OPENAI_AZURE_FILE_HOSTS.has(hostname);
+}
 
 export const CHAT_UPLOADS = {
   logo: {
@@ -60,8 +64,8 @@ export const CHAT_UPLOADS = {
     tool: 'wallets_store_chat_document',
     statusTool: 'wallets_get_document_upload',
     button: 'Upload document',
-    uri: 'ui://shelfmerch/upload-wallet-document-v18.html',
-    legacyUris: ['ui://shelfmerch/upload-wallet-document.html', 'ui://shelfmerch/upload-wallet-document-v2.html', 'ui://shelfmerch/upload-wallet-document-v3.html', 'ui://shelfmerch/upload-wallet-document-v4.html', 'ui://shelfmerch/upload-wallet-document-v5.html', 'ui://shelfmerch/upload-wallet-document-v6.html', 'ui://shelfmerch/upload-wallet-document-v7.html', 'ui://shelfmerch/upload-wallet-document-v8.html', 'ui://shelfmerch/upload-wallet-document-v9.html', 'ui://shelfmerch/upload-wallet-document-v10.html', 'ui://shelfmerch/upload-wallet-document-v11.html', 'ui://shelfmerch/upload-wallet-document-v12.html', 'ui://shelfmerch/upload-wallet-document-v13.html', 'ui://shelfmerch/upload-wallet-document-v14.html', 'ui://shelfmerch/upload-wallet-document-v15.html', 'ui://shelfmerch/upload-wallet-document-v16.html', 'ui://shelfmerch/upload-wallet-document-v17.html'],
+    uri: 'ui://shelfmerch/upload-wallet-document-v19.html',
+    legacyUris: ['ui://shelfmerch/upload-wallet-document.html', 'ui://shelfmerch/upload-wallet-document-v2.html', 'ui://shelfmerch/upload-wallet-document-v3.html', 'ui://shelfmerch/upload-wallet-document-v4.html', 'ui://shelfmerch/upload-wallet-document-v5.html', 'ui://shelfmerch/upload-wallet-document-v6.html', 'ui://shelfmerch/upload-wallet-document-v7.html', 'ui://shelfmerch/upload-wallet-document-v8.html', 'ui://shelfmerch/upload-wallet-document-v9.html', 'ui://shelfmerch/upload-wallet-document-v10.html', 'ui://shelfmerch/upload-wallet-document-v11.html', 'ui://shelfmerch/upload-wallet-document-v12.html', 'ui://shelfmerch/upload-wallet-document-v13.html', 'ui://shelfmerch/upload-wallet-document-v14.html', 'ui://shelfmerch/upload-wallet-document-v15.html', 'ui://shelfmerch/upload-wallet-document-v16.html', 'ui://shelfmerch/upload-wallet-document-v17.html', 'ui://shelfmerch/upload-wallet-document-v18.html'],
     scope: 'wallets:setup',
     title: 'Upload PO / Agreement',
     mime: 'application/pdf',
@@ -129,7 +133,7 @@ export function chatDownloadHostname(downloadUrl) {
 export async function downloadChatFileBytes(maxMb, file, { resolveHost = resolvePublicHostname, request = requestFile } = {}) {
   const url = parseRemoteUrl(file.download_url);
   const hostname = safeDownloadHostname(url);
-  if (!hostname || (!hostname.endsWith(FILE_HOST_SUFFIX) && !OPENAI_AZURE_FILE_HOSTS.has(hostname)) ||
+  if (!hostname || !isAllowedChatDownloadHost(hostname) ||
       url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) {
     throw downloadError('FILE_HOST_NOT_ALLOWED', { downloadHost: hostname, stage: 'url_policy' });
   }

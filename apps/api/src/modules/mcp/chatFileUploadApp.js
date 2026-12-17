@@ -465,16 +465,17 @@ export function startUpload(config, embedded) {
         } catch {
           pdfTransferDiagnostic('direct_s3', stage, resultCode);
           if (await checkTicket().catch(() => false)) return;
-          file.directFailed = !file.directId;
-          throw new Error(file.directId ? 'Could not verify the PDF. Check the connection and try again.'
-            : canUpload() && canDownload() ? 'Direct upload could not finish. Try again to upload through ChatGPT.'
-              : canDownload() && typeof bridge?.selectFiles === 'function'
-                ? 'Direct upload could not finish. Choose a file from ChatGPT or use the browser link.'
-              : 'Direct upload could not finish. Upload in ShelfMerch using the browser link.');
+          // Keep retrying Direct S3. Do not fall back to ChatGPT Azure hosts when Direct S3 is configured.
+          throw new Error(file.directId
+            ? 'Could not verify the PDF. Check the connection and try again.'
+            : 'Direct upload could not finish. Try again, or use Upload in browser.');
         }
       }
-      pdfTransferDiagnostic('chatgpt_fallback', 'route', !config.directOrigin ? 'direct_unavailable'
-        : file.directFailed ? 'previous_direct_attempt_failed' : 'no_native_file');
+      if (config.directOrigin && file.local) {
+        pdfTransferDiagnostic('direct_s3', 'route', 'chatgpt_fallback_skipped');
+        throw new Error('Direct upload could not finish. Try again, or use Upload in browser.');
+      }
+      pdfTransferDiagnostic('chatgpt_fallback', 'route', !config.directOrigin ? 'direct_unavailable' : 'no_native_file');
       if (!file.fileId && file.local) {
         let uploaded;
         try { uploaded = await withTimeout(bridge.uploadFile(file.local), 60_000); }

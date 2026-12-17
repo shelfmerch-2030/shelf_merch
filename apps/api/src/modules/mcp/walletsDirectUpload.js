@@ -18,7 +18,9 @@ export const beginDirectPdfSchema = z.object({
 export const finishDirectPdfSchema = z.object({ ticketId, uploadId: ticketId }).strict();
 
 export function directPdfOrigin() {
-  return env.MCP_S3_PDF_UPLOAD_ENABLED === 'true' ? temporaryS3UploadOrigin() : null;
+  // Prefer Direct S3 whenever private storage is configured. Set MCP_S3_PDF_UPLOAD_ENABLED=false to disable.
+  if (env.MCP_S3_PDF_UPLOAD_ENABLED === 'false') return null;
+  return temporaryS3UploadOrigin();
 }
 
 async function ownedTicket(ctx, id) {
