@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { mapCatalogProduct, mapCollection } from "@/services/mappers";
 import { CollectionInlineCard } from "./CollectionInlineCard";
 import { DesignedProductThumb } from "./DesignedProductThumb";
+import { SwagProductDetail } from "./SwagProductDetail";
+import { canTintSavedMockup } from "@/components/store/TintedGarment";
 import { savedDesignPreview, bakeTintedMockupLayers } from "./mockup-bake";
 import { CollectionViewDialog } from "@/features/shops/CollectionViewDialog";
 import { ProductThumb } from "@/features/shops/ProductThumb";
@@ -13,6 +15,10 @@ import { SwagSavedPreviews } from "@/features/copilot/SwagSavedPreviews";
 
 vi.mock("./mockup-bake", async original => ({ ...await original<typeof import("./mockup-bake")>(),
   bakeTintedMockupLayers: vi.fn().mockResolvedValue("data:image/png;base64,dGludA=="),
+}));
+vi.mock("@/components/store/TintedGarment", async original => ({
+  ...await original<typeof import("@/components/store/TintedGarment")>(),
+  canTintSavedMockup: vi.fn().mockResolvedValue(false),
 }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 const placement = { xPct: 50, yPct: 50, wPct: 20, rot: 0, printCxPct: 50, printCyPct: 50, printWPct: 70 };
@@ -80,6 +86,25 @@ it("a front mockup is never substituted for a missing back mockup", () => {
   render(<DesignedProductThumb product={product} {...savedDesignPreview(product)} view="back" />);
   expect(screen.getByRole("img").getAttribute("src")).not.toBe(product.mockupUrl);
 });
+it("tints the saved knockout back without rebuilding a missing shop placement", async () => {
+  const product = { ...collection().products[1], areaPlacements: undefined, placement };
+  vi.mocked(canTintSavedMockup).mockResolvedValueOnce(true);
+  const preview = (tintHex?: string) => (
+    <DesignedProductThumb product={product} artworkUrl="/shared.png" view="back" tintHex={tintHex} />
+  );
+  const view = render(preview());
+  const saved = screen.getByRole("img");
+  expect(saved).toHaveAttribute("src", product.mockupBackUrl);
+  view.rerender(preview("#5938db"));
+  await waitFor(() => expect(saved).toHaveStyle({ backgroundColor: "#5938db" }));
+  view.rerender(preview("#4169e1"));
+  expect(screen.getByRole("img")).toBe(saved);
+  expect(saved).toHaveStyle({ backgroundColor: "#4169e1" });
+  view.rerender(preview());
+  expect(saved.style.backgroundColor).toBe("");
+  expect(canTintSavedMockup).toHaveBeenCalledWith(product.mockupBackUrl);
+  expect(bakeTintedMockupLayers).not.toHaveBeenCalled();
+});
 it("explicit variant tints keep using saved product-specific placements instead of the default mockup", async () => {
   const product = collection().products[0]; render(<DesignedProductThumb product={product} {...savedDesignPreview(product)} tintHex="#123456" />);
   await waitFor(() => expect(bakeTintedMockupLayers).toHaveBeenCalled());
@@ -112,4 +137,39 @@ it("products with multiple catalog colours retain tinting", async () => {
   render(<DesignedProductThumb product={product} {...savedDesignPreview(product)} tintHex="#123456" />);
   await waitFor(() => expect(bakeTintedMockupLayers).toHaveBeenCalled());
   expect(screen.getByRole("img").getAttribute("src")).not.toBe(product.mockupUrl);
+});
+
+it("keeps white ink and saved back placement in both live previews when switching swatches", async () => {
+  const value = collection();
+  const product = {
+    ...value.products[1],
+    variants: [{ color: "White" }, { color: "Royal Blue", colorHex: "#4169e1" }],
+    printAreas: value.products[1].printAreas?.map(area =>
+      area.key === "back" ? { ...area, xIn: 7, yIn: 6, widthIn: 6, heightIn: 9 } : area,
+    ),
+    areaPlacements: {
+      ...value.products[1].areaPlacements,
+      back: { ...placement, printWPct: 75, artworkUrl: "/white-ink.png" },
+    },
+  };
+  // Opaque-corner masks stay on the live overlay after the canvas bake declines them.
+  const bake = vi.mocked(bakeTintedMockupLayers);
+  bake.mockResolvedValueOnce("").mockResolvedValueOnce("").mockResolvedValueOnce("");
+  const { container } = render(
+    <SwagProductDetail target={{ collection: value, product, pIdx: 1 }} onAddToShop={vi.fn()} />,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "Back view" }));
+  const mainImage = () => container.querySelector(".sf-pdp-media img");
+  expect(mainImage()).toHaveAttribute("src", product.mockupBackUrl);
+  fireEvent.click(screen.getByRole("button", { name: "Royal Blue" }));
+  await waitFor(() => expect(bake).toHaveBeenCalledTimes(3));
+  for (const selector of [".sf-pdp-media", '[aria-label="Back view"]']) {
+    const art = container.querySelector<HTMLImageElement>(selector + " .art-overlay-img")!;
+    expect(art).toHaveAttribute("src", "/white-ink.png");
+    expect(art.style.mixBlendMode).not.toBe("multiply");
+    expect(art.parentElement).toHaveStyle({ left: "35%", top: "25%", width: "30%", height: "37.5%" });
+    expect(art).toHaveStyle({ left: "50%", top: "50%", width: "75%" });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "White" }));
+  expect(mainImage()).toHaveAttribute("src", product.mockupBackUrl);
 });

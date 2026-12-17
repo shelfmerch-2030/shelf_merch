@@ -22,6 +22,8 @@ describe('demo leads', () => {
     const payload = {
       fullName: 'Asha Sharma',
       companyName: 'Acme India',
+      companySize: '51–200 employees',
+      industry: 'Technology',
       workEmail: 'ASHA@ACME.IN',
       mobileNumber: '+91 98765 43210',
       requirement: 'Employee Onboarding Kits',
@@ -36,6 +38,8 @@ describe('demo leads', () => {
     expect(lead).toMatchObject({
       fullName: 'Asha Sharma',
       companyName: 'Acme India',
+      companySize: '51–200 employees',
+      industry: 'Technology',
       workEmail: 'asha@acme.in',
       mobileNumber: '+91 98765 43210',
       requirement: 'Employee Onboarding Kits',
@@ -63,6 +67,8 @@ describe('demo leads', () => {
       {
         fullName: 'Asha Sharma',
         companyName: 'Acme India',
+        companySize: '51–200 employees',
+        industry: 'Technology',
         workEmail: 'asha@acme.in',
         mobileNumber: '+91 98765 43210',
         requirement: 'Employee Onboarding Kits',
@@ -81,6 +87,10 @@ describe('demo leads', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.pagination.total).toBe(2);
+    expect(res.body.items.find((lead) => lead.workEmail === 'asha@acme.in')).toMatchObject({
+      companySize: '51–200 employees',
+      industry: 'Technology',
+    });
     expect(res.body.items.map((lead) => lead.workEmail).sort()).toEqual([
       'asha@acme.in',
       'rohan@novaworks.in',

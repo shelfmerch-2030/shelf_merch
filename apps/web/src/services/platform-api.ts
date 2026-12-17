@@ -432,6 +432,8 @@ export type DemoLeadRow = {
   _id: string;
   fullName: string;
   companyName: string;
+  companySize?: string;
+  industry?: string;
   workEmail: string;
   mobileNumber: string;
   requirement?: string | null;

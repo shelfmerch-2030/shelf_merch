@@ -15,6 +15,8 @@ const demoLeadSchema = new mongoose.Schema(
   {
     fullName: { type: String, required: true, trim: true },
     companyName: { type: String, required: true, trim: true },
+    companySize: { type: String, trim: true, maxlength: 60 },
+    industry: { type: String, trim: true, maxlength: 120 },
     workEmail: { type: String, required: true, lowercase: true, trim: true },
     mobileNumber: { type: String, required: true, trim: true },
     requirement: { type: String, enum: DEMO_LEAD_REQUIREMENTS, default: null },
