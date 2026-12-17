@@ -7,9 +7,10 @@ vi.hoisted(async () => {
   const { readFileSync } = await import('node:fs');
   const { parse } = await import('dotenv');
   const template = parse(readFileSync(new URL('../../../deploy/env.staging.template', import.meta.url)));
-  const accounts = template.MCP_OPENAI_AZURE_FILE_ACCOUNTS;
-  if (!accounts) throw new Error('The staging template must define the Azure file accounts.');
-  vi.stubEnv('MCP_OPENAI_AZURE_FILE_ACCOUNTS', ` verifiedtestregion , ${accounts}`);
+  // Pattern covers oaisdmntpr*; verifiedtestregion is an explicit extra used by these tests.
+  const accounts = String(template.MCP_OPENAI_AZURE_FILE_ACCOUNTS || '').trim();
+  vi.stubEnv('MCP_OPENAI_AZURE_FILE_ACCOUNTS',
+    accounts ? ` verifiedtestregion , ${accounts}` : 'verifiedtestregion');
 });
 
 const signedPath = '/file-test?signature=private';
@@ -33,6 +34,8 @@ function response(statusCode = 200, headers = {}, body = pngBytes) {
 describe('ChatGPT file download host policy', () => {
   it.each(['files.oaiusercontent.com', cdn, centralUs, eastUs3, australiaEast, indiaSouthCentral, westUs3,
     'oaisdmntprnortheu.blob.core.windows.net', 'oaisdmntprdenmarkeast.blob.core.windows.net',
+    'oaisdmntprotherregion.blob.core.windows.net', 'oaisdmntprnortheu2.blob.core.windows.net',
+    'oaisdmntprdenmarkeast2.blob.core.windows.net', 'oaisdmntpreastus30.blob.core.windows.net',
     'verifiedtestregion.blob.core.windows.net'])(
     'downloads from %s using a pinned public address',
     async host => {
@@ -63,18 +66,17 @@ describe('ChatGPT file download host policy', () => {
     'https://files.oaiusercontent.com:8443/file',
     'https://files.oaiusercontent.com/file#fragment',
     'https://anotheraccount.blob.core.windows.net/file',
-    'https://oaisdmntprotherregion.blob.core.windows.net/file',
-    'https://oaisdmntprnortheu2.blob.core.windows.net/file',
-    'https://oaisdmntprdenmarkeast2.blob.core.windows.net/file',
     'https://oaisdmntprdenmarkeast.blob.core.windows.net.example.org/file',
-    'https://oaisdmntpreastus30.blob.core.windows.net/file',
-    'https://oaisdmntprindiasocentral2.blob.core.windows.net/file',
     'https://oaisdmntprindiasocentral.blob.core.windows.net.example.org/file',
     'https://verifiedtestregion2.blob.core.windows.net/file',
     'https://oaisdmntpreastus3.blob.core.windows.net.example.org/file',
     'https://oaisdmntprcentralus.privatelink.blob.core.windows.net/file',
     'https://oaisdmntprcentralus.blob.core.windows.net.example.org/file',
     'http://oaisdmntprcentralus.blob.core.windows.net/file',
+    'https://openaiaccount.blob.core.windows.net/file',
+    'https://oaisdmnt.blob.core.windows.net/file',
+    // Exceeds Azure's 24-char account limit (oaisdmntpr + suffix must be ≤24).
+    'https://oaisdmntprindiasocentral2.blob.core.windows.net/file',
   ])('blocks %s before DNS lookup', async url => {
     const resolveHost = vi.fn();
     const request = vi.fn();

@@ -5,6 +5,7 @@ export default defineConfig({
     environment: 'node',
     env: {
       NODE_ENV: 'test',
+      APP_ENV: 'local',
       // Existing MCP Inspector tests still present a ShelfMerch access JWT.
       // Production ignores this flag.
       MCP_ALLOW_LEGACY_JWT: 'true',
@@ -20,6 +21,12 @@ export default defineConfig({
       MSG91_OTP_TEMPLATE_ID: '',
       // Keep synthetic PO uploads on disk; never write to a configured cloud bucket.
       STORAGE_DRIVER: 'local',
+      MCP_S3_PDF_UPLOAD_ENABLED: 'false',
+      MCP_S3_POINTS_IMPORT_ENABLED: 'false',
+      MCP_PRIVATE_S3_BUCKET: '',
+      MCP_OAUTH_ISSUER: '',
+      BASE_URL: 'http://127.0.0.1:3001',
+      APP_URL: 'http://127.0.0.1:3001',
     },
     // Files share one DB — run sequentially. One worker avoids MongoMemory
     // replica-set respawn/OOM mid-suite. super-admin-layer is a second vitest
