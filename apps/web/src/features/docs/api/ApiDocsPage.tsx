@@ -19,6 +19,7 @@ const NAV = [
   { to: "#bulk-orders", label: "Bulk orders" },
   { to: "#print-placement", label: "Print placement" },
   { to: "#decoration-pricing", label: "Decoration pricing" },
+  { to: "#price-a-design", label: "Price a design" },
   { to: "#files", label: "Files" },
   { to: "#mockup-template", label: "Mockup template" },
   { to: "#read-orders", label: "Read orders" },
@@ -571,6 +572,98 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
       </p>
       <Code lang="json">{`"decoration_price": 96,
 "decoration": [{ "area": "front", "method": "dtf", "width_in": 8, "height_in": 6, "price": 96, "sized_by": "placement" }]`}</Code>
+
+      <DocsHeading id="price-a-design">Price a design before you publish</DocsHeading>
+      <p>
+        When your merchants design a product in your own editor, they need to know what it will cost before they set a
+        selling price. <code>POST /pricing/quote</code> returns ShelfMerch's per-unit charge for a catalog product with a
+        design: the product (or variant) price plus decoration for every print area. You only send the printed size
+        and method per area, with no artwork file and no order. An order with the same <code>print_areas</code> is
+        charged the same.
+      </p>
+      <Endpoint method="POST" path="/pricing/quote" />
+      <Code lang="json">{`{
+  "product_id": "665f1c…",
+  "quantity": 50,
+  "print_areas": [
+    { "area": "front", "method": "dtf",        "width_in": 4,  "height_in": 4 },
+    { "area": "back",  "method": "embroidery", "width_in": 10, "height_in": 12 }
+  ]
+}`}</Code>
+      <Code lang="json">{`{
+  "object": "price_quote",
+  "base_price": 400,
+  "decoration_price": 760,
+  "unit_price": 1160,
+  "line_total": 58000,
+  "decoration": [
+    { "area": "front", "method": "dtf", "width_in": 4, "height_in": 4, "sq_in": 16, "size_tier": null, "price": 40, "available_methods": ["dtf", "embroidery"] },
+    { "area": "back", "method": "embroidery", "width_in": 10, "height_in": 12, "sq_in": 120, "size_tier": null, "price": 720, "available_methods": ["dtf", "embroidery"] }
+  ],
+  "variants": [
+    { "id": "…", "size": "L",   "base_price": 400, "decoration_price": 760, "unit_price": 1160 },
+    { "id": "…", "size": "XXL", "base_price": 450, "decoration_price": 760, "unit_price": 1210 }
+  ],
+  "decoration_enabled": true,
+  "rate_card_updated_at": "2026-12-01T10:00:00.000Z",
+  "print_areas": [ { "key": "front", "label": "Front", "width_in": 10, "height_in": 12, "available_methods": ["dtf", "embroidery"] }, … ]
+}`}</Code>
+      <p>
+        How the example is worked out, with DTF at ₹2 per sq in (minimum ₹40) and embroidery at ₹6 per sq in:
+      </p>
+      <Table
+        head={["Print area", "Size", "Charge"]}
+        rows={[
+          ["Front, DTF", "4 × 4 in = 16 sq in", "16 × ₹2 = ₹32, below the minimum → ₹40"],
+          ["Back, embroidery", "10 × 12 in = 120 sq in", "120 × ₹6 = ₹720"],
+          ["Decoration per unit", "", "₹40 + ₹720 = ₹760"],
+          ["Your cost per unit (L)", "", "₹400 + ₹760 = ₹1,160"],
+        ]}
+      />
+      <ul>
+        <li>Omit <code>variant_id</code> to price every variant at once (sizes can have their own price); send it to price one.</li>
+        <li>Decoration is per unit. There are no quantity breaks; <code>quantity</code> only sets <code>line_total</code>. Shipping is not included; see <a href="#shipping-charges">shipping charges</a>.</li>
+        <li>Errors match orders: <code>print_area_not_found</code>, <code>artwork_out_of_bounds</code> (art larger than the area) and{" "}
+          <code>decoration_method_unavailable</code> (the message lists the methods you can use).</li>
+        <li><code>available_methods</code> lists what a merchant can choose for each area, with the default first.</li>
+      </ul>
+
+      <h3>When to call it</h3>
+      <Table
+        head={["Moment", "What to do"]}
+        rows={[
+          ["While the merchant edits", "Quote as they resize the artwork or change the method, waiting about 500 ms after the last change. Show the cost next to their price."],
+          ["When they publish", "Quote once, store unit_price and rate_card_updated_at with the product, and warn if their selling price is below the cost."],
+          ["Later", <>Check <code>GET /decoration-pricing</code> (or our changelog) from time to time. When <code>updated_at</code> is newer than the stored <code>rate_card_updated_at</code>, quote your products again and tell merchants whose margin shrank.</>],
+        ]}
+      />
+
+      <h3>The rate card</h3>
+      <Endpoint method="GET" path="/decoration-pricing" />
+      <p>
+        The live rates behind every charge. Use it to show a rate table, or to estimate instantly in your editor
+        without a call per change. Confirm with <code>POST /pricing/quote</code> before you save a price.
+      </p>
+      <Code lang="json">{`{
+  "object": "decoration_rate_card",
+  "enabled": true,
+  "pricing_basis": "per_sq_in",
+  "default_method": "dtf",
+  "size_tiers": [ { "label": "Small", "max_sq_in": 16 }, { "label": "Medium", "max_sq_in": 64 }, { "label": "Large", "max_sq_in": 144 }, { "label": "Oversized", "max_sq_in": null } ],
+  "methods": [
+    { "method": "dtf", "label": "DTF print", "enabled": true, "rate_per_sq_in": 2, "min_price": 40, "tier_prices": [60, 110, 170, 240] },
+    …
+  ],
+  "currency": "INR", "tax_inclusive": true,
+  "updated_at": "2026-12-01T10:00:00.000Z"
+}`}</Code>
+      <p>Each decorated print area is charged once per unit, and the charges add up:</p>
+      <ul>
+        <li><code>per_sq_in</code>: <code>max(min_price, rate_per_sq_in × width_in × height_in)</code>.</li>
+        <li><code>tiers</code>: <code>tier_prices[i]</code> for the first size tier whose <code>max_sq_in</code> is at least the artwork's square inches. The last tier (<code>max_sq_in: null</code>) takes anything larger.</li>
+        <li>Square inches are rounded to one decimal; each charge is rounded to whole rupees and includes GST.</li>
+        <li>A method with <code>enabled: false</code> can't be chosen. While the card's <code>enabled</code> is false, nothing is charged for decoration.</li>
+      </ul>
 
       <DocsHeading id="files">Files</DocsHeading>
       <Endpoint method="POST" path="/files" />

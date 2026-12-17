@@ -51,7 +51,8 @@ export async function getPublicRateCard() {
 }
 
 async function loadProduct(id) {
-  const filter = mongoose.isValidObjectId(id) ? { _id: id } : { sku: String(id) };
+  // An id, the product SKU, or one of its variant SKUs (what clients often store as 'the vendor SKU').
+  const filter = mongoose.isValidObjectId(id) ? { _id: id } : { $or: [{ sku: String(id) }, { 'variants.sku': String(id) }] };
   const product = await CatalogProduct.findOne({ ...filter, status: 'active' })
     .select('sku name basePriceInr printAreas physicalDimensions dpi customizationMethods variants status')
     .lean();
@@ -74,8 +75,7 @@ export async function quoteDesignPrice({ body }) {
   const [product, { rateCard, updatedAt }] = await Promise.all([loadProduct(body.product_id), getRateCardWithMeta()]);
   const quantity = body.quantity ?? 1;
 
-  const enabledVariants = (product.variants ?? []).filter((v) => v.enabled !== false);
-  let variants = enabledVariants;
+  let variants = (product.variants ?? []).filter((v) => v.enabled !== false);
   if (body.variant_id) {
     const v = (product.variants ?? []).find((x) => String(x._id) === String(body.variant_id));
     if (!v || v.enabled === false) {
@@ -175,7 +175,7 @@ export async function quoteDesignPrice({ body }) {
     variants: priced,
     decoration_enabled: rateCard.enabled,
     rate_card_updated_at: iso(updatedAt),
-    // Print areas not in the request, so a client can offer them (all are unpriced until sent).
+    // Every print area, so a client can offer the ones not in the design yet.
     print_areas: areas.map((a) => ({ key: a.key, label: a.label, width_in: a.widthIn, height_in: a.heightIn, available_methods: allowedMethods(rateCard, product, a) })),
   };
 }

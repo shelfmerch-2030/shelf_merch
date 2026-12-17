@@ -8,6 +8,8 @@ import {
   buildRequestDemoWhatsAppHref,
   buildRequestDemoWhatsAppMessage,
   getRequestDemoFirstName,
+  requestDemoCompanySizes,
+  requestDemoIndustries,
   requestDemoRequirements,
   type DemoLeadFormValues,
 } from "./model";
@@ -30,6 +32,8 @@ function readLeadFormValues(form: HTMLFormElement): DemoLeadFormValues {
   return {
     fullName: String(formData.get("fullName") ?? "").trim(),
     companyName: String(formData.get("companyName") ?? "").trim(),
+    companySize: String(formData.get("companySize") ?? "").trim(),
+    industry: String(formData.get("industry") ?? "").trim(),
     workEmail: String(formData.get("workEmail") ?? "").trim(),
     mobileNumber: String(formData.get("mobileNumber") ?? "").trim(),
     requirement: String(formData.get("requirement") ?? "").trim(),
@@ -104,6 +108,8 @@ export function RequestDemoForm({
         body: JSON.stringify({
           fullName: values.fullName,
           companyName: values.companyName,
+          companySize: values.companySize || undefined,
+          industry: values.industry || undefined,
           workEmail: values.workEmail,
           mobileNumber: values.mobileNumber,
           requirement: values.requirement || undefined,
@@ -326,6 +332,31 @@ export function RequestDemoForm({
             disabled={isSubmitting}
           />
         </div>
+
+        {[
+          {
+            name: "companySize",
+            id: "company-size",
+            label: "Company Size",
+            options: requestDemoCompanySizes,
+          },
+          { name: "industry", id: "industry", label: "Industry", options: requestDemoIndustries },
+        ].map(({ name, id, label, options }) => (
+          <div className="request-demo__field" key={name}>
+            <label htmlFor={`${idPrefix}-${id}`}>{label}</label>
+            <div className="request-demo__select-wrap">
+              <select id={`${idPrefix}-${id}`} name={name} defaultValue="" disabled={isSubmitting}>
+                <option value="">{label}</option>
+                {options.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={18} aria-hidden="true" />
+            </div>
+          </div>
+        ))}
 
         <div className="request-demo__field request-demo__field--wide">
           <label id={`${idPrefix}-requirement-label`} htmlFor={`${idPrefix}-requirement`}>
