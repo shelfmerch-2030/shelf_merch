@@ -34,6 +34,33 @@ function isKnockoutMask(img: ImageData): boolean {
   return total > 0 && nonOpaque / total > 0.08;
 }
 
+// A saved knockout PNG already contains the print and shadows. Only the
+// garment is transparent, so a background colour preserves every printed pixel.
+const knockoutChecks = new Map<string, Promise<boolean>>();
+export function canTintSavedMockup(src: string): Promise<boolean> {
+  const cached = knockoutChecks.get(src);
+  if (cached) return cached;
+  const check = checkSavedMockup(src).catch(() => {
+    knockoutChecks.delete(src);
+    return false;
+  });
+  knockoutChecks.set(src, check);
+  if (knockoutChecks.size > 64) knockoutChecks.delete(knockoutChecks.keys().next().value!);
+  return check;
+}
+
+async function checkSavedMockup(src: string) {
+  const image = new Image();
+  image.src = mediaUrlForCanvas(src);
+  await image.decode();
+  const sample = document.createElement("canvas");
+  sample.width = sample.height = 96;
+  const ctx = sample.getContext("2d");
+  if (!ctx) return false;
+  ctx.drawImage(image, 0, 0, sample.width, sample.height);
+  return isKnockoutMask(ctx.getImageData(0, 0, sample.width, sample.height));
+}
+
 function recolorImageData(img: ImageData, target: [number, number, number]) {
   const { data, width: w, height: h } = img;
   const idx = (x: number, y: number) => (y * w + x) * 4;
@@ -131,11 +158,13 @@ export function TintedGarment({
   hex,
   alt = "",
   style,
+  onAspectRatioChange,
 }: {
   src?: string;
   hex?: string;
   alt?: string;
   style?: CSSProperties;
+  onAspectRatioChange?: (ratio: number) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
@@ -153,6 +182,7 @@ export function TintedGarment({
     const image = new Image();
     image.onload = () => {
       if (cancelled) return;
+      onAspectRatioChange?.(image.naturalWidth / image.naturalHeight);
       const canvas = canvasRef.current;
       if (!canvas) return;
       const scale = Math.min(1, MAX_DIM / Math.max(image.naturalWidth, image.naturalHeight));
@@ -184,7 +214,7 @@ export function TintedGarment({
     return () => {
       cancelled = true;
     };
-  }, [tintSrc, hex]);
+  }, [tintSrc, hex, onAspectRatioChange]);
 
   if (!resolved) {
     return (

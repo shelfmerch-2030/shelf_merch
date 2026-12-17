@@ -15,7 +15,7 @@ vi.mock("./api", () => ({
 }));
 
 import { apiFetch } from "./api";
-import { createCollectionApi, updateCollectionApi, uploadCollectionMockupsApi } from "./mutations-api";
+import { addProductToShopApi, createCollectionApi, updateCollectionApi, uploadCollectionMockupsApi } from "./mutations-api";
 
 const apiFetchMock = vi.mocked(apiFetch);
 
@@ -42,6 +42,25 @@ function collectionDoc(id: string, catalog: UiProduct[], mockupUrls: string[] = 
 describe("collection mockup batching and publish rollback", () => {
   beforeEach(() => {
     apiFetchMock.mockReset();
+  });
+
+  it("copies every print location when adding a saved design to a shop", async () => {
+    const base = product("aaaaaaaaaaaaaaaaaaaaaaaa", "Polo");
+    const left = { xPct: 56, yPct: 30, wPct: 6, rot: 0, printWPct: 92, artworkUrl: "/chest.png" };
+    const back = { xPct: 50, yPct: 42, wPct: 18, rot: 0, printWPct: 75, artworkUrl: "/back-print.png" };
+    apiFetchMock.mockResolvedValueOnce(collectionDoc("shop-copy", [base]));
+    await addProductToShopApi({
+      shopId: "shop1", collection: { name: "Team" }, catalog: [base],
+      product: {
+        ...base, mockupUrl: "/front.png", mockupBackUrl: "/back.png",
+        placement: left, areaPlacements: { left, back },
+      },
+    });
+    const body = JSON.parse(String(apiFetchMock.mock.calls[0][1]?.body));
+    expect(body.productRefs[0]).toMatchObject({
+      catalogProductId: base.id, mockupUrl: "/front.png", mockupBackUrl: "/back.png",
+      placement: left, placements: [{ key: "left", ...left }, { key: "back", ...back }],
+    });
   });
 
   it("uploads a single product mockup in one request", async () => {

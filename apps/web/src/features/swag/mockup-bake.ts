@@ -26,12 +26,15 @@ function paintArtworkInPrintPlate(
     printRect: { x: number; y: number; w: number; h: number; rotationDeg: number };
     rel: { cx: number; cy: number; w: number; rot: number };
     aspect: number;
+    tinted?: boolean;
   },
 ) {
   const { art, originX, originY, printRect, rel, aspect } = args;
   const w0 = printRect.w * rel.w;
   const h0 = w0 * aspect;
-  const blend = printBlendForFabric(samplePlateLuminance(ctx, originX, originY, printRect));
+  const blend = args.tinted
+    ? TINTED_PRINT_BLEND
+    : printBlendForFabric(samplePlateLuminance(ctx, originX, originY, printRect));
   ctx.save();
   ctx.translate(originX + printRect.x, originY + printRect.y);
   const plateRot = ((printRect.rotationDeg || 0) * Math.PI) / 180;
@@ -98,6 +101,9 @@ function samplePlateLuminance(
   }
 }
 
+// Multiplying white ink by any swatch just reproduces the garment colour.
+export const TINTED_PRINT_BLEND = { op: "source-over", alpha: 0.94 } as const;
+
 /**
  * How baked artwork is composited onto the garment.
  * - Light fabric → multiply, so the print picks up folds and shadows.
@@ -111,7 +117,7 @@ export function printBlendForFabric(lum: number | null): {
 } {
   if (lum == null || lum >= 0.62) return { op: "multiply", alpha: 0.96 };
   if (lum <= 0.32) return { op: "source-over", alpha: 0.92 };
-  return { op: "source-over", alpha: 0.94 };
+  return TINTED_PRINT_BLEND;
 }
 
 /** Per-product artwork placement — print-area % preferred; canvas % mirrored. */
@@ -162,6 +168,27 @@ export function resolvePrintAreaStage(
   const ph = normalizePlaceholder(raw, phys);
   const stage = placeholderToStagePixels(ph, phys, canvasOpts);
   return { area, phys, ph, stage, dpi: productDpi(p, area?.dpi) };
+}
+
+/** Shared by baked images and live overlays. Dimensions exclude letterboxing. */
+export function mockupPrintLayout(
+  product: UiProduct,
+  areaKey: string,
+  placement: Placement,
+  mockupWidthPx: number,
+  mockupHeightPx: number,
+) {
+  const { ph, stage, phys } = resolvePrintAreaStage(product, {}, areaKey);
+  return {
+    rel: placementPrintFractions(placement, stage, CANVAS_WIDTH, CANVAS_HEIGHT),
+    printRect: designPlacementOnMockup({
+      mockupWidthPx,
+      mockupHeightPx,
+      placeholder: ph,
+      physicalDimensions: phys,
+      viewKey: ph.key,
+    }),
+  };
 }
 
 export function placementKey(prod: UiProduct, idx: number): string {
@@ -859,22 +886,12 @@ export async function bakeMockupLayers(
       const aspect = (artImg.naturalHeight || 1) / (artImg.naturalWidth || 1);
       const key = layer.areaKey || primaryAreaKey(ep);
       const pl = layer.placement ?? defaultPlacement(ep, aspect, key);
-      const { ph, stage, phys } = resolvePrintAreaStage(ep, {}, key);
       const realArt = buildRealisticArtwork(artImg, ep?.g);
-      const rel = placementPrintFractions(pl, stage, CANVAS_WIDTH, CANVAS_HEIGHT);
-      const printRect = designPlacementOnMockup({
-        mockupWidthPx: mw,
-        mockupHeightPx: mh,
-        placeholder: ph,
-        physicalDimensions: phys,
-        viewKey: ph.key,
-      });
       paintArtworkInPrintPlate(ctx, {
         art: realArt,
         originX: mdx,
         originY: mdy,
-        printRect,
-        rel,
+        ...mockupPrintLayout(ep, key, pl, mw, mh),
         aspect,
       });
     }
@@ -1104,26 +1121,18 @@ async function bakeTintedMockupLayersUncached(
 
     for (const layer of usable) {
       const artImg = await loadImageEl(layer.artUrl, true).catch(() => null);
-      if (!artImg) continue;
+      // Keep the DOM overlay if the canvas proxy cannot load every print.
+      if (!artImg) return "";
       const aspect = (artImg.naturalHeight || 1) / (artImg.naturalWidth || 1);
       const key = layer.areaKey || primaryAreaKey(ep);
       const pl = layer.placement ?? defaultPlacement(ep, aspect, key);
       const realArt = buildRealisticArtwork(artImg, ep?.g);
-      const { ph, stage, phys } = resolvePrintAreaStage(ep, {}, key);
-      const rel = placementPrintFractions(pl, stage, CANVAS_WIDTH, CANVAS_HEIGHT);
-      const printRect = designPlacementOnMockup({
-        mockupWidthPx: w,
-        mockupHeightPx: h,
-        placeholder: ph,
-        physicalDimensions: phys,
-        viewKey: ph.key,
-      });
       paintArtworkInPrintPlate(ctx, {
         art: realArt,
         originX: dx,
         originY: dy,
-        printRect,
-        rel,
+        ...mockupPrintLayout(ep, key, pl, w, h),
+        tinted: true,
         aspect,
       });
     }

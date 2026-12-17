@@ -49,7 +49,19 @@ export function SalesView({
     render?: (row: Record<string, unknown>) => ReactNode;
   }[] = [
     { key: "fullName", label: "Name" },
-    { key: "companyName", label: "Company" },
+    {
+      key: "companyName",
+      label: "Company",
+      render: (r) => {
+        const details = [r.companySize, r.industry].filter(Boolean).join(" · ");
+        return (
+          <>
+            {String(r.companyName ?? "-")}
+            {details ? <div className="muted">{details}</div> : null}
+          </>
+        );
+      },
+    },
     {
       key: "workEmail",
       label: "Work email",

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { resetShelfMerchLeadCreatedForTests, SHELFMERCH_LEAD_CREATED_EVENT } from "@/lib/leadConversion";
@@ -70,6 +70,8 @@ describe("RequestDemoForm OpenAI lead measurement", () => {
     publicFetch.mockResolvedValue(savedLead("lead-1"));
     renderForm();
     const user = await fillRequiredFields();
+    await user.selectOptions(screen.getByLabelText("Company Size"), "51–200 employees");
+    await user.selectOptions(screen.getByLabelText("Industry"), "Technology");
 
     await user.click(document.querySelector("button[type='submit']") as HTMLButtonElement);
 
@@ -79,6 +81,14 @@ describe("RequestDemoForm OpenAI lead measurement", () => {
     expect(document.querySelectorAll(".demo-receipt__next li")).toHaveLength(3);
     expect(document.activeElement?.id).toBe("demo-form-title");
     expect(publicFetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(publicFetch.mock.calls[0][1].body)).toMatchObject({
+      companySize: "51–200 employees",
+      industry: "Technology",
+    });
+    const whatsAppHref = screen.getByRole("link", { name: /chat on whatsapp/i }).getAttribute("href");
+    const whatsAppMessage = new URL(whatsAppHref ?? "").searchParams.get("text");
+    expect(whatsAppMessage).toContain("Company size: 51–200 employees");
+    expect(whatsAppMessage).toContain("Industry: Technology");
     expect(trackOpenAiLeadCreated).toHaveBeenCalledTimes(1);
     expect(trackOpenAiLeadCreated).toHaveBeenCalledWith("lead-1");
     expect(JSON.stringify(trackOpenAiLeadCreated.mock.calls)).not.toContain("ada@example.com");

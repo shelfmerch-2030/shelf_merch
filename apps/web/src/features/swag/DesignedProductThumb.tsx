@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import { resolveMediaUrl } from "@/lib/mediaUrl";
 import { hasSingleCatalogColor } from "@/lib/variantColors";
-import { TintedGarment } from "@/components/store/TintedGarment";
+import { canTintSavedMockup, TintedGarment } from "@/components/store/TintedGarment";
 import type { UiProduct } from "@/services/mappers";
 import { DEFAULT_MOCKUP_TINT_HEX, isDefaultMockupTint } from "./colors";
 import {
@@ -9,54 +9,16 @@ import {
   defaultPlacement,
   designImgUrl,
   listProductViews,
+  mockupPrintLayout,
   pickPrintArea,
   printAreaViewKey,
   productThumbUrl,
   resolveProductArtworkLayers,
+  TINTED_PRINT_BLEND,
   type Placement,
   type ProductViewKey,
   isPhotoProductImage,
 } from "./mockup-bake";
-
-function hexToRgbTuple(hex: string): [number, number, number] {
-  const h = hex.replace("#", "");
-  const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
-  const n = parseInt(full, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-/**
- * Blend the printed artwork into the garment so it reads as ink on fabric
- * rather than a flat sticker. The tinted mask underneath already carries the
- * fabric's folds and shadows (recoloured by luminance); here we let those show
- * through the print by picking a blend mode + opacity from the garment colour:
- *  - Light fabrics → "multiply" so the print picks up the soft fabric shadows.
- *  - Dark fabrics  → "normal" so a full-colour print stays legible, with a
- *                    little transparency so the weave/shadow still reads.
- *  - Warm fabrics  → nudged slightly more opaque so the ink keeps popping.
- */
-function artworkFabricFx(tintHex?: string): {
-  opacity: number;
-  mixBlendMode: CSSProperties["mixBlendMode"];
-} {
-  if (!tintHex || !/^#?[0-9a-f]{3}([0-9a-f]{3})?$/i.test(tintHex)) {
-    return { opacity: 1, mixBlendMode: "normal" };
-  }
-  const [r, g, b] = hexToRgbTuple(tintHex);
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255; // perceived 0..1
-  const warm = (r - b) / 255 > 0.1; // reddish/orange fabrics
-
-  if (lum >= 0.62) {
-    // Light garment: integrate the print with the fabric's soft shadows.
-    return { opacity: 0.96, mixBlendMode: "multiply" };
-  }
-  if (lum <= 0.32) {
-    // Dark garment: keep the colours bright, let a little texture through.
-    return { opacity: warm ? 0.92 : 0.88, mixBlendMode: "normal" };
-  }
-  // Mid-tone garment: blend, but keep enough opacity to stay readable.
-  return { opacity: warm ? 0.94 : 0.9, mixBlendMode: "multiply" };
-}
 
 function placementStyle(pl: Placement, artAspect: number): CSSProperties {
   return {
@@ -135,19 +97,18 @@ function ArtworkOverlay({
   src,
   placement: savedPlacement,
   product,
-  tintHex,
+  opacity = 1,
 }: {
   src: string;
   placement: Placement;
   product: UiProduct;
-  tintHex?: string;
+  opacity?: number;
 }) {
   const [artAspect, setArtAspect] = useState(1);
   const placement = useMemo(
     () => savedPlacement ?? defaultPlacement(product, artAspect),
     [savedPlacement, product, artAspect],
   );
-  const fx = tintHex ? artworkFabricFx(tintHex) : { opacity: 1, mixBlendMode: "normal" as const };
   return (
     <img
       className="art-overlay-img"
@@ -155,8 +116,7 @@ function ArtworkOverlay({
       alt="Artwork"
       style={{
         ...placementStyle(placement, artAspect),
-        opacity: fx.opacity,
-        mixBlendMode: fx.mixBlendMode,
+        opacity,
       }}
       onLoad={(e) => {
         const img = e.currentTarget;
@@ -178,18 +138,45 @@ function MaskArtworkComposite({
   layers: Array<{ artUrl: string; placement: Placement; areaKey: string }>;
   tintHex: string;
 }) {
+  // Use a 100-unit square so the contained image and print bounds are CSS percentages.
+  const [aspect, setAspect] = useState(1);
+  const width = 100 * Math.min(1, aspect);
+  const height = 100 * Math.min(1, 1 / aspect);
   return (
     <MockupStage isolation>
-      <TintedGarment src={mask} hex={tintHex} alt={product.nm} style={STAGE_GARMENT_STYLE} />
-      {layers.map((layer) => (
-        <ArtworkOverlay
-          key={layer.areaKey}
-          src={layer.artUrl}
-          placement={layer.placement}
-          product={product}
-          tintHex={tintHex}
-        />
-      ))}
+      <TintedGarment
+        src={mask}
+        hex={tintHex}
+        alt={product.nm}
+        style={STAGE_GARMENT_STYLE}
+        onAspectRatioChange={setAspect}
+      />
+      {layers.map(({ areaKey, placement, artUrl }) => {
+        const { printRect, rel } = mockupPrintLayout(product, areaKey, placement, width, height);
+        return (
+          <span
+            key={areaKey}
+            style={{
+              position: "absolute",
+              left: `${(100 - width) / 2 + printRect.x}%`,
+              top: `${(100 - height) / 2 + printRect.y}%`,
+              width: `${printRect.w}%`,
+              height: `${printRect.h}%`,
+              overflow: "hidden",
+              transformOrigin: "top left",
+              transform: `rotate(${printRect.rotationDeg}deg)`,
+              pointerEvents: "none",
+            }}
+          >
+            <ArtworkOverlay
+              src={artUrl}
+              placement={{ xPct: rel.cx * 100, yPct: rel.cy * 100, wPct: rel.w * 100, rot: rel.rot }}
+              product={product}
+              opacity={TINTED_PRINT_BLEND.alpha}
+            />
+          </span>
+        );
+      })}
     </MockupStage>
   );
 }
@@ -216,7 +203,7 @@ function TintedMockupImage({
   const [src, setSrc] = useState("");
   const [failed, setFailed] = useState(false);
   const reqRef = useRef(0);
-  const layersKey = layers.map((l) => `${l.areaKey}:${l.artUrl}`).join("|");
+  const layersKey = JSON.stringify(layers);
   const productId = product.id;
 
   useEffect(() => {
@@ -361,7 +348,20 @@ export function DesignedProductThumb({
     resolveMediaUrl(product.imageUrls?.[0]) ||
     (resolvedMask && !useMaskTint ? resolvedMask : "") ||
     base;
-  const showBaked = Boolean(viewBaked && isDefaultTint && preferBakedMockup);
+  // Keep the saved view visible while checking its alpha. Old shop listings
+  // may have both saved images but only a single front placement.
+  const tintCandidate = preferBakedMockup && !isDefaultTint ? viewBaked : "";
+  const [checked, setChecked] = useState<{ src: string; knockout: boolean }>();
+  useEffect(() => {
+    if (!tintCandidate) return;
+    let cancelled = false;
+    canTintSavedMockup(tintCandidate).then((knockout) => {
+      if (!cancelled) setChecked({ src: tintCandidate, knockout });
+    });
+    return () => { cancelled = true; };
+  }, [tintCandidate]);
+  const knockout = checked?.src === tintCandidate ? checked.knockout : undefined;
+  const showBaked = Boolean(viewBaked && preferBakedMockup && (isDefaultTint || knockout !== false));
   const liveTintHex = effectiveTintHex || DEFAULT_MOCKUP_TINT_HEX;
   const showViewToggle = !frontOnly && availableViews.length > 1 && viewProp == null && !hoverSwapViews;
   const embedViewToggle = showViewToggle && viewTogglePlacement !== "below";
@@ -400,7 +400,10 @@ export function DesignedProductThumb({
           src={baked}
           alt={product.nm}
           loading="lazy"
-          style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+          style={{
+            width: "100%", height: "100%", objectFit: "contain", display: "block",
+            backgroundColor: knockout ? effectiveTintHex : undefined,
+          }}
         />
       </div>
     ) : !isDefaultTint && tintMask ? (

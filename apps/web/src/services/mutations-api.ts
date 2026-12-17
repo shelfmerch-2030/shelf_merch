@@ -778,18 +778,15 @@ export async function addProductToShopApi(payload: {
     throw new Error("Could not match this product to the catalog");
   }
 
-  const productRef = {
-    ...productRefFromUi(catalogProduct),
-    ...(payload.product.mockupUrl
-      ? { mockupUrl: resolveMediaUrl(payload.product.mockupUrl) }
-      : {}),
-    ...(payload.product.mockupBackUrl
-      ? { mockupBackUrl: resolveMediaUrl(payload.product.mockupBackUrl) }
-      : {}),
-    // catalogProduct has no placement — take it from the designed product so the
-    // shop-specific collection keeps the artwork size/position on colour variants.
-    ...(payload.product.placement ? { placement: payload.product.placement } : {}),
-  };
+  // The catalog has no artwork. Copy both saved views and every print location
+  // from the design so a swatch change can also reconstruct non-transparent mockups.
+  const productRef = productRefFromUi({
+    ...catalogProduct,
+    mockupUrl: payload.product.mockupUrl,
+    mockupBackUrl: payload.product.mockupBackUrl,
+    placement: payload.product.placement,
+    areaPlacements: payload.product.areaPlacements,
+  });
   const catalogById = new Map(
     payload.catalog.filter((p) => p.id).map((p) => [p.id as string, p]),
   );
