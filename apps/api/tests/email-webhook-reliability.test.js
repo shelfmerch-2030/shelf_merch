@@ -203,6 +203,31 @@ describe('1 & 2. Staging capture-only email safety & production transactional em
     expect(nodemailerMock.transports).toHaveLength(1);
     expect(nodemailerMock.transports[0].sendMail.mock.calls[0][0].to).toBe('customer@company.com');
   });
+
+  it('sends real SMTP mail on staging when EMAIL_MODE=live without require allowlisting', async () => {
+    setEnv({
+      NODE_ENV: 'production',
+      APP_ENV: 'staging',
+      EMAIL_MODE: 'live',
+      EMAIL_USER: 'live@shelfmerch.com',
+      EMAIL_PASSWORD: 'secret-password',
+      EMAIL_CAPTURE_HOST: '',
+      EMAIL_HOST: '',
+      EMAIL_TEST_ALLOWLIST: '',
+    });
+    expect(emailDeliveryMode()).toBe('live');
+
+    const res = await sendEmail({
+      to: 'manager@example.com',
+      subject: 'Your ShelfMerch invite',
+      text: 'Accept your invite',
+    });
+    expect(res).toMatchObject({ success: true, provider: 'smtp' });
+    expect(res.blocked).toBeUndefined();
+    expect(nodemailerMock.transports).toHaveLength(1);
+    expect(nodemailerMock.transports[0].sendMail).toHaveBeenCalledTimes(1);
+    expect(nodemailerMock.transports[0].sendMail.mock.calls[0][0].to).toBe('manager@example.com');
+  });
 });
 
 describe('3. Durable, environment-scoped webhook alert cooldown', () => {
