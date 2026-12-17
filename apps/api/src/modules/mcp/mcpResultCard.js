@@ -1,8 +1,9 @@
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const MCP_RESULT_CARD_URI = 'ui://shelfmerch/workspace-result-v3.html';
+export const MCP_RESULT_CARD_URI = 'ui://shelfmerch/workspace-result-v4.html';
 export const MCP_RESULT_CARD_LEGACY_URIS = [
   'ui://shelfmerch/workspace-result-v1.html', 'ui://shelfmerch/workspace-result-v2.html',
+  'ui://shelfmerch/workspace-result-v3.html',
 ];
 export const MCP_RESULT_CARD_MIME = 'text/html;profile=mcp-app';
 
@@ -96,7 +97,7 @@ export function workspaceResultCard(title, result) {
         ? output.message : 'See the conversation for details.' } : {}) };
 }
 
-export function registerWorkspaceResultTool(server, name, spec, handler) {
+export function registerWorkspaceResultTool(server, name, spec, handler, project = workspaceResultCard) {
   if (!PRESENTED_TOOLS.test(name) || spec._meta?.ui || spec._meta?.['openai/outputTemplate']) {
     return server.registerTool(name, spec, handler);
   }
@@ -105,7 +106,8 @@ export function registerWorkspaceResultTool(server, name, spec, handler) {
     _meta: { ...spec._meta, ui: { resourceUri: MCP_RESULT_CARD_URI }, 'openai/outputTemplate': MCP_RESULT_CARD_URI },
   }, async (...args) => {
     const result = await handler(...args);
-    const card = workspaceResultCard(spec.title, result);
+    if (result?.isError || !result?.structuredContent) return result;
+    const card = project(spec.title, result, args[1]);
     return card ? { ...result, _meta: { ...result._meta, workspaceResultCard: card } } : result;
   });
 }
@@ -119,6 +121,71 @@ function startWorkspaceResultCard() {
     parent.append(element);
     return element;
   }
+  let nextId = 2;
+  async function followUp(prompt) {
+    const id = nextId++;
+    let timer;
+    let receive;
+    try {
+      const request = window.openai?.sendFollowUpMessage
+        ? window.openai.sendFollowUpMessage({ prompt })
+        : new Promise((resolve, reject) => {
+          receive = event => {
+            if (event.source !== window.parent || event.data?.jsonrpc !== '2.0' || event.data.id !== id || event.data.method) return;
+            if (event.data.error) reject(new Error('Message rejected'));
+            else resolve(event.data.result);
+          };
+          window.addEventListener('message', receive);
+          window.parent.postMessage({ jsonrpc: '2.0', id, method: 'ui/message',
+            params: { role: 'user', content: [{ type: 'text', text: prompt }] } }, '*');
+        });
+      const result = await Promise.race([request, new Promise((_, reject) => {
+        timer = setTimeout(reject, 15000);
+      })]);
+      if (result?.isError || result === false) throw new Error('Message rejected');
+    } finally {
+      clearTimeout(timer);
+      if (receive) window.removeEventListener('message', receive);
+    }
+  }
+  function walletHeader(section, item) {
+    const header = add(section, 'div', '', 'wallet-line');
+    add(header, 'h2', item.wallet.name, 'wallet-name');
+    add(header, 'span', item.status, 'sm-status').dataset.tone = item.tone || '';
+    add(section, 'div', item.hero.label, 'sm-muted');
+    add(section, 'strong', item.hero.value, 'sm-value');
+    const bar = add(section, 'div', '', 'wallet-bar');
+    bar.setAttribute('aria-hidden', 'true');
+    const { allocated, available } = item.wallet;
+    add(bar, 'span', '', 'allocated').style.width = allocated + '%';
+    add(bar, 'span', '', 'available').style.width = available + '%';
+    const labels = add(section, 'div', '', 'wallet-line sm-muted');
+    const percent = n => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(n) + '%';
+    add(labels, 'span', percent(allocated) + ' allocated');
+    add(labels, 'span', percent(available) + ' available');
+  }
+  function walletActions(section, actions) {
+    const group = add(section, 'div', '', 'wallet-actions');
+    const feedback = add(section, 'p', '', 'sm-muted');
+    feedback.setAttribute('role', 'status');
+    for (const action of actions) {
+      const button = add(group, 'button', action.label, 'sm-primary');
+      button.type = 'button';
+      button.addEventListener('click', async () => {
+        for (const control of group.children) control.disabled = true;
+        feedback.textContent = 'Opening in chat...';
+        try {
+          await followUp(action.prompt);
+          feedback.textContent = 'Continue in chat.';
+        } catch {
+          feedback.textContent = 'Could not confirm delivery. Check the chat or try again.';
+        } finally {
+          for (const control of group.children) control.disabled = false;
+          window.openai?.notifyIntrinsicHeight?.(Math.ceil(main.getBoundingClientRect().height));
+        }
+      });
+    }
+  }
   function render(meta) {
     const card = meta?.workspaceResultCard;
     if (!card || !Array.isArray(card.sections)) return;
@@ -126,11 +193,14 @@ function startWorkspaceResultCard() {
     add(main, 'h1', card.title, 'sm-title').id = 'result-title';
     for (const item of card.sections) {
       const section = add(main, 'section', '', 'result-section sm-section');
-      if (item.hero) {
+      if (item.wallet) {
+        section.classList.add('wallet');
+        walletHeader(section, item);
+      } else if (item.hero) {
         add(section, 'div', item.hero.label, 'sm-muted');
         add(section, 'strong', item.hero.value, 'sm-value');
       }
-      if (item.status) {
+      if (!item.wallet && item.status) {
         const badge = add(section, 'span', item.status, 'sm-status');
         badge.dataset.tone = item.tone || '';
         badge.setAttribute('aria-label', item.statusLabel + ': ' + item.status);
@@ -142,6 +212,7 @@ function startWorkspaceResultCard() {
           add(list, 'dd', row.value);
         }
       }
+      if (item.wallet?.actions.length) walletActions(section, item.wallet.actions);
     }
     if (card.note) add(main, 'p', card.note, 'sm-muted');
     main.hidden = false;
@@ -177,6 +248,21 @@ export function readWorkspaceResultCard(uri = MCP_RESULT_CARD_URI) {
 .result-card,.result-section{display:grid;gap:12px}
 .result-section .sm-status{text-transform:capitalize}
 .result-card p{margin:0}
+.result-card[hidden],.wallet p:empty{display:none}
+.wallet{gap:8px;min-width:0;overflow-wrap:anywhere}
+.wallet-line,.wallet-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.wallet .sm-status[data-tone="funded"]{color:var(--sm-success);background:light-dark(#e5f4eb,#19372a)}
+.wallet .sm-status[data-tone="pending"]{color:light-dark(#794500,#ffda8b);background:light-dark(#fff0cf,#493414)}
+.wallet-name{margin:0;font-size:16px}
+.wallet .sm-value{color:var(--sm-success);font-size:clamp(28px,6vw,44px);letter-spacing:-.03em}
+.wallet-bar{display:flex;height:10px;background:var(--sm-border);border-radius:99px;overflow:hidden}
+.wallet-bar .allocated{background:light-dark(#526689,#a8bbdf)}
+.wallet-bar .available{background:light-dark(#11864b,#37c57b)}
+.wallet .sm-rows{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);margin-top:6px;border-top:1px solid var(--sm-border);padding-block:12px}
+.wallet-actions button.sm-primary{cursor:pointer;flex:1 1 auto;width:auto;font-size:13px;min-height:42px}
+.wallet-actions button.sm-primary:not(:first-child){background:var(--sm-field);border-color:var(--sm-border);color:var(--sm-text)}
+.wallet-actions button:enabled:hover{filter:brightness(.9)}
+@media(max-width:520px){.wallet-actions button.sm-primary{flex-basis:100%}}
 </style><body class="sm-widget"><main class="sm-card result-card" aria-labelledby="result-title" hidden></main>
 <script>${mcpCardTypographyScript}(${startWorkspaceResultCard.toString()})();</script></body></html>`,
   }] };

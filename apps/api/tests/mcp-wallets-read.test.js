@@ -221,8 +221,29 @@ describe('wallet read tools', () => {
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent.items).toMatchObject([{ id: String(wallet._id), balance: amount, status, fundingPending }]);
     expect(result.structuredContent).not.toHaveProperty('availability');
+    const [section] = result._meta.workspaceResultCard.sections;
+    expect(section.wallet.actions.map(action => action.label)).toEqual(['View transaction history']);
+    expect(section.status).toBe(fundingPending ? 'Funding pending finance approval' : amount ? 'Funded' : 'No funds');
+    expect(result.content[0].text).not.toMatch(/[0-9]/);
     expect(result.content[0].text.includes('pending finance approval')).toBe(fundingPending);
     expect(result.content[0].text).not.toContain("hasn't been set up");
+  });
+
+  it('offers scoped workflows for the selected wallet without changing funds', async () => {
+    const tenant = await makeTenant();
+    const admin = await makeUser(tenant, 'company_admin', 'tenant');
+    const wallet = await makeFundedWallet(tenant, { amount: 50_000 });
+    const token = await issueOauth(tenant, admin, 'wallets:read wallets:setup wallets:allocate entities:read');
+    const before = await WalletTransaction.countDocuments({ tenantId: tenant._id });
+    const result = await callTool(token, 'wallet_list_balances');
+    const [section] = result._meta.workspaceResultCard.sections;
+    expect(section.hero.value).toBe('\u20b950,000.00');
+    expect(section.wallet).toMatchObject({ allocated: 0, available: 100 });
+    expect(section.wallet.actions.map(action => action.label)).toEqual([
+      'Allocate department budget', 'Top up budget', 'View transaction history',
+    ]);
+    for (const action of section.wallet.actions) expect(action.prompt).toContain(String(wallet._id));
+    expect(await WalletTransaction.countDocuments({ tenantId: tenant._id })).toBe(before);
   });
 
   it('returns a tool error when the wallet query fails instead of offering setup', async () => {
@@ -303,6 +324,7 @@ describe('wallet read tools', () => {
     expectRedacted(balances);
 
     const managerBalances = await callTool(managerToken, 'wallet_list_balances');
+    expect(managerBalances._meta.workspaceResultCard.sections).toEqual([]);
     expect(managerBalances.structuredContent).toEqual({ items: [], scope: 'department' });
     expect(managerBalances.content[0].text).toContain('Organization wallet balances are not available');
     expect(JSON.stringify(managerBalances)).not.toContain('100000');
