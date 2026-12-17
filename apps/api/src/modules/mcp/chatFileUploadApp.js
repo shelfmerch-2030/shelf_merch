@@ -159,6 +159,32 @@ export function startUpload(config, embedded) {
       Promise.resolve(bridge?.setWidgetState?.({ uploadedTicket, methodTicket })).catch(() => {});
     } catch { /* The ticket still exists on the server. */ }
   }
+  function clearTopupWidgetState() {
+    methodTicket = undefined;
+    try {
+      Promise.resolve(bridge?.setWidgetState?.({ uploadedTicket: null, methodTicket: null })).catch(() => {});
+    } catch { /* Host may not persist widget state. */ }
+  }
+  function readTopupAmount() {
+    const input = byId('topup-amount-input');
+    const amount = Number(input?.value);
+    return Number.isFinite(amount) && amount >= 1 ? Math.floor(amount) : null;
+  }
+  function syncTopupAmountDisplay() {
+    if (!topup) return;
+    const amount = readTopupAmount() ?? topup.amount;
+    topup = { ...topup, amount };
+    const input = byId('topup-amount-input');
+    if (input && document.activeElement !== input) input.value = String(amount);
+    byId('topup-amount').textContent = formatAmount(amount, 'INR');
+    if (onlinePayment) {
+      const url = new URL('/dashboard/wallets', config.topupOrigin);
+      url.search = new URLSearchParams({
+        wallet: topup.walletId, addFunds: '1', payment: 'online', amount: String(amount),
+      }).toString();
+      onlinePayment.href = url.href;
+    }
+  }
   function boot(result) {
     const envelope = result?.mcp_tool_result ?? result?.call_tool_result ?? result;
     const upload = envelope?._meta?.upload ?? envelope?.upload;
@@ -167,13 +193,21 @@ export function startUpload(config, embedded) {
         Number.isFinite(upload.topup.amount) && upload.topup.amount >= 1) {
       topup = upload.topup;
       byId('topup-wallet').textContent = topup.walletName;
-      byId('topup-amount').textContent = formatAmount(topup.amount, 'INR');
+      const amountInput = byId('topup-amount-input');
+      if (amountInput) {
+        amountInput.value = String(topup.amount);
+        amountInput.hidden = false;
+      }
+      byId('topup-amount').hidden = true;
+      syncTopupAmountDisplay();
       topupSummary.hidden = false;
     }
     if (upload.chooseMethod && topup && !choosingMethod) {
       const saved = bridge?.widgetState?.methodTicket;
-      if (saved?.walletId === topup.walletId && saved.amount === topup.amount &&
-          /^[a-f0-9]{32}$/.test(saved.ticketId)) {
+      const savedOpen = saved?.walletId === topup.walletId && saved.amount === topup.amount
+        && /^[a-f0-9]{32}$/.test(saved.ticketId)
+        && Date.parse(saved.expiresAt) > Date.now();
+      if (savedOpen) {
         methodTicket = saved;
         boot({ upload: { ...saved, kind: config.tool, topup, docType: 'Purchase Order' } });
         return;
@@ -181,11 +215,7 @@ export function startUpload(config, embedded) {
       choosingMethod = true;
       card.classList.add('choosing-payment');
       card.setAttribute('aria-labelledby', 'topup-heading');
-      const url = new URL('/dashboard/wallets', config.topupOrigin);
-      url.search = new URLSearchParams({
-        wallet: topup.walletId, addFunds: '1', payment: 'online', amount: String(topup.amount),
-      }).toString();
-      onlinePayment.href = url.href;
+      syncTopupAmountDisplay();
       byId('topup-heading').after(topupSummary);
       paymentMethods.hidden = false;
       return;
@@ -201,6 +231,8 @@ export function startUpload(config, embedded) {
       card.classList.remove('choosing-payment');
       card.setAttribute('aria-labelledby', 'upload-title');
       byId('upload-title').textContent = 'Upload Purchase Order';
+      byId('topup-amount').hidden = false;
+      syncTopupAmountDisplay();
       methodTicket = { ticketId: ticket, expiresAt: upload.expiresAt, walletId: topup.walletId,
         amount: topup.amount };
     }
@@ -226,11 +258,19 @@ export function startUpload(config, embedded) {
   }
   async function startPurchaseOrder() {
     if (!choosingMethod || active || ticket || purchaseOrder.hidden) return;
+    syncTopupAmountDisplay();
+    const amount = readTopupAmount();
+    if (!amount) {
+      showStatus('Enter a top-up amount of at least ₹1.', 'error');
+      byId('topup-amount-input')?.focus();
+      return;
+    }
     active = purchaseOrder.disabled = true;
     onlinePayment.setAttribute('aria-disabled', 'true');
     showStatus('Preparing PDF upload…');
     try {
-      const { walletId, amount, description } = topup;
+      const { walletId, description } = topup;
+      topup = { ...topup, amount };
       const reply = await callTool('wallets_start_topup_purchase_order', { walletId, amount, description });
       if (reply?.isError) throw new Error(reply.content?.[0]?.text || 'Couldn’t open the PDF upload.');
       boot(reply);
@@ -826,6 +866,7 @@ export function startUpload(config, embedded) {
         barLabels.append(left, right);
         barLabels.hidden = false;
       }
+      clearTopupWidgetState();
       showStatus('Top-up request submitted · Finance approval: ' + result.fundingApprovalStatus, 'success');
     } catch {
       showStatus('Couldn’t confirm the outcome. Retry to check this request.', 'error');
@@ -938,9 +979,20 @@ export function startUpload(config, embedded) {
     next.addEventListener('click', () => void (config.manualVerification ? verifyAndContinue() : continueInChat()));
   }
   purchaseOrder?.addEventListener('click', () => void startPurchaseOrder());
+  byId('topup-amount-input')?.addEventListener('input', () => {
+    if (!choosingMethod || !topup) return;
+    syncTopupAmountDisplay();
+  });
   onlinePayment?.addEventListener('click', event => {
     if (active || !choosingMethod) {
       event.preventDefault();
+      return;
+    }
+    syncTopupAmountDisplay();
+    if (!readTopupAmount()) {
+      event.preventDefault();
+      showStatus('Enter a top-up amount of at least ₹1.', 'error');
+      byId('topup-amount-input')?.focus();
       return;
     }
     purchaseOrder.hidden = true;
@@ -1036,8 +1088,11 @@ export function uploadWidgetControls({ mime, extension, button, successTitle }, 
 <div ${attribute}="topup-summary" class="wallet-summary" hidden>
   <span class="sm-muted">Organisation wallet</span>
   <strong ${attribute}="topup-wallet"></strong>
-  <span class="sm-muted">Top-up amount</span>
-  <strong ${attribute}="topup-amount" class="sm-value"></strong>
+  <label class="topup-amount-field">
+    <span class="sm-muted">Top-up amount (INR)</span>
+    <input ${attribute}="topup-amount-input" type="number" inputmode="numeric" min="1" step="1" required>
+  </label>
+  <strong ${attribute}="topup-amount" class="sm-value" hidden></strong>
 </div>
 <section ${attribute}="payment-methods" class="wallet-details" hidden>
   <h2 ${attribute}="topup-heading" class="sm-title">Top up organisation wallet</h2>
@@ -1124,6 +1179,12 @@ export const uploadCardStyles = `
 .wallet-details input{box-sizing:border-box;width:100%;padding:8px;border:1px solid var(--upload-border);border-radius:8px;background:var(--upload-surface);color:inherit;font:inherit}
 .wallet-summary{display:grid;gap:4px}
 .wallet-summary .sm-value{margin-block-end:4px}
+.topup-amount-field{display:grid;gap:4px}
+.topup-amount-field input{box-sizing:border-box;width:100%;padding:8px;border:1px solid var(--upload-border);border-radius:8px;background:var(--upload-surface);color:inherit;font:inherit;font-variant-numeric:tabular-nums}
+.choosing-payment .topup-amount-field{display:grid}
+.choosing-payment #topup-amount{display:none!important}
+.upload-card:not(.choosing-payment) .topup-amount-field{display:none}
+.upload-card:not(.choosing-payment) #topup-amount:not([hidden]){display:block}
 .wallet-methods{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px}
 .topup-receipt{gap:12px}
 .topup-receipt .wallet-line{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}

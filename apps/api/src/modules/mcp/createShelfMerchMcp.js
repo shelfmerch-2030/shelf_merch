@@ -1687,7 +1687,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       const scope = { securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }] };
       server.registerTool('wallets_open_topup', {
         title: 'Top up organisation wallet',
-        description: 'Open the payment method selector for an existing organisation wallet after collecting its walletId and amount. Use this first for a new top-up on a wallet that already exists. Do not use for first-time organisation budget setup — use wallets_open_setup. Let the user choose Purchase Order or Online Payment in this card. Do not open an upload card, create a payment order, or request a document type while waiting for their choice.',
+        description: 'Open the payment method selector for an existing organisation wallet after collecting its walletId and a freshly confirmed amount. Each top-up needs a new amount from the user in this conversation — never reuse a previous top-up amount. Use this first for a new top-up on a wallet that already exists. Do not use for first-time organisation budget setup — use wallets_open_setup. Let the user choose Purchase Order or Online Payment in this card. Do not open an upload card, create a payment order, or request a document type while waiting for their choice.',
         inputSchema: walletTopupContextSchema,
         scopeChallenge: requireScopes('wallets:setup'),
         annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },

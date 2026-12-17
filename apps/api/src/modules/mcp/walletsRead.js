@@ -228,7 +228,9 @@ export function walletOverviewCard(title, output, ctx, topupEnabled) {
       }
       if (writer && currency === 'INR' && topupEnabled && !fundingPending && scopes.has('wallets:setup')) {
         actions.push({ label: 'Top up budget',
-          prompt: 'Help me top up ' + target + '. Ask me for the amount and let me choose how to pay.' });
+          prompt: 'Help me start a fresh top-up for ' + target
+            + '. Ask me for a new amount every time — do not reuse a previous top-up amount from this chat.'
+            + ' After I confirm the amount, open the payment method card so I can choose how to pay.' });
       }
       actions.push({ label: 'View transaction history',
         prompt: 'Show the transaction history for ' + target + '.' });
