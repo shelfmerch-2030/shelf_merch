@@ -98,9 +98,11 @@ it('keeps top-up and history follow-ups natural', async () => {
     }
     const prompts = sendFollowUpMessage.mock.calls.map(([message]) => message.prompt);
     expect(prompts).toEqual([
-      expect.stringContaining('top up my organisation wallet'),
+      expect.stringContaining('fresh top-up for my organisation wallet'),
       expect.stringContaining('transaction history'),
     ]);
+    expect(prompts[0]).toContain('do not reuse a previous top-up amount');
+    expect(prompts[0]).not.toMatch(/wallet[s]?_|[a-f0-9]{24}/);
     expect(prompts.join('')).not.toMatch(/wallet[s]?_|[a-f0-9]{24}|<img>/);
     sendFollowUpMessage.mockResolvedValueOnce({ isError: true });
     buttons[0].click();
