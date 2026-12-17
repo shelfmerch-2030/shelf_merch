@@ -97,7 +97,7 @@ describe('MCP file upload UI', () => {
     const template = parse(readFileSync(new URL('../../../deploy/env.staging.template', import.meta.url)));
     const view = new Window({ url: 'https://widget.example.test/path?token=private' });
     try {
-      Object.assign(env, { NODE_ENV: template.NODE_ENV, APP_ENV: undefined, MCP_S3_PDF_UPLOAD_ENABLED: template.MCP_S3_PDF_UPLOAD_ENABLED });
+      Object.assign(env, { NODE_ENV: template.NODE_ENV, APP_ENV: undefined, MCP_S3_PDF_UPLOAD_ENABLED: 'false' });
       expect(readChatUploadApp(CHAT_UPLOADS.document).contents[0].text).not.toContain('pdf-runtime-origin');
       env.APP_ENV = template.APP_ENV;
       expect(env.MCP_S3_PDF_UPLOAD_ENABLED).toBe('false');

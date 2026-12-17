@@ -262,11 +262,14 @@ it.each(['success', 'blocked', 'http_403'])('traces the native PDF transfer when
       expect(callTool.mock.calls.some(([name]) => name === 'wallets_finish_direct_pdf_upload')).toBe(false);
       expect(JSON.stringify(diagnostic.mock.calls)).not.toContain('secret');
       expect(by('submit').textContent).toBe('Try again');
+      // Retry stays on Direct S3 — no ChatGPT Azure fallback when Direct S3 is configured.
+      callTool.mockClear();
+      uploadFile.mockClear();
       by('submit').click();
-      await vi.waitFor(() => expect(by('summary').hidden).toBe(false));
-      expect(uploadFile).toHaveBeenCalledExactlyOnceWith(file);
-      expect(by('transfer-method').hidden).toBe(false);
-      expect(by('transfer-method').textContent).toBe('Uploaded via ChatGPT');
+      await vi.waitFor(() => expect(by('status').textContent).toContain('Direct upload could not finish'));
+      expect(uploadFile).not.toHaveBeenCalled();
+      expect(callTool.mock.calls.some(([name]) => name === CHAT_UPLOADS.document.tool)).toBe(false);
+      expect(by('summary').hidden).toBe(true);
       return;
     }
     await vi.waitFor(() => expect(finish).toBeTypeOf('function'));

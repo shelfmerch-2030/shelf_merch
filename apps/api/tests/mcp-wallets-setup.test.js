@@ -175,12 +175,18 @@ async function uploadPo(actorUserId) {
   };
 }
 
+const previousPdfFlag = env.MCP_S3_PDF_UPLOAD_ENABLED;
 beforeAll(async () => {
+  // These tests use local/public document storage, not private Direct S3.
+  env.MCP_S3_PDF_UPLOAD_ENABLED = 'false';
   await connectTestDb();
   app = createApp();
 });
 
-afterAll(disconnectTestDb);
+afterAll(async () => {
+  env.MCP_S3_PDF_UPLOAD_ENABLED = previousPdfFlag;
+  await disconnectTestDb();
+});
 
 beforeEach(async () => {
   await clearTestDb();
@@ -623,7 +629,7 @@ describe('MCP organization wallet setup', () => {
     expect(rpcBody(balances).result._meta.workspaceResultCard.title).toBe('Organisation Budget Overview');
     for (const [name, uri, aliases, hint] of [
       ['products_prepare_artwork_upload', 'ui://shelfmerch/upload-artwork-v7.html', CHAT_UPLOADS.artwork.legacyUris, CHAT_UPLOADS.artwork.hint],
-      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v18.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
+      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v19.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
       ['collections_prepare_product_picker', 'ui://shelfmerch/collection-product-picker-v10.html', [], CHAT_UPLOADS.artwork.hint],
     ]) {
       const descriptor = descriptors.find(tool => tool.name === name);

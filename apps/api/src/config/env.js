@@ -132,7 +132,12 @@ const envSchema = z.object({
   S3_PUBLIC_BASE_URL: z.string().optional().default(''),
   MCP_PRIVATE_S3_BUCKET: z.string().trim().default(''),
   MCP_PRIVATE_S3_REGION: z.string().trim().default('ap-south-1'),
-  MCP_S3_PDF_UPLOAD_ENABLED: z.enum(['true', 'false']).default('false'),
+  /**
+   * Direct S3 PDF uploads for MCP wallet documents.
+   * When true (default), Direct S3 is used whenever private S3 is configured.
+   * Set false to disable Direct S3 tools and keep ChatGPT/browser transfer only.
+   */
+  MCP_S3_PDF_UPLOAD_ENABLED: z.enum(['true', 'false']).default('true'),
   MCP_S3_POINTS_IMPORT_ENABLED: z.enum(['true', 'false']).default('false'),
   /** Explicit MCP workflow feature flags (default enabled; set "false" to kill-switch in any environment). */
   MCP_GUIDED_SWAG_ENABLED: z.enum(['true', 'false']).optional().default('true'),
