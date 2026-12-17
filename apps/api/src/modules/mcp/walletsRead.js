@@ -216,21 +216,22 @@ export function walletOverviewCard(title, output, ctx, topupEnabled) {
   const scopes = new Set(auth?.scopes ?? []);
   const writer = rolesForTenantArea('wallets', 'write').includes(auth?.extra?.role)
     && !hidesOrganizationWallet(auth?.extra);
-  const sections = output.items.map(wallet => {
+  const sections = output.items.map((wallet, index) => {
     const { id, currency, balance, allocatedAmount, unallocatedAmount, fundingPending } = wallet;
     const format = new Intl.NumberFormat('en-IN', { style: 'currency', currency });
+    const target = output.items.length === 1 ? 'my organisation wallet' : 'wallet number ' + (index + 1) + ' in this overview';
     const actions = [];
     if (scopes.has('wallets:read')) {
       if (writer && currency === 'INR' && unallocatedAmount > 0 && scopes.has('wallets:allocate') && scopes.has('entities:read')) {
         actions.push({ label: 'Allocate department budget',
-          prompt: `Help me allocate budget from wallet ${id}. Use entities_list to find its departments. Ask for the department and amount, then use budget_prepare_allocation and wait for my confirmation.` });
+          walletId: id, kind: 'allocate' });
       }
       if (writer && currency === 'INR' && topupEnabled && !fundingPending && scopes.has('wallets:setup')) {
         actions.push({ label: 'Top up budget',
-          prompt: `Ask how much I want to add to wallet ${id}, then use wallets_open_topup with that walletId and amount. Wait for my payment method and confirmation.` });
+          prompt: 'Help me top up ' + target + '. Ask me for the amount and let me choose how to pay.' });
       }
       actions.push({ label: 'View transaction history',
-        prompt: `Show transaction history using wallet_list_transactions with walletId ${id}.` });
+        prompt: 'Show the transaction history for ' + target + '.' });
     }
     const percent = amount => balance > 0 ? Math.min(100, Math.max(0, amount / balance * 100)) : 0;
     return {

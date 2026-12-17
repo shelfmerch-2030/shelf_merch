@@ -229,7 +229,7 @@ describe('wallet read tools', () => {
     expect(result.content[0].text).not.toContain("hasn't been set up");
   });
 
-  it('offers scoped workflows for the selected wallet without changing funds', async () => {
+  it('validates wallet ownership, previews without allocating and confirms exactly once', async () => {
     const tenant = await makeTenant();
     const admin = await makeUser(tenant, 'company_admin', 'tenant');
     const wallet = await makeFundedWallet(tenant, { amount: 50_000 });
@@ -242,8 +242,33 @@ describe('wallet read tools', () => {
     expect(section.wallet.actions.map(action => action.label)).toEqual([
       'Allocate department budget', 'Top up budget', 'View transaction history',
     ]);
-    for (const action of section.wallet.actions) expect(action.prompt).toContain(String(wallet._id));
+    const [action, ...other] = section.wallet.actions;
+    const walletId = String(wallet._id);
+    expect(action).toMatchObject({ kind: 'allocate', walletId });
+    expect(action.prompt).toBeUndefined();
+    for (const item of other) expect(item.prompt).not.toMatch(/[0-9a-f]{24}|wallet[s]?_/);
+    const open = () => callTool(token, 'budget_card_open', { walletId });
+    expect((await open())._meta.allocation.departments).toEqual([]);
+    const department = await makeEntity(tenant, wallet, 'Design');
+    const otherTenant = await makeTenant();
+    const foreign = await makeFundedWallet(otherTenant, { amount: 400 });
+    await makeEntity(otherTenant, foreign, 'Other tenant');
+    const denied = await callTool(token, 'budget_card_open', { walletId: String(foreign._id) });
+    expect(denied.isError).toBe(true);
+    const data = (await open())._meta.allocation;
+    expect(data.departments).toEqual([{ name: 'Design', entityId: String(department._id), allocatedAmount: 0 }]);
+    const args = { walletId, entityId: data.departments[0].entityId, amount: 500 };
+    const tooMuch = await callTool(token, 'budget_card_review', { ...args, amount: 51000 });
+    expect(tooMuch._meta.allocationError.refresh).toBe(true);
+    const reviewed = await callTool(token, 'budget_card_review', args);
+    const { confirmationId, preview } = reviewed._meta.allocation;
+    expect(preview.after.unallocatedAmount).toBe(49500);
     expect(await WalletTransaction.countDocuments({ tenantId: tenant._id })).toBe(before);
+    expect((await Wallet.findOne({ tenantId: tenant._id, _id: walletId })).allocatedAmount).toBe(0);
+    const confirm = () => callTool(token, 'budget_card_confirm', { ...args, confirmationId });
+    expect((await confirm())._meta.allocation.unallocatedAmount).toBe(49500);
+    expect((await confirm())._meta.allocation.allocatedAmount).toBe(500);
+    expect(await WalletTransaction.countDocuments({ tenantId: tenant._id })).toBe(before + 1);
   });
 
   it('returns a tool error when the wallet query fails instead of offering setup', async () => {
@@ -304,6 +329,12 @@ describe('wallet read tools', () => {
     const listed = rpcBody(await mcpRequest(adminToken, 'tools/list')).result;
     const tool = listed.tools.find((entry) => entry.name === 'wallet_list_balances');
     expect(tool.annotations.readOnlyHint).toBe(true);
+    const cardTool = listed.tools.find(entry => entry.name === 'budget_card_open');
+    expect(cardTool._meta.ui.visibility).toEqual(['app']);
+    const forbidden = await mcpRequest(managerToken, 'tools/call', {
+      name: 'budget_card_open', arguments: { walletId: String(seeded.cash._id) },
+    });
+    expect(forbidden.status).toBe(403);
     expect(tool.annotations.destructiveHint).toBe(false);
     expect(tool.description).toContain('Entity managers do not receive organization wallet cash');
 

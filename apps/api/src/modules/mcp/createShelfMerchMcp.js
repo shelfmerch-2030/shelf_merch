@@ -308,6 +308,7 @@ import {
   executeBudgetAllocationForCaller,
   prepareBudgetAllocationForCaller,
 } from './budgetsWrite.js';
+import { registerBudgetCardTools } from './budgetCardTools.js';
 import {
   KITS_GET_CURATED_DESCRIPTION,
   KITS_GET_DESCRIPTION,
@@ -1641,6 +1642,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         },
       );
     }
+    registerBudgetCardTools(server, requireScopes);
     const budgetTools = [
       ['budget_prepare_allocation', 'Prepare budget allocation', BUDGET_PREPARE_DESCRIPTION, budgetPrepareInputSchema, budgetPrepareOutputSchema, false, prepareBudgetAllocationForCaller, 'Budget preview failed.'],
       ['budget_execute_allocation', 'Allocate department budget', BUDGET_EXECUTE_DESCRIPTION, budgetExecuteInputSchema, budgetExecuteOutputSchema, true, executeBudgetAllocationForCaller, 'Budget allocation failed.'],

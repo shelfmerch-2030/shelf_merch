@@ -11,7 +11,8 @@ import {
   readWalletLedgerView,
 } from '../../services/ledger.service.js';
 import { employeeReaderFromContext } from './employeesRead.js';
-import { executeMcpWrite, prepareMcpWrite, readMcpWriteCompletion } from './mcpWriteSafety.js';
+import { listDepartments } from './entitiesRead.js';
+import { loadMcpActor, executeMcpWrite, prepareMcpWrite, readMcpWriteCompletion } from './mcpWriteSafety.js';
 
 const WRITE_ROLES = new Set(rolesForTenantArea('wallets', 'write'));
 
@@ -374,6 +375,24 @@ function requireCaller(ctx) {
     throw new ForbiddenError('Budget allocation is not available for this account');
   }
   return caller;
+}
+
+// Resolve the private card selection against the current assignment and tenant on every step.
+export async function checkAllocationWallet(ctx, walletId, includeDepartments) {
+  const { tenantId, user } = requireCaller(ctx);
+  const actor = await loadMcpActor({ tenantId, actorUserId: user.userId });
+  assertBudgetWriter({ user });
+  assertBudgetWriter(actor);
+  if (user.scopeType === 'entity' || actor.user.scopeType === 'entity') throw new ForbiddenError();
+  const wallet = await loadWallet(tenantId, walletId);
+  if (wallet.currency !== 'INR') throw new ForbiddenError();
+  if (!includeDepartments) return;
+  const { departments } = await listDepartments({ tenantId, user: actor.user, walletId });
+  return {
+    walletName: wallet.name,
+    ...money(wallet.balance, wallet.allocatedAmount),
+    departments: departments.map(({ entityId, name, allocatedAmount }) => ({ entityId, name, allocatedAmount })),
+  };
 }
 
 export async function prepareBudgetAllocationForCaller(ctx, args) {

@@ -1,9 +1,10 @@
+import { startAllocation, allocationStyles } from './budgetAllocationApp.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const MCP_RESULT_CARD_URI = 'ui://shelfmerch/workspace-result-v4.html';
+export const MCP_RESULT_CARD_URI = 'ui://shelfmerch/workspace-result-v5.html';
 export const MCP_RESULT_CARD_LEGACY_URIS = [
   'ui://shelfmerch/workspace-result-v1.html', 'ui://shelfmerch/workspace-result-v2.html',
-  'ui://shelfmerch/workspace-result-v3.html',
+  'ui://shelfmerch/workspace-result-v3.html', 'ui://shelfmerch/workspace-result-v4.html',
 ];
 export const MCP_RESULT_CARD_MIME = 'text/html;profile=mcp-app';
 
@@ -112,7 +113,7 @@ export function registerWorkspaceResultTool(server, name, spec, handler, project
   });
 }
 
-function startWorkspaceResultCard() {
+function startWorkspaceResultCard(startAllocation) {
   const main = document.querySelector('main');
   function add(parent, tag, text, className) {
     const element = document.createElement(tag);
@@ -122,31 +123,43 @@ function startWorkspaceResultCard() {
     return element;
   }
   let nextId = 2;
-  async function followUp(prompt) {
+  let allocating = false;
+  function resize() {
+    const height = Math.ceil(main.getBoundingClientRect().height);
+    window.openai?.notifyIntrinsicHeight?.(height);
+    window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height } }, '*');
+  }
+  async function hostRequest(method, params, direct) {
     const id = nextId++;
     let timer;
     let receive;
     try {
-      const request = window.openai?.sendFollowUpMessage
-        ? window.openai.sendFollowUpMessage({ prompt })
-        : new Promise((resolve, reject) => {
-          receive = event => {
-            if (event.source !== window.parent || event.data?.jsonrpc !== '2.0' || event.data.id !== id || event.data.method) return;
-            if (event.data.error) reject(new Error('Message rejected'));
-            else resolve(event.data.result);
-          };
-          window.addEventListener('message', receive);
-          window.parent.postMessage({ jsonrpc: '2.0', id, method: 'ui/message',
-            params: { role: 'user', content: [{ type: 'text', text: prompt }] } }, '*');
-        });
+      const request = direct ? direct() : new Promise((resolve, reject) => {
+        receive = event => {
+          if (event.source !== window.parent || event.data?.jsonrpc !== '2.0' || event.data.id !== id || event.data.method) return;
+          if (event.data.error) reject(new Error('Message rejected'));
+          else resolve(event.data.result);
+        };
+        window.addEventListener('message', receive);
+        window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+      });
       const result = await Promise.race([request, new Promise((_, reject) => {
-        timer = setTimeout(reject, 15000);
+        timer = setTimeout(reject, method === 'tools/call' ? 45000 : 15000);
       })]);
-      if (result?.isError || result === false) throw new Error('Message rejected');
+      return result;
     } finally {
       clearTimeout(timer);
       if (receive) window.removeEventListener('message', receive);
     }
+  }
+  async function call(name, args) {
+    const bridge = window.openai;
+    let result = await hostRequest('tools/call', { name, arguments: args },
+      bridge?.callTool && (() => bridge.callTool(name, args)));
+    while (result && !result._meta && !result.isError && (result.mcp_tool_result || result.call_tool_result || result.result)) {
+      result = result.mcp_tool_result ?? result.call_tool_result ?? result.result;
+    }
+    return result;
   }
   function walletHeader(section, item) {
     const header = add(section, 'div', '', 'wallet-line');
@@ -164,7 +177,7 @@ function startWorkspaceResultCard() {
     add(labels, 'span', percent(allocated) + ' allocated');
     add(labels, 'span', percent(available) + ' available');
   }
-  function walletActions(section, actions) {
+  function walletActions(section, actions, meta) {
     const group = add(section, 'div', '', 'wallet-actions');
     const feedback = add(section, 'p', '', 'sm-muted');
     feedback.setAttribute('role', 'status');
@@ -172,16 +185,25 @@ function startWorkspaceResultCard() {
       const button = add(group, 'button', action.label, 'sm-primary');
       button.type = 'button';
       button.addEventListener('click', async () => {
+        if (action.kind === 'allocate') {
+          allocating = true;
+          startAllocation({ main, add, walletHeader, walletId: action.walletId, call, resize,
+            back: () => { allocating = false; render(meta); } });
+          return;
+        }
         for (const control of group.children) control.disabled = true;
         feedback.textContent = 'Opening in chat...';
         try {
-          await followUp(action.prompt);
+          const { prompt } = action;
+          const result = await hostRequest('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] },
+            window.openai?.sendFollowUpMessage && (() => window.openai.sendFollowUpMessage({ prompt })));
+          if (result?.isError || result === false) throw new Error('Message rejected');
           feedback.textContent = 'Continue in chat.';
         } catch {
           feedback.textContent = 'Could not confirm delivery. Check the chat or try again.';
         } finally {
           for (const control of group.children) control.disabled = false;
-          window.openai?.notifyIntrinsicHeight?.(Math.ceil(main.getBoundingClientRect().height));
+          resize();
         }
       });
     }
@@ -212,11 +234,11 @@ function startWorkspaceResultCard() {
           add(list, 'dd', row.value);
         }
       }
-      if (item.wallet?.actions.length) walletActions(section, item.wallet.actions);
+      if (item.wallet?.actions.length) walletActions(section, item.wallet.actions, meta);
     }
     if (card.note) add(main, 'p', card.note, 'sm-muted');
     main.hidden = false;
-    window.openai?.notifyIntrinsicHeight?.(Math.ceil(main.getBoundingClientRect().height));
+    resize();
   }
   function applyTheme(theme) {
     if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
@@ -228,7 +250,7 @@ function startWorkspaceResultCard() {
       window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized' }, '*');
     }
     if (event.data.method === 'ui/notifications/host-context-changed') applyTheme(event.data.params?.theme);
-    if (event.data.method === 'ui/notifications/tool-result') render(event.data.params?._meta);
+    if (!allocating && event.data.method === 'ui/notifications/tool-result') render(event.data.params?._meta);
   });
   applyTheme(window.openai?.theme);
   render(window.openai?.toolResponseMetadata);
@@ -263,7 +285,8 @@ export function readWorkspaceResultCard(uri = MCP_RESULT_CARD_URI) {
 .wallet-actions button.sm-primary:not(:first-child){background:var(--sm-field);border-color:var(--sm-border);color:var(--sm-text)}
 .wallet-actions button:enabled:hover{filter:brightness(.9)}
 @media(max-width:520px){.wallet-actions button.sm-primary{flex-basis:100%}}
+${allocationStyles}
 </style><body class="sm-widget"><main class="sm-card result-card" aria-labelledby="result-title" hidden></main>
-<script>${mcpCardTypographyScript}(${startWorkspaceResultCard.toString()})();</script></body></html>`,
+<script>${mcpCardTypographyScript}(${startWorkspaceResultCard.toString()})(${startAllocation.toString()});</script></body></html>`,
   }] };
 }
