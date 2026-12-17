@@ -289,3 +289,67 @@ it.each(['success', 'blocked', 'http_403'])('traces the native PDF transfer when
     await window.happyDOM.abort();
   }
 });
+
+it('continues Verify after Direct S3 ready when status poll fails', async () => {
+  const { ticketId } = await fixture();
+  const window = new Window({ url: 'https://widget.example.test' });
+  const schedule = window.setTimeout.bind(window);
+  // Only collapse the 1s status-poll gap; leave host call timeouts intact.
+  window.setTimeout = (callback, delay, ...args) => schedule(callback, delay === 1000 ? 1 : delay, ...args);
+  const signed = directPdfOrigin() + '/test-object?signature=secret';
+  const uploadId = 'd'.repeat(32);
+  const walletId = 'b'.repeat(24);
+  let finish;
+  const callTool = vi.fn(async name => {
+    if (name === 'wallets_begin_direct_pdf_upload') {
+      return { content: [], _meta: { directPdf: { uploadId, url: signed, headers: {} } } };
+    }
+    if (name === 'wallets_finish_direct_pdf_upload') return new Promise(resolve => { finish = resolve; });
+    if (name === CHAT_UPLOADS.document.statusTool) throw new Error('call_mcp 400');
+    return {};
+  });
+  window.openai = {
+    callTool,
+    toolResponseMetadata: uploadAppResult({
+      ticketId,
+      status: 'pending',
+      docType: 'Purchase Order',
+      topup: { walletId, walletName: 'Company budget', amount: 5000 },
+      expiresAt: new Date(Date.now() + 60000).toISOString(),
+    }, CHAT_UPLOADS.document)._meta,
+  };
+  window.XMLHttpRequest = class {
+    upload = {};
+    status = 200;
+    open(method, url) { this.method = method; this.url = url; }
+    setRequestHeader() {}
+    send() { this.onload(); }
+  };
+  try {
+    window.document.write(readChatUploadApp(CHAT_UPLOADS.document).contents[0].text);
+    window.eval(window.document.querySelector('script').textContent);
+    const by = id => window.document.getElementById(id);
+    expect(by('topup-wallet').textContent).toBe('Company budget');
+    const file = new window.File([bytes], 'agreement.pdf', { type: 'application/pdf' });
+    Object.defineProperty(by('file'), 'files', { value: [file] });
+    by('file').dispatchEvent(new window.Event('change'));
+    await vi.waitFor(() => expect(by('submit').disabled).toBe(false));
+    by('submit').click();
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    finish({
+      content: [],
+      _meta: { directPdf: { ticketId, status: 'ready', transferMethod: 'direct_s3', docType: 'Purchase Order' } },
+    });
+    await vi.waitFor(() => expect(by('summary').hidden).toBe(false));
+    expect(by('next').textContent).toBe('Verify upload and continue');
+    expect(by('next').hidden).toBe(false);
+    by('next').click();
+    by('next').dispatchEvent(new window.Event('click'));
+    await vi.waitFor(() => expect(callTool.mock.calls.some(([name]) => name === CHAT_UPLOADS.document.statusTool)).toBe(true));
+    await vi.waitFor(() => expect(by('summary-title').textContent).toBe('Document verified'));
+    expect(by('document-details').hidden).toBe(false);
+    expect(by('status').textContent).not.toContain('Couldn’t verify the document');
+  } finally {
+    await window.happyDOM.abort();
+  }
+});
