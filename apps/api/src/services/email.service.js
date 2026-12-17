@@ -158,8 +158,9 @@ export async function sendEmail({ to, subject, text, html, attachments }) {
       : [];
   const merged = [...normalized, ...brandCidAttachments(html)];
 
-  // Staging (or explicit capture mode) must never send real emails to unapproved recipients.
-  if (currentEnv === 'staging' || mode === 'capture') {
+  // Capture mode (staging default) never sends real emails to unapproved recipients.
+  // EMAIL_MODE=live on staging opts into normal SMTP for all recipients — no allowlist required.
+  if (mode === 'capture') {
     const recipients = parseRecipients(to);
     const approved = recipients.filter((recipient) => isEmailAllowlisted(recipient));
     const unapproved = recipients.filter((recipient) => !isEmailAllowlisted(recipient));

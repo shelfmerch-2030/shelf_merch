@@ -71,8 +71,10 @@ export function assertDatabaseAllowed(dbName) {
 /**
  * Email delivery mode:
  * - production: defaults to "live" (normal transactional SMTP)
- * - staging: defaults to "capture" (capture-only SMTP; never sends real emails to unapproved recipients)
+ * - staging: defaults to "capture" (allowlist/capture SMTP; set EMAIL_MODE=live for real delivery)
  * - local: defaults to "live" (stubbed when SMTP credentials are unset)
+ *
+ * EMAIL_MODE=live always uses live SMTP, including on staging (no per-recipient allowlist edits).
  */
 export function emailDeliveryMode() {
   if (env.EMAIL_MODE) return env.EMAIL_MODE;
@@ -94,8 +96,9 @@ function extractEmailAddress(raw) {
 }
 
 /**
- * Staging opt-in for real signup verification OTP delivery through live SMTP.
- * Production and local ignore this flag. Other email kinds remain allowlist/capture gated.
+ * Staging opt-in for real signup verification OTP delivery through live SMTP when
+ * EMAIL_MODE is still capture. Production and local ignore this flag.
+ * Prefer EMAIL_MODE=live when all staging mail should use real SMTP.
  */
 export function stagingSignupOtpRealEmailEnabled() {
   return appEnv() === 'staging' && env.STAGING_SIGNUP_OTP_REAL_EMAIL === 'true';

@@ -1,3 +1,4 @@
+import { rolesForTenantArea } from '../../middleware/tenantAccess.middleware.js';
 import { z } from 'zod';
 import { ForbiddenError, NotFoundError } from '../../utils/errors.js';
 import { getPagination, paginatedResponse } from '../../utils/pagination.js';
@@ -10,6 +11,7 @@ import { hidesOrganizationWallet } from './walletVisibility.js';
 
 export const WALLET_BALANCES_DESCRIPTION = [
   'List ShelfMerch organization wallet balances for a company admin in the signed-in workspace.',
+  'When the overview card is shown, keep the reply brief and avoid repeating the figures or actions. A false fundingPending does not imply approval or payment completion.',
   'Company admins see every wallet. balance is organization cash. allocatedAmount is outstanding earmarks (allocations minus department spends), not the sum of department allocatedAmount columns. unallocatedAmount is balance minus allocatedAmount. fundingPending is true while a funding request awaits finance approval.',
   'If availability is not_configured, present the returned setup offer. If the user agrees, call wallets_open_setup immediately with no required arguments so the interactive organisation budget card opens — do not ask for amount or billing fields in chat, and do not call wallets_prepare_setup until that card submits completed values.',
   'Wallet setup requires wallets:setup. Creating or funding a wallet requires explicit confirmation. Only offer initial setup when availability is not_configured.',
@@ -199,11 +201,52 @@ export function walletBalancesText(output) {
   }
   if (output.availability === 'not_configured') return output.message;
   if (!output.items.length) return `Wallets.\n${output.message || 'No eligible wallet is available. This is not a verified zero balance.'}`;
-  const lines = output.items.map(
-    (wallet) =>
-      `${wallet.name} [${wallet.currency}] ${wallet.status} balance ${wallet.balance} allocated ${wallet.allocatedAmount} unallocated ${wallet.unallocatedAmount}${wallet.fundingPending ? ' · Funding is pending finance approval.' : ''}`,
-  );
-  return ['Wallets.', ...lines].join('\n');
+  return output.items.some(wallet => wallet.fundingPending)
+    ? 'A funding request is pending finance approval.'
+    : 'Organisation budget overview ready.';
+}
+
+export function walletOverviewCard(title, output, ctx, topupEnabled) {
+  if (output.scope === 'department') {
+    return { title: 'Department budget', sections: [], note: 'Ask to see the budgets for your assigned departments.' };
+  }
+  if (!output.items.length) return { title, sections: [], note: output.message };
+
+  const auth = ctx?.http?.authInfo ?? ctx?.authInfo;
+  const scopes = new Set(auth?.scopes ?? []);
+  const writer = rolesForTenantArea('wallets', 'write').includes(auth?.extra?.role)
+    && !hidesOrganizationWallet(auth?.extra);
+  const sections = output.items.map((wallet, index) => {
+    const { id, currency, balance, allocatedAmount, unallocatedAmount, fundingPending } = wallet;
+    const format = new Intl.NumberFormat('en-IN', { style: 'currency', currency });
+    const target = output.items.length === 1 ? 'my organisation wallet' : 'wallet number ' + (index + 1) + ' in this overview';
+    const actions = [];
+    if (scopes.has('wallets:read')) {
+      if (writer && currency === 'INR' && unallocatedAmount > 0 && scopes.has('wallets:allocate') && scopes.has('entities:read')) {
+        actions.push({ label: 'Allocate department budget',
+          walletId: id, kind: 'allocate' });
+      }
+      if (writer && currency === 'INR' && topupEnabled && !fundingPending && scopes.has('wallets:setup')) {
+        actions.push({ label: 'Top up budget',
+          prompt: 'Help me top up ' + target + '. Ask me for the amount and let me choose how to pay.' });
+      }
+      actions.push({ label: 'View transaction history',
+        prompt: 'Show the transaction history for ' + target + '.' });
+    }
+    const percent = amount => balance > 0 ? Math.min(100, Math.max(0, amount / balance * 100)) : 0;
+    return {
+      wallet: { name: wallet.name, allocated: percent(allocatedAmount), available: percent(unallocatedAmount), actions },
+      tone: fundingPending ? 'pending' : balance > 0 ? 'funded' : '',
+      status: fundingPending ? 'Funding pending finance approval' : balance > 0 ? 'Funded' : 'No funds',
+      hero: { label: 'Available budget', value: format.format(unallocatedAmount) },
+      rows: [
+        { label: 'Total wallet balance', value: format.format(balance) },
+        { label: 'Allocated to departments', value: format.format(allocatedAmount) },
+        { label: 'Unallocated budget', value: format.format(unallocatedAmount) },
+      ],
+    };
+  });
+  return { title, sections };
 }
 
 export function walletTransactionsText(output) {

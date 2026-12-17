@@ -221,8 +221,106 @@ describe('wallet read tools', () => {
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent.items).toMatchObject([{ id: String(wallet._id), balance: amount, status, fundingPending }]);
     expect(result.structuredContent).not.toHaveProperty('availability');
+    const [section] = result._meta.workspaceResultCard.sections;
+    expect(section.wallet.actions.map(action => action.label)).toEqual(['View transaction history']);
+    expect(section.status).toBe(fundingPending ? 'Funding pending finance approval' : amount ? 'Funded' : 'No funds');
+    expect(result.content[0].text).not.toMatch(/[0-9]/);
     expect(result.content[0].text.includes('pending finance approval')).toBe(fundingPending);
     expect(result.content[0].text).not.toContain("hasn't been set up");
+  });
+
+  it('validates wallet ownership, previews without allocating and confirms exactly once', async () => {
+    const tenant = await makeTenant();
+    const admin = await makeUser(tenant, 'company_admin', 'tenant');
+    const wallet = await makeFundedWallet(tenant, { amount: 50_000 });
+    const token = await issueOauth(tenant, admin, 'wallets:read wallets:setup wallets:allocate entities:read');
+    const before = await WalletTransaction.countDocuments({ tenantId: tenant._id });
+    const result = await callTool(token, 'wallet_list_balances');
+    const [section] = result._meta.workspaceResultCard.sections;
+    expect(section.hero.value).toBe('\u20b950,000.00');
+    expect(section.wallet).toMatchObject({ allocated: 0, available: 100 });
+    expect(section.wallet.actions.map(action => action.label)).toEqual([
+      'Allocate department budget', 'Top up budget', 'View transaction history',
+    ]);
+    const [action, ...other] = section.wallet.actions;
+    const walletId = String(wallet._id);
+    expect(action).toMatchObject({ kind: 'allocate', walletId });
+    expect(action.prompt).toBeUndefined();
+    for (const item of other) expect(item.prompt).not.toMatch(/[0-9a-f]{24}|wallet[s]?_/);
+    const open = () => callTool(token, 'budget_card_open', { walletId });
+    expect((await open())._meta.allocation.departments).toEqual([]);
+    const department = await makeEntity(tenant, wallet, 'Design');
+    const otherTenant = await makeTenant();
+    const foreign = await makeFundedWallet(otherTenant, { amount: 400 });
+    await makeEntity(otherTenant, foreign, 'Other tenant');
+    const denied = await callTool(token, 'budget_card_open', { walletId: String(foreign._id) });
+    expect(denied.isError).toBe(true);
+    const data = (await open())._meta.allocation;
+    expect(data.canManage).toBe(false);
+    const blocked = await mcpRequest(token, 'tools/call', {
+      name: 'budget_card_plan', arguments: { walletId, allocations: [] },
+    });
+    expect(blocked.status).toBe(403);
+    expect(data.departments).toMatchObject([{ name: 'Design', entityId: String(department._id), allocatedAmount: 0 }]);
+    const args = { walletId, entityId: data.departments[0].entityId, amount: 500 };
+    const tooMuch = await callTool(token, 'budget_card_review', { ...args, amount: 51000 });
+    expect(tooMuch._meta.allocationError.refresh).toBe(true);
+    const reviewed = await callTool(token, 'budget_card_review', args);
+    const { confirmationId, preview } = reviewed._meta.allocation;
+    expect(preview.after.unallocatedAmount).toBe(49500);
+    expect(await WalletTransaction.countDocuments({ tenantId: tenant._id })).toBe(before);
+    expect((await Wallet.findOne({ tenantId: tenant._id, _id: walletId })).allocatedAmount).toBe(0);
+    const confirm = () => callTool(token, 'budget_card_confirm', { ...args, confirmationId });
+    expect((await confirm())._meta.allocation.unallocatedAmount).toBe(49500);
+    expect((await confirm())._meta.allocation.allocatedAmount).toBe(500);
+    expect(await WalletTransaction.countDocuments({ tenantId: tenant._id })).toBe(before + 1);
+  });
+
+  it('guides first-time setup, first managers and multi-department top-ups through separate confirmations', async () => {
+    const tenant = await makeTenant();
+    const admin = await makeUser(tenant, 'company_admin', 'tenant');
+    const wallet = await makeFundedWallet(tenant, { amount: 5000 });
+    const walletId = String(wallet._id);
+    const token = await issueOauth(tenant, admin, 'wallets:read wallets:allocate entities:read entities:write');
+    const call = (step, args = {}) => callTool(token, 'budget_card_' + step, { walletId, ...args });
+    const save = ({ step, input, confirmationId }) => call(step, { ...input, confirmationId });
+    const manager = name => ({ name, email: name.toLowerCase() + '@example.test', sendInvite: false });
+    const departments = [
+      { name: 'Design', manager: manager('Ada'), budget: 1000 },
+      { name: 'Operations', manager: manager('Max'), budget: 1200 },
+    ];
+    expect((await call('open'))._meta.allocation).toMatchObject({ canManage: true, departments: [] });
+    const setup = (await call('plan', { departments, allocations: [] }))._meta.allocation;
+    expect(setup).toMatchObject({ total: 2200, after: 2800, next: { step: 'setup' } });
+    expect((await call('open'))._meta.allocation.departments).toHaveLength(0);
+    const saved = (await save(setup.next))._meta.allocation;
+    expect(saved.unallocatedAmount).toBe(2800);
+    expect(saved.departments.map(d => d.managerName)).toEqual(['Ada', 'Max']);
+    expect((await save(setup.next))._meta.allocation.unallocatedAmount).toBe(2800);
+
+    const sales = await makeEntity(tenant, wallet, 'Sales');
+    const allocations = [
+      { entityId: String(sales._id), amount: 600 },
+      { entityId: saved.departments[0].entityId, amount: 400 },
+    ];
+    const mixed = await call('plan', { allocations, departments: [
+      { name: 'Support', manager: manager('Sue'), budget: 2000 },
+    ] });
+    expect(mixed._meta.allocationError.message).toMatch(/exceeds/);
+    const mixedReview = await call('plan', { allocations, departments: [
+      { name: 'Support', manager: manager('Sue'), budget: 200 },
+    ] });
+    expect(mixedReview._meta.allocation).toMatchObject({ total: 1200, after: 1600, steps: 2, next: { step: 'setup' } });
+    expect((await call('open'))._meta.allocation.departments).toHaveLength(3);
+    const withManager = [{ ...allocations[0], manager: manager('Sam') }, allocations[1]];
+    const plan = (await call('plan', { allocations: withManager }))._meta.allocation;
+    expect(plan.next.step).toBe('assign');
+    expect((await save(plan.next))._meta.allocation.managerName).toBe('Sam');
+    const review = (await call('batch', { allocations }))._meta.allocation;
+    expect(review).toMatchObject({ before: 2800, total: 1000, after: 1800 });
+    expect(review.rows.map(row => row.manager)).toEqual(['Sam', 'Ada']);
+    expect((await save(review.next))._meta.allocation.unallocatedAmount).toBe(1800);
+    expect((await save(review.next))._meta.allocation.unallocatedAmount).toBe(1800);
   });
 
   it('returns a tool error when the wallet query fails instead of offering setup', async () => {
@@ -283,6 +381,12 @@ describe('wallet read tools', () => {
     const listed = rpcBody(await mcpRequest(adminToken, 'tools/list')).result;
     const tool = listed.tools.find((entry) => entry.name === 'wallet_list_balances');
     expect(tool.annotations.readOnlyHint).toBe(true);
+    const cardTool = listed.tools.find(entry => entry.name === 'budget_card_open');
+    expect(cardTool._meta.ui.visibility).toEqual(['app']);
+    const forbidden = await mcpRequest(managerToken, 'tools/call', {
+      name: 'budget_card_open', arguments: { walletId: String(seeded.cash._id) },
+    });
+    expect(forbidden.status).toBe(403);
     expect(tool.annotations.destructiveHint).toBe(false);
     expect(tool.description).toContain('Entity managers do not receive organization wallet cash');
 
@@ -303,6 +407,7 @@ describe('wallet read tools', () => {
     expectRedacted(balances);
 
     const managerBalances = await callTool(managerToken, 'wallet_list_balances');
+    expect(managerBalances._meta.workspaceResultCard.sections).toEqual([]);
     expect(managerBalances.structuredContent).toEqual({ items: [], scope: 'department' });
     expect(managerBalances.content[0].text).toContain('Organization wallet balances are not available');
     expect(JSON.stringify(managerBalances)).not.toContain('100000');

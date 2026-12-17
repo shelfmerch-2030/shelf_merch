@@ -86,6 +86,7 @@ import {
   walletBalancesInputSchema,
   walletBalancesOutputSchema,
   walletBalancesText,
+  walletOverviewCard,
   walletToolError,
   walletTransactionsInputSchema,
   walletTransactionsOutputSchema,
@@ -307,6 +308,7 @@ import {
   executeBudgetAllocationForCaller,
   prepareBudgetAllocationForCaller,
 } from './budgetsWrite.js';
+import { registerBudgetCardTools } from './budgetCardTools.js';
 import {
   KITS_GET_CURATED_DESCRIPTION,
   KITS_GET_DESCRIPTION,
@@ -529,7 +531,8 @@ const pointsSendScopeChallenge = requireScopes(...POINTS_SETUP_SCOPE, ...POINTS_
 export const shelfMerchMcpHandler = createMcpHandler(
   () => {
     const server = new McpServer({ name: 'shelfmerch', version: '0.1.0' });
-    const registerResultTool = (name, spec, handler) => registerWorkspaceResultTool(server, name, spec, handler);
+    const registerResultTool = (...args) => registerWorkspaceResultTool(server, ...args);
+    const walletTopupEnabled = mcpWalletTopupEnabled();
     const conversationalSwag = mcpGuidedSwagEnabled();
     const freshSwagGuidance = conversationalSwag
       ? 'For a new Create Swag Collection request, use collections_open_swag_setup. If there is already a legacy Swag Collection in this conversation, continue using its existing tools.' : '';
@@ -1090,7 +1093,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
     registerResultTool(
       'wallet_list_balances',
       {
-        title: 'List wallet balances',
+        title: 'Organisation Budget Overview',
         description: WALLET_BALANCES_DESCRIPTION,
         inputSchema: walletBalancesInputSchema,
         outputSchema: walletBalancesOutputSchema,
@@ -1120,6 +1123,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           };
         }
       },
+      (title, result, ctx) => walletOverviewCard(title, result.structuredContent, ctx, walletTopupEnabled),
     );
     registerResultTool(
       'wallet_list_transactions',
@@ -1638,6 +1642,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         },
       );
     }
+    registerBudgetCardTools(server, requireScopes);
     const budgetTools = [
       ['budget_prepare_allocation', 'Prepare budget allocation', BUDGET_PREPARE_DESCRIPTION, budgetPrepareInputSchema, budgetPrepareOutputSchema, false, prepareBudgetAllocationForCaller, 'Budget preview failed.'],
       ['budget_execute_allocation', 'Allocate department budget', BUDGET_EXECUTE_DESCRIPTION, budgetExecuteInputSchema, budgetExecuteOutputSchema, true, executeBudgetAllocationForCaller, 'Budget allocation failed.'],
@@ -1678,7 +1683,6 @@ export const shelfMerchMcpHandler = createMcpHandler(
         },
       );
     }
-    const walletTopupEnabled = mcpWalletTopupEnabled();
     if (walletTopupEnabled) {
       const scope = { securitySchemes: [{ type: 'oauth2', scopes: ['wallets:setup'] }] };
       server.registerTool('wallets_open_topup', {
