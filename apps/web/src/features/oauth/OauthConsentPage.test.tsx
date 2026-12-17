@@ -64,4 +64,21 @@ describe("OAuth consent", () => {
     await screen.findByRole("alert");
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ decision: "allow", tenantId: "workspace-a" });
   });
+  it("stops the checking spinner when the session request times out", async () => {
+    const fetchMock = vi.fn((_url, init) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      const err = new Error("Aborted");
+      err.name = "AbortError";
+      return Promise.reject(err);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MemoryRouter><OauthConsentPage /></MemoryRouter>);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/timed out/i);
+    expect(screen.queryByText(/Checking your ShelfMerch session/)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith("/oauth/consent/session", expect.objectContaining({
+      method: "GET",
+      credentials: "include",
+      signal: expect.any(AbortSignal),
+    }));
+  });
 });
