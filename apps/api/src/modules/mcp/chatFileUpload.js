@@ -20,6 +20,8 @@ const OPENAI_AZURE_FILE_HOSTS = new Set([
   'oaisdmntpreastus3',
   'oaisdmntpraustraliaeast',
   'oaisdmntprindiasocentral',
+  // Observed on production ChatGPT PO transfers (West US 3).
+  'oaisdmntprwestus3',
   ...env.MCP_OPENAI_AZURE_FILE_ACCOUNTS,
 ].map(account => `${account}.blob.core.windows.net`));
 

@@ -18,6 +18,7 @@ const centralUs = 'oaisdmntprcentralus.blob.core.windows.net';
 const eastUs3 = 'oaisdmntpreastus3.blob.core.windows.net';
 const australiaEast = 'oaisdmntpraustraliaeast.blob.core.windows.net';
 const indiaSouthCentral = 'oaisdmntprindiasocentral.blob.core.windows.net';
+const westUs3 = 'oaisdmntprwestus3.blob.core.windows.net';
 const publicAddress = { address: '1.1.1.1', family: 4 };
 const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -30,7 +31,7 @@ function response(statusCode = 200, headers = {}, body = pngBytes) {
 }
 
 describe('ChatGPT file download host policy', () => {
-  it.each(['files.oaiusercontent.com', cdn, centralUs, eastUs3, australiaEast, indiaSouthCentral,
+  it.each(['files.oaiusercontent.com', cdn, centralUs, eastUs3, australiaEast, indiaSouthCentral, westUs3,
     'oaisdmntprnortheu.blob.core.windows.net', 'oaisdmntprdenmarkeast.blob.core.windows.net',
     'verifiedtestregion.blob.core.windows.net'])(
     'downloads from %s using a pinned public address',
