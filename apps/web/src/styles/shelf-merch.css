@@ -14440,7 +14440,7 @@ a.shop-collection-cell:hover{background:var(--gray-100)}
 /* Live colour composites use a square stage (same coords as bakeMockup / Konva).
    Without this, placement % is relative to the tall media frame and artwork looks huge. */
 .sf-pdp-main-image .img.img-mockup.img-mockup-stage {
-  width: min(100%, 400px);
+  max-width: min(100%, 400px);
   height: auto;
   aspect-ratio: 1 / 1;
   max-height: 440px;
@@ -15128,7 +15128,7 @@ a.shop-collection-cell:hover{background:var(--gray-100)}
     max-height: 360px;
   }
   .sf-pdp-main-image .img.img-mockup.img-mockup-stage {
-    width: min(100%, 360px);
+    max-width: min(100%, 360px);
     max-height: 360px;
   }
   .sf-pdp-main-image .img.img-mockup-stage > img:not(.art-overlay-img),

@@ -208,7 +208,7 @@
 }
 
 .request-demo__field:not(.request-demo__field--wide):focus-within label,
-.request-demo__field:not(.request-demo__field--wide):has(input:not(:placeholder-shown)) label {
+.request-demo__field:not(.request-demo__field--wide):has(input:not(:placeholder-shown), select option:checked:not([value=""])) label {
   opacity: 1;
   transform: translateY(-50%);
 }
@@ -326,6 +326,15 @@
 .request-demo__select-wrap select {
   padding-right: 44px;
   appearance: none;
+  text-overflow: ellipsis;
+}
+
+.request-demo__select-wrap select:has(option[value=""]:checked) {
+  color: #858585;
+}
+
+.request-demo__select-wrap select option {
+  color: #111;
 }
 
 .request-demo__select-wrap > svg {

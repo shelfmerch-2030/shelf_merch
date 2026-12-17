@@ -18,6 +18,8 @@ const trimString = (max) => z.string().trim().min(1).max(max);
 const createDemoLeadSchema = z.object({
   fullName: trimString(120),
   companyName: trimString(160),
+  companySize: trimString(60).optional(),
+  industry: trimString(120).optional(),
   workEmail: z.string().trim().toLowerCase().email().max(254),
   mobileNumber: z
     .string()
