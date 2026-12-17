@@ -247,6 +247,8 @@ describe('wallet read tools', () => {
     expect(action).toMatchObject({ kind: 'allocate', walletId });
     expect(action.prompt).toBeUndefined();
     for (const item of other) expect(item.prompt).not.toMatch(/[0-9a-f]{24}|wallet[s]?_/);
+    expect(other[0].prompt).toContain('do not reuse a previous top-up amount');
+    expect(other[0].prompt).toContain('payment method card');
     const open = () => callTool(token, 'budget_card_open', { walletId });
     expect((await open())._meta.allocation.departments).toEqual([]);
     const department = await makeEntity(tenant, wallet, 'Design');

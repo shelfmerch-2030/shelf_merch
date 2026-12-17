@@ -62,22 +62,27 @@ describe('MCP file upload UI', () => {
       expect(methods.textContent).toContain('Choose payment method');
       expect([...methods.querySelectorAll('button, a')].map(item => item.textContent)).toEqual(['Purchase Order', 'Online Payment']);
       expect(element('fallback').hidden).toBe(true);
+      expect(element('topup-amount-input').value).toBe('2500');
       expect(callTool).not.toHaveBeenCalled();
       if (method === 'Purchase Order') {
+        element('topup-amount-input').value = '7500';
+        element('topup-amount-input').dispatchEvent(new view.Event('input'));
         element('choose-purchase-order').click();
         element('choose-purchase-order').dispatchEvent(new view.Event('click'));
         await vi.waitFor(() => expect(methods.hidden).toBe(true));
         expect(callTool).toHaveBeenCalledExactlyOnceWith('wallets_start_topup_purchase_order', {
-          walletId: topup.walletId, amount: topup.amount, description: undefined,
+          walletId: topup.walletId, amount: 7500, description: undefined,
         });
         expect(element('upload-title').textContent).toBe('Upload Purchase Order');
         expect(element('fallback').hidden).toBe(false);
       } else {
+        element('topup-amount-input').value = '4200';
+        element('topup-amount-input').dispatchEvent(new view.Event('input'));
         const link = element('choose-online-payment');
         const url = new URL(link.href);
         expect(url.pathname).toBe('/dashboard/wallets');
         expect(Object.fromEntries(url.searchParams)).toEqual({
-          wallet: topup.walletId, addFunds: '1', payment: 'online', amount: '2500',
+          wallet: topup.walletId, addFunds: '1', payment: 'online', amount: '4200',
         });
         link.addEventListener('click', event => event.preventDefault());
         link.click();
