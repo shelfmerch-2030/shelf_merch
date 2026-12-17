@@ -64,15 +64,19 @@ it('binds the object to the actor and verifies the existing PDF ticket exactly o
   const sign = vi.fn(async () => ({ url: 'https://test.invalid/upload', headers: {} }));
   const grant = await beginDirectPdf(ctx, request, sign);
   expect(sign.mock.calls[0][0].key).toBe(`mcp-staging/${actor.tenantId}/wallet-pdf/${actor.actorUserId}/${grant.uploadId}.pdf`);
-  await expect(beginDirectPdf(ctx, request, sign)).rejects.toMatchObject({ code: 'CONFIRMATION_REUSED' });
+  // Retry after a failed browser PUT must mint a fresh grant (production Try again).
+  const retried = await beginDirectPdf(ctx, request, sign);
+  expect(retried.uploadId).not.toBe(grant.uploadId);
+  expect(sign).toHaveBeenCalledTimes(2);
   const otherWorkspace = await fixture();
   const { user: other } = await makeUser({ _id: actor.tenantId }, 'company_admin');
   const otherUser = { authInfo: { extra: { tenantId: actor.tenantId, userId: String(other._id) } } };
   const read = vi.fn(async () => bytes);
-  const finish = { ticketId, uploadId: grant.uploadId };
+  const finish = { ticketId, uploadId: retried.uploadId };
   for (const outsider of [otherWorkspace.ctx, otherUser]) {
     await expect(finishDirectPdf(outsider, finish, read)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   }
+  await expect(finishDirectPdf(ctx, { ticketId, uploadId: grant.uploadId }, read)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   await expect(finishDirectPdf(ctx, { ...finish, uploadId: 'a'.repeat(32) }, read)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   expect(read).not.toHaveBeenCalled();
   const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValue({});
@@ -92,6 +96,7 @@ it('binds the object to the actor and verifies the existing PDF ticket exactly o
     await expect(resolveSetupDocumentUrl({ ...actor, documentUrl })).rejects.toMatchObject({ code: 'INVALID_DOCUMENT_URL' });
     await expect(getPrivateWalletPdf(otherWorkspace.actor.tenantId, documentUrl)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(send).toHaveBeenCalledOnce();
+    await expect(beginDirectPdf(ctx, request, sign)).rejects.toMatchObject({ code: 'CONFIRMATION_UNAVAILABLE' });
   } finally { send.mockRestore(); }
   expect(read).toHaveBeenCalledOnce();
 });
@@ -286,6 +291,70 @@ it.each(['success', 'blocked', 'http_403'])('traces the native PDF transfer when
     ]);
   } finally {
     diagnostic.mockRestore();
+    await window.happyDOM.abort();
+  }
+});
+
+it('continues Verify after Direct S3 ready when status poll fails', async () => {
+  const { ticketId } = await fixture();
+  const window = new Window({ url: 'https://widget.example.test' });
+  const schedule = window.setTimeout.bind(window);
+  // Only collapse the 1s status-poll gap; leave host call timeouts intact.
+  window.setTimeout = (callback, delay, ...args) => schedule(callback, delay === 1000 ? 1 : delay, ...args);
+  const signed = directPdfOrigin() + '/test-object?signature=secret';
+  const uploadId = 'd'.repeat(32);
+  const walletId = 'b'.repeat(24);
+  let finish;
+  const callTool = vi.fn(async name => {
+    if (name === 'wallets_begin_direct_pdf_upload') {
+      return { content: [], _meta: { directPdf: { uploadId, url: signed, headers: {} } } };
+    }
+    if (name === 'wallets_finish_direct_pdf_upload') return new Promise(resolve => { finish = resolve; });
+    if (name === CHAT_UPLOADS.document.statusTool) throw new Error('call_mcp 400');
+    return {};
+  });
+  window.openai = {
+    callTool,
+    toolResponseMetadata: uploadAppResult({
+      ticketId,
+      status: 'pending',
+      docType: 'Purchase Order',
+      topup: { walletId, walletName: 'Company budget', amount: 5000 },
+      expiresAt: new Date(Date.now() + 60000).toISOString(),
+    }, CHAT_UPLOADS.document)._meta,
+  };
+  window.XMLHttpRequest = class {
+    upload = {};
+    status = 200;
+    open(method, url) { this.method = method; this.url = url; }
+    setRequestHeader() {}
+    send() { this.onload(); }
+  };
+  try {
+    window.document.write(readChatUploadApp(CHAT_UPLOADS.document).contents[0].text);
+    window.eval(window.document.querySelector('script').textContent);
+    const by = id => window.document.getElementById(id);
+    expect(by('topup-wallet').textContent).toBe('Company budget');
+    const file = new window.File([bytes], 'agreement.pdf', { type: 'application/pdf' });
+    Object.defineProperty(by('file'), 'files', { value: [file] });
+    by('file').dispatchEvent(new window.Event('change'));
+    await vi.waitFor(() => expect(by('submit').disabled).toBe(false));
+    by('submit').click();
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    finish({
+      content: [],
+      _meta: { directPdf: { ticketId, status: 'ready', transferMethod: 'direct_s3', docType: 'Purchase Order' } },
+    });
+    await vi.waitFor(() => expect(by('summary').hidden).toBe(false));
+    expect(by('next').textContent).toBe('Verify upload and continue');
+    expect(by('next').hidden).toBe(false);
+    by('next').click();
+    by('next').dispatchEvent(new window.Event('click'));
+    await vi.waitFor(() => expect(callTool.mock.calls.some(([name]) => name === CHAT_UPLOADS.document.statusTool)).toBe(true));
+    await vi.waitFor(() => expect(by('summary-title').textContent).toBe('Document verified'));
+    expect(by('document-details').hidden).toBe(false);
+    expect(by('status').textContent).not.toContain('Couldn’t verify the document');
+  } finally {
     await window.happyDOM.abort();
   }
 });

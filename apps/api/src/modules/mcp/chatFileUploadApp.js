@@ -381,12 +381,14 @@ export function startUpload(config, embedded) {
     showStatus(message);
     sync();
     // Poll read-only status at most four times, with a deadline on each host call.
+    // ChatGPT's call_mcp bridge is often slower than 2.5s in production; keep enough
+    // headroom that a ready ticket is not mistaken for a failed verify.
     try {
       for (let attempt = 0; attempt < 4; attempt++) {
         if (attempt) await new Promise(resolve => setTimeout(resolve, 1000));
         let result;
         try {
-          result = await callTool(config.statusTool, { ticketId: ticket }, 2500);
+          result = await callTool(config.statusTool, { ticketId: ticket }, 15_000);
         } catch {
           continue;
         }
@@ -643,7 +645,9 @@ export function startUpload(config, embedded) {
     continuing = true;
     sync();
     try {
-      if (!await checkTicket()) throw new Error('Couldn’t verify the document. Try again.');
+      // Already ready from finish/direct upload. Re-poll for freshness; if the host
+      // times out or returns call_mcp 400, keep going. Expired/consumed still throw.
+      await checkTicket();
       if (topup) {
         byId('summary-title').textContent = 'Document verified';
         if (verifiedDocType) showDocumentDetails();
