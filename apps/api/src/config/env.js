@@ -153,7 +153,11 @@ const envSchema = z.object({
   EMAIL_USER: z.string().optional().default(''),
   EMAIL_PASSWORD: z.string().optional().default(''),
   EMAIL_FROM: z.string().optional().default(''),
-  /** live | capture | stub. Unset defaults to "capture" in staging, "live" in production/local. */
+  /**
+   * live | capture | stub.
+   * Unset defaults to "capture" in staging, "live" in production/local.
+   * On staging, set EMAIL_MODE=live to send real SMTP mail without EMAIL_TEST_ALLOWLIST.
+   */
   EMAIL_MODE: z.enum(['live', 'capture', 'stub']).optional(),
   /** Optional custom/capture SMTP host & port (e.g. Mailpit/Mailhog/Mailtrap for staging capture). */
   EMAIL_HOST: z.string().optional().default(''),
@@ -165,8 +169,8 @@ const envSchema = z.object({
   EMAIL_TEST_ALLOWLIST: z.string().optional().default(''),
   /**
    * Staging-only: when true, signup verification OTP emails are sent via configured live SMTP
-   * to any signup recipient (bypass EMAIL_TEST_ALLOWLIST for that mail only). Never enables
-   * invitations, password resets, campaigns, or other mail. Ignored outside APP_ENV=staging.
+   * to any signup recipient while EMAIL_MODE remains capture. Prefer EMAIL_MODE=live to enable
+   * all mail (invites, resets, etc.). Ignored outside APP_ENV=staging.
    */
   STAGING_SIGNUP_OTP_REAL_EMAIL: z.enum(['true', 'false']).optional().default('false'),
   /**
