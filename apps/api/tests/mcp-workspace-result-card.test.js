@@ -75,12 +75,12 @@ it.each([
   const section = overview(values).sections[0];
   expect(section.wallet).toMatchObject({ allocated, available });
   expect(section.wallet.actions).toHaveLength(count);
-  if (!available) expect(JSON.stringify(section)).not.toContain('budget_prepare_allocation');
-  if (values.fundingPending) expect(JSON.stringify(section)).not.toContain('wallets_open_topup');
-  expect(JSON.stringify(overview(values, false))).not.toContain('wallets_open_topup');
+  if (!available) expect(JSON.stringify(section)).not.toContain('Allocate department budget');
+  if (values.fundingPending) expect(JSON.stringify(section)).not.toContain('Top up budget');
+  expect(JSON.stringify(overview(values, false))).not.toContain('Top up budget');
 });
 
-it('starts only the selected workflow in chat and keeps confirmation explicit', async () => {
+it('keeps top-up and history follow-ups natural', async () => {
   const view = new Window();
   try {
     const sendFollowUpMessage = vi.fn().mockResolvedValue({});
@@ -91,23 +91,75 @@ it('starts only the selected workflow in chat and keeps confirmation explicit', 
     expect(view.document.querySelector('.sm-value').textContent).toBe('\u20b937,500.00');
     expect(view.document.querySelector('.available').style.width).toBe('75%');
     expect(sendFollowUpMessage).not.toHaveBeenCalled();
-    const buttons = view.document.querySelectorAll('button');
+    const buttons = [...view.document.querySelectorAll('button')].slice(1);
     for (const button of buttons) {
       button.click();
       await vi.waitFor(() => expect(button.disabled).toBe(false));
     }
     const prompts = sendFollowUpMessage.mock.calls.map(([message]) => message.prompt);
     expect(prompts).toEqual([
-      expect.stringMatching(/entities_list.*budget_prepare_allocation.*confirmation/),
-      expect.stringMatching(/wallets_open_topup.*confirmation/),
-      expect.stringContaining('wallet_list_transactions'),
+      expect.stringContaining('top up my organisation wallet'),
+      expect.stringContaining('transaction history'),
     ]);
-    for (const prompt of prompts) expect(prompt).toContain(wallet.id);
-    expect(prompts.join('')).not.toMatch(/execute|<img>/);
+    expect(prompts.join('')).not.toMatch(/wallet[s]?_|[a-f0-9]{24}|<img>/);
     sendFollowUpMessage.mockResolvedValueOnce({ isError: true });
     buttons[0].click();
     await vi.waitFor(() => expect(buttons[0].disabled).toBe(false));
     expect(view.document.querySelector('[role=status]').textContent).toContain('try again');
+  } finally {
+    await view.happyDOM.abort();
+  }
+});
+
+it('opens an inline allocation, filters departments and requires explicit confirmation', async () => {
+  const view = new Window();
+  try {
+    const funds = { walletName: wallet.name, ...wallet };
+    const department = { entityId: '123456789012345678901234', name: 'Marketing', allocatedAmount: 2000 };
+    const after = { balance: 50000, allocatedAmount: 13000, unallocatedAmount: 37000 };
+    const confirmationId = 'private-confirmation-for-review';
+    const callTool = vi.fn()
+      .mockResolvedValueOnce({ _meta: { allocation: { ...funds, departments: [
+        { ...department, name: 'Design', entityId: '000000000000000000000000' }, department,
+      ] } } })
+      .mockResolvedValueOnce({ _meta: { allocation: { confirmationId, preview: {
+        walletId: wallet.id, walletName: wallet.name, before: funds, after, departments: [{ ...department, amount: 500 }],
+      } } } })
+      .mockResolvedValueOnce({ _meta: { allocation: { ...after, departments: [{ ...department, allocatedAmount: 2500 }], netChange: 500 } } });
+    const sendFollowUpMessage = vi.fn();
+    view.openai = { callTool, sendFollowUpMessage, toolResponseMetadata: { workspaceResultCard: overview() } };
+    view.document.write(readWorkspaceResultCard().contents[0].text);
+    view.eval(view.document.querySelector('script').textContent);
+    const find = selector => view.document.querySelector(selector);
+    const change = (selector, value, event = 'input') => {
+      find(selector).value = value;
+      find(selector).dispatchEvent(new view.Event(event));
+    };
+    find('button').click();
+    await vi.waitFor(() => expect(find('select')).toBeTruthy());
+    expect(callTool).toHaveBeenCalledWith('budget_card_open', { walletId: wallet.id });
+    change('input[type=search]', 'market');
+    expect(find('select').options).toHaveLength(2);
+    change('select', '1', 'change');
+    for (const invalid of ['-2', '0', '123.456', '37501']) {
+      change('#amount', invalid);
+      expect(find('.sm-primary').disabled).toBe(true);
+    }
+    change('#amount', '500');
+    expect(find('main').textContent).toContain('37,000.00');
+    find('.sm-primary').click();
+    await vi.waitFor(() => expect(find('h1').textContent).toBe('Review Allocation'));
+    const args = { walletId: wallet.id, entityId: department.entityId, amount: 500 };
+    expect(callTool).toHaveBeenLastCalledWith('budget_card_review', args);
+    expect(find('main').textContent).not.toMatch(/budget_|[a-f0-9]{24}|private-confirmation/);
+    const confirm = find('.sm-primary');
+    confirm.click();
+    confirm.click();
+    await vi.waitFor(() => expect(find('h1').textContent).toBe('Budget allocated'));
+    expect(callTool).toHaveBeenCalledTimes(3);
+    expect(callTool).toHaveBeenLastCalledWith('budget_card_confirm', { ...args, confirmationId });
+    expect(find('.sm-value').textContent).toContain('37,000.00');
+    expect(sendFollowUpMessage).not.toHaveBeenCalled();
   } finally {
     await view.happyDOM.abort();
   }

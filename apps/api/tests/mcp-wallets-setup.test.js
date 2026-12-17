@@ -615,7 +615,7 @@ describe('MCP organization wallet setup', () => {
     const tools = await mcpRequest(writeToken, 'tools/list');
     expect(tools.status, tools.text).toBe(200);
     const descriptors = rpcBody(tools).result.tools;
-    const walletCardUri = 'ui://shelfmerch/workspace-result-v4.html';
+    const walletCardUri = 'ui://shelfmerch/workspace-result-v5.html';
     expect(descriptors.find(tool => tool.name === 'wallet_list_balances')?._meta?.ui?.resourceUri).toBe(walletCardUri);
     const walletCard = await mcpRequest(readToken, 'resources/read', { uri: walletCardUri });
     expect(rpcBody(walletCard).result.contents[0].text).toContain('sm-card result-card');
