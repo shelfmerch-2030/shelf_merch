@@ -93,6 +93,14 @@ function extractEmailAddress(raw) {
   return (angle ? angle[1] : value).trim().toLowerCase();
 }
 
+/**
+ * Staging opt-in for real signup verification OTP delivery through live SMTP.
+ * Production and local ignore this flag. Other email kinds remain allowlist/capture gated.
+ */
+export function stagingSignupOtpRealEmailEnabled() {
+  return appEnv() === 'staging' && env.STAGING_SIGNUP_OTP_REAL_EMAIL === 'true';
+}
+
 /** Returns true when recipient matches an exact address or @domain entry in EMAIL_TEST_ALLOWLIST. */
 export function isEmailAllowlisted(recipient) {
   const address = extractEmailAddress(recipient);

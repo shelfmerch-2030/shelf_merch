@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
 import { env, emailConfigured } from '../config/env.js';
-import { appEnv, emailDeliveryMode, isEmailAllowlisted } from '../config/deployment.js';
+import {
+  appEnv,
+  emailDeliveryMode,
+  isEmailAllowlisted,
+  stagingSignupOtpRealEmailEnabled,
+} from '../config/deployment.js';
 import { logger } from '../config/logger.js';
 import { ApiError } from '../utils/errors.js';
 import {
@@ -256,6 +261,40 @@ export async function sendOtpEmail(to, otp) {
 }
 
 /**
+ * Staging-only live SMTP path for signup verification OTPs. Never logs OTP or body HTML/text.
+ */
+async function sendLiveSignupVerificationEmail({ to, subject, text, html }) {
+  if (!hasLiveSmtp()) {
+    throw new ApiError(502, 'Failed to send verification email', 'EMAIL_SEND_FAILED');
+  }
+  const from = formatFromAddress(env.EMAIL_FROM || env.EMAIL_USER || 'noreply@shelfmerch.local');
+  const merged = brandCidAttachments(html);
+  try {
+    const info = await getTransporter().sendMail({
+      from,
+      to,
+      subject,
+      text,
+      html,
+      attachments: merged.length ? merged : undefined,
+      headers: {
+        'X-ShelfMerch-Env': appEnv(),
+        'X-ShelfMerch-Signup-Otp': 'staging-real',
+      },
+    });
+    // OTP and email bodies are intentionally omitted from logs.
+    logger.info(
+      { to, subject, messageId: info.messageId, env: appEnv() },
+      'Signup verification email sent via staging real-OTP SMTP',
+    );
+    return { success: true, provider: 'smtp', messageId: info.messageId };
+  } catch (err) {
+    logger.error({ err: err?.message || err, to }, 'Signup verification SMTP send failed');
+    throw new ApiError(502, 'Failed to send verification email', 'EMAIL_SEND_FAILED');
+  }
+}
+
+/**
  * Signup email verification — never logs OTP plaintext (including stub mode).
  */
 export async function sendSignupVerificationEmail(to, otp) {
@@ -267,9 +306,13 @@ export async function sendSignupVerificationEmail(to, otp) {
       logger.info({ to, subject }, 'EMAIL (stub) — signup verification dispatched (OTP redacted)');
       return { success: true, provider: 'stub' };
     }
+    if (stagingSignupOtpRealEmailEnabled()) {
+      return await sendLiveSignupVerificationEmail({ to, subject, text, html });
+    }
     return await sendEmail({ to, subject, text, html });
   } catch (err) {
-    logger.error({ err, to }, 'Signup verification email send failed');
+    if (err instanceof ApiError && err.code === 'EMAIL_SEND_FAILED') throw err;
+    logger.error({ err: err?.message || err, to }, 'Signup verification email send failed');
     throw new ApiError(502, 'Failed to send verification email', 'EMAIL_SEND_FAILED');
   }
 }
