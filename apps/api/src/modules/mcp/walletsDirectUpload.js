@@ -43,10 +43,15 @@ export async function beginDirectPdf(ctx, args, sign = signTemporaryS3Upload) {
   const id = randomBytes(16).toString('hex');
   const key = `mcp-staging/${filter.tenantId}/wallet-pdf/${filter.userId}/${id}.pdf`;
   const grant = await sign({ key, size: input.size, mime, expiresIn });
-  const result = await McpWalletDocumentTicket.updateOne({ ...filter, status: 'pending', directUpload: null, expiresAt: { $gt: new Date() } },
+  // Allow replacing a previous grant while still pending so Try again works after a failed browser PUT.
+  const result = await McpWalletDocumentTicket.updateOne(
+    { ...filter, status: 'pending', expiresAt: { $gt: new Date() } },
     { $set: { directUpload: { id, key, size: input.size, originalName: input.name,
-      expiresAt: new Date(Math.min(row.expiresAt.getTime(), Date.now() + 180000)) } } });
-  if (result.modifiedCount !== 1) throw new ApiError(409, 'A direct upload was already prepared for this ticket.', 'CONFIRMATION_REUSED');
+      expiresAt: new Date(Math.min(row.expiresAt.getTime(), Date.now() + 180000)) } } },
+  );
+  if (result.modifiedCount !== 1) {
+    throw new ApiError(409, 'A direct upload was already prepared for this ticket.', 'CONFIRMATION_REUSED');
+  }
   return { ...grant, uploadId: id };
 }
 
