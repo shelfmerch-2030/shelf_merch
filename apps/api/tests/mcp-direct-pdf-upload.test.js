@@ -64,15 +64,19 @@ it('binds the object to the actor and verifies the existing PDF ticket exactly o
   const sign = vi.fn(async () => ({ url: 'https://test.invalid/upload', headers: {} }));
   const grant = await beginDirectPdf(ctx, request, sign);
   expect(sign.mock.calls[0][0].key).toBe(`mcp-staging/${actor.tenantId}/wallet-pdf/${actor.actorUserId}/${grant.uploadId}.pdf`);
-  await expect(beginDirectPdf(ctx, request, sign)).rejects.toMatchObject({ code: 'CONFIRMATION_REUSED' });
+  // Retry after a failed browser PUT must mint a fresh grant (production Try again).
+  const retried = await beginDirectPdf(ctx, request, sign);
+  expect(retried.uploadId).not.toBe(grant.uploadId);
+  expect(sign).toHaveBeenCalledTimes(2);
   const otherWorkspace = await fixture();
   const { user: other } = await makeUser({ _id: actor.tenantId }, 'company_admin');
   const otherUser = { authInfo: { extra: { tenantId: actor.tenantId, userId: String(other._id) } } };
   const read = vi.fn(async () => bytes);
-  const finish = { ticketId, uploadId: grant.uploadId };
+  const finish = { ticketId, uploadId: retried.uploadId };
   for (const outsider of [otherWorkspace.ctx, otherUser]) {
     await expect(finishDirectPdf(outsider, finish, read)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   }
+  await expect(finishDirectPdf(ctx, { ticketId, uploadId: grant.uploadId }, read)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   await expect(finishDirectPdf(ctx, { ...finish, uploadId: 'a'.repeat(32) }, read)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   expect(read).not.toHaveBeenCalled();
   const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValue({});
@@ -92,6 +96,7 @@ it('binds the object to the actor and verifies the existing PDF ticket exactly o
     await expect(resolveSetupDocumentUrl({ ...actor, documentUrl })).rejects.toMatchObject({ code: 'INVALID_DOCUMENT_URL' });
     await expect(getPrivateWalletPdf(otherWorkspace.actor.tenantId, documentUrl)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(send).toHaveBeenCalledOnce();
+    await expect(beginDirectPdf(ctx, request, sign)).rejects.toMatchObject({ code: 'CONFIRMATION_UNAVAILABLE' });
   } finally { send.mockRestore(); }
   expect(read).toHaveBeenCalledOnce();
 });
