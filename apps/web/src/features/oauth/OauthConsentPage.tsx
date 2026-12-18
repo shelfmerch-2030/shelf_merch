@@ -16,7 +16,9 @@ type ConsentSession = {
 
 type ApiErrorBody = { error?: { code?: string; message?: string } };
 
-async function consentRequest(path: string, body?: unknown): Promise<Response> {
+const SESSION_CHECK_MS = 15_000;
+
+async function consentRequest(path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   const headers = new Headers();
   const token = getAccessToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -26,6 +28,7 @@ async function consentRequest(path: string, body?: unknown): Promise<Response> {
     headers,
     credentials: "include",
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
   });
 }
 
@@ -42,7 +45,9 @@ export function OauthConsentPage() {
       return;
     }
     let cancelled = false;
-    consentRequest("/oauth/consent/session")
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), SESSION_CHECK_MS);
+    consentRequest("/oauth/consent/session", undefined, controller.signal)
       .then(async (res) => {
         const body = (await res.json().catch(() => null)) as ConsentSession & ApiErrorBody | null;
         if (cancelled) return;
@@ -60,11 +65,19 @@ export function OauthConsentPage() {
         setSession(next);
         if (next.workspaces?.length === 1) setWorkspaceId(next.workspaces[0].id);
       })
-      .catch(() => {
-        if (!cancelled) setError("This authorization request could not be opened.");
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err?.name === "AbortError"
+          ? "This connection check timed out. Close this tab and reconnect from ChatGPT to try again."
+          : "This authorization request could not be opened.");
+      })
+      .finally(() => {
+        window.clearTimeout(timer);
       });
     return () => {
       cancelled = true;
+      controller.abort();
+      window.clearTimeout(timer);
     };
   }, [navigate]);
 

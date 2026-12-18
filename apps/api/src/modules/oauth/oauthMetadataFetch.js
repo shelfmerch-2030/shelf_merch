@@ -23,8 +23,15 @@ function compatibleDispatcher(dispatcher) {
   return ssrfDispatcher();
 }
 
+const METADATA_FETCH_MS = 10_000;
+
 export function oauthMetadataFetch(url, options = {}) {
-  return undiciFetch(url, { ...options, dispatcher: compatibleDispatcher(options.dispatcher) });
+  const signal = options.signal ?? AbortSignal.timeout(METADATA_FETCH_MS);
+  return undiciFetch(url, {
+    ...options,
+    signal,
+    dispatcher: compatibleDispatcher(options.dispatcher),
+  });
 }
 
 export async function closeOauthMetadataDispatcher() {

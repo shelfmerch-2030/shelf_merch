@@ -772,10 +772,10 @@ export function startUpload(config, embedded) {
       reviewedTopup = { ...input, confirmationId: review.confirmationId, idempotencyKey: 'wallet-pdf-topup:' + ticket };
       topupStep = 'review';
       documentDetails.hidden = topupSummary.hidden = summary.hidden = true;
+      byId('review-wallet-name').textContent = preview.walletName || topup.walletName || '';
       byId('review-amount').textContent = formatAmount(preview.amount, preview.currency);
       byId('review-details').replaceChildren();
       for (const [label, value] of [
-        ['Wallet', preview.walletName],
         ['Verified document', selected.textContent], ['Document type', preview.docType],
         [docType + ' number', preview.docNumber], ['Approval', 'Finance approval required'],
       ]) {
@@ -785,6 +785,14 @@ export function startUpload(config, embedded) {
         detail.textContent = value;
         byId('review-details').append(term, detail);
       }
+      topupReview.classList.remove('is-complete');
+      byId('review-bar').hidden = true;
+      byId('review-bar-labels').hidden = true;
+      byId('review-bar-labels').replaceChildren();
+      byId('receipt-balances').replaceChildren();
+      byId('receipt-balances').hidden = true;
+      byId('review-approval').hidden = true;
+      confirmTopup.hidden = false;
       topupReview.hidden = false;
       card.setAttribute('aria-labelledby', 'review-heading');
       confirmTopup.focus();
@@ -817,11 +825,14 @@ export function startUpload(config, embedded) {
       }
       topupStep = 'complete';
       confirmTopup.hidden = true;
+      topupReview.classList.add('is-complete');
       byId('review-heading').textContent = 'Top-up request submitted';
       const approval = byId('review-approval');
       approval.textContent = result.fundingApprovalStatus;
       approval.dataset.tone = result.fundingApprovalStatus;
       approval.hidden = false;
+      const balances = byId('receipt-balances');
+      balances.replaceChildren();
       for (const [label, amount] of [
         ['Current wallet balance', result.balance],
         ['Allocated budget', result.allocatedAmount],
@@ -832,8 +843,28 @@ export function startUpload(config, embedded) {
         const value = document.createElement('dd');
         term.textContent = label;
         value.textContent = formatAmount(amount, result.currency);
-        byId('receipt-balances').append(term, value);
-        byId('receipt-balances').hidden = false;
+        balances.append(term, value);
+        balances.hidden = false;
+      }
+      const total = Number(result.balance);
+      const allocated = Number(result.allocatedAmount);
+      const available = Number(result.unallocatedAmount);
+      const bar = byId('review-bar');
+      const barLabels = byId('review-bar-labels');
+      if (Number.isFinite(total) && total > 0 && Number.isFinite(allocated) && Number.isFinite(available)) {
+        const allocatedPct = Math.max(0, Math.min(100, (allocated / total) * 100));
+        const availablePct = Math.max(0, Math.min(100, (available / total) * 100));
+        bar.querySelector('.allocated').style.width = allocatedPct + '%';
+        bar.querySelector('.available').style.width = availablePct + '%';
+        bar.hidden = false;
+        const percent = n => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(n) + '%';
+        barLabels.replaceChildren();
+        const left = document.createElement('span');
+        const right = document.createElement('span');
+        left.textContent = percent(allocatedPct) + ' allocated';
+        right.textContent = percent(availablePct) + ' available';
+        barLabels.append(left, right);
+        barLabels.hidden = false;
       }
       clearTopupWidgetState();
       showStatus('Top-up request submitted · Finance approval: ' + result.fundingApprovalStatus, 'success');
@@ -1084,12 +1115,19 @@ export function uploadWidgetControls({ mime, extension, button, successTitle }, 
   </label>
   <button ${attribute}="details-continue" class="upload-primary sm-primary">Continue</button>
 </form>
-<section ${attribute}="topup-review" class="wallet-details" hidden>
+<section ${attribute}="topup-review" class="wallet-details topup-receipt" hidden>
   <h2 ${attribute}="review-heading" class="sm-title">Review top-up request</h2>
+  <div ${attribute}="review-wallet-line" class="wallet-line">
+    <h3 ${attribute}="review-wallet-name" class="wallet-name"></h3>
+    <span ${attribute}="review-approval" class="sm-status" hidden></span>
+  </div>
   <span class="sm-muted">Top-up amount</span>
   <strong ${attribute}="review-amount" class="sm-value"></strong>
+  <div ${attribute}="review-bar" class="wallet-bar" hidden aria-hidden="true">
+    <span class="allocated"></span><span class="available"></span>
+  </div>
+  <div ${attribute}="review-bar-labels" class="wallet-line sm-muted" hidden></div>
   <dl ${attribute}="review-details" class="sm-rows sm-section"></dl>
-  <span ${attribute}="review-approval" class="sm-status" hidden></span>
   <dl ${attribute}="receipt-balances" class="sm-rows sm-section" hidden></dl>
   <button type="button" ${attribute}="confirm-topup" class="upload-primary sm-primary">Confirm top-up request</button>
 </section>` : ''}
@@ -1148,6 +1186,18 @@ export const uploadCardStyles = `
 .upload-card:not(.choosing-payment) .topup-amount-field{display:none}
 .upload-card:not(.choosing-payment) #topup-amount:not([hidden]){display:block}
 .wallet-methods{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px}
+.topup-receipt{gap:12px}
+.topup-receipt .wallet-line{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.topup-receipt .wallet-name{margin:0;font-size:16px;font-weight:650;overflow-wrap:anywhere}
+.topup-receipt .sm-value{color:var(--sm-success);font-size:clamp(28px,6vw,44px);letter-spacing:-.03em}
+.topup-receipt .sm-status{text-transform:capitalize}
+.topup-receipt .sm-status[data-tone="pending"]{color:light-dark(#794500,#ffda8b);background:light-dark(#fff0cf,#493414)}
+.topup-receipt .sm-status[data-tone="approved"]{color:var(--sm-success);background:light-dark(#e5f4eb,#19372a)}
+.topup-receipt .wallet-bar{display:flex;height:10px;background:var(--sm-border);border-radius:99px;overflow:hidden}
+.topup-receipt .wallet-bar .allocated{background:light-dark(#526689,#a8bbdf)}
+.topup-receipt .wallet-bar .available{background:light-dark(#11864b,#37c57b)}
+.topup-receipt .sm-rows.sm-section{margin-top:2px}
+.topup-receipt.is-complete .upload-primary{display:none}
 .pdf-upload-diagnostic{color:var(--sm-muted);font-size:12px;overflow-wrap:anywhere}
 .pdf-upload-diagnostic summary{cursor:pointer}
 .upload-fallback{justify-self:start;color:var(--upload-muted);font-size:12px;text-underline-offset:3px}
