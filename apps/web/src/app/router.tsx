@@ -535,6 +535,7 @@ export const appRouter = createBrowserRouter([
             "terms-condition",
             "resources",
             "request-demo",
+            "swag-catalogs",
             "contact-us",
             "contact",
             "contacts",

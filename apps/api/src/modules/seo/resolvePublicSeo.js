@@ -54,6 +54,7 @@ const RESERVED_TOP_LEVEL_PATHS = new Set([
   'privacy',
   'redeem',
   'request-demo',
+  'swag-catalogs',
   'reset-password',
   'resources',
   's',
