@@ -3,21 +3,23 @@ import { directPointsUploadOrigin } from './pointsDirectUpload.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 const pointsSetupStyles = `
-:root{color-scheme:dark;--sm-card:light-dark(#fafafa,#101010);--sm-field:light-dark(#fff,#101010);--sm-border:light-dark(#d8d8d8,#343434);--sm-success:light-dark(#08713b,#00c95e);--sm-padding:14px}
 body.sm-widget{box-sizing:border-box;padding:8px}
 [hidden]{display:none!important}
-.sm-card{border-radius:14px}
-.card-heading{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--sm-border);padding-bottom:14px;margin-bottom:16px}
-.card-heading svg,.option-icon svg{display:block;width:18px;height:18px;flex:none}
-#review-icon{display:flex}
-.sm-title{font-size:16px}
+.card-heading{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:center;margin:0 0 16px}
+.card-heading:not(.is-success){padding-bottom:14px;border-bottom:1px solid var(--sm-border)}
+.card-heading .heading-icon,#review-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--sm-field);border:1px solid var(--sm-border);color:var(--sm-text)}
+.card-heading.is-success .heading-icon,#review-icon.is-success{border-radius:999px;border:0;background:#16c656;color:#0b0b0b}
+.card-heading svg,.option-icon svg,#review-icon svg{display:block;width:20px;height:20px;flex:none}
+.card-heading .heading-copy{min-width:0}
+.card-heading .sm-title{font-size:17px;font-weight:700;letter-spacing:-.015em}
+.card-heading .heading-sub{margin:2px 0 0;font-size:13.5px;line-height:1.4;color:var(--sm-muted)}
 p{margin:0 0 10px;overflow-wrap:anywhere}
 small{display:block;color:var(--sm-muted);margin-top:2px}
 button,input,select{font:inherit;color:inherit;box-sizing:border-box;max-width:100%}
-button,input:not([type=checkbox]):not([type=radio]),select{min-height:34px;padding:6px 11px;border:1px solid var(--sm-border);border-radius:999px;background:var(--sm-field)}
+button,input:not([type=checkbox]):not([type=radio]),select{min-height:38px;padding:8px 14px;border:1px solid var(--sm-border);border-radius:999px;background:var(--sm-field)}
 button,summary{cursor:pointer}
 button:disabled{cursor:default;opacity:.56}
-.sm-card button.sm-primary{min-height:34px;font-size:13px}
+.sm-card button.sm-primary{width:100%;min-height:38px;font-size:14px;font-weight:650}
 #allocation-next::after,#configure-continue::after,#send-preview .sm-primary:not(:disabled)::after{content:' →'}
 .sm-card button.sm-primary:disabled{background:light-dark(#e6e6e6,#272727);color:var(--sm-muted);opacity:1}
 button:hover:not(:disabled),.store-row:hover,.file-picker:hover{border-color:var(--sm-muted)}
@@ -28,17 +30,17 @@ input[type=checkbox]{accent-color:var(--sm-success)}
 .employee input{flex:1 1 125px;min-width:0}
 .muted,.recipient-department{color:var(--sm-muted)}
 a{color:var(--sm-text);text-underline-offset:3px}
-.stack{display:grid;gap:12px;align-items:stretch}
+.stack{display:grid;gap:14px;align-items:stretch}
 .stack>:is(label,fieldset){min-width:0}
-.field{display:grid;gap:5px;font-weight:600}
+.field{display:grid;gap:6px}
+.field > span,.field{font-weight:600}
 .field :is(input,select){width:100%;font-weight:400}
 .store-options{border:0;margin:0;padding:0}
-.store-options legend{padding:0;font-weight:600}
+.store-options legend{padding:0;margin:0 0 8px;font-weight:600;color:var(--sm-muted);font-size:13px}
 #store,#options{display:grid;gap:8px}
-#store{margin-top:8px}
-.store-row,.option{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--sm-border);border-radius:10px;overflow-wrap:anywhere}
+.store-row,.option{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--sm-border);border-radius:12px;background:var(--sm-field);overflow-wrap:anywhere}
 .store-row{cursor:pointer}
-.store-row:has(input:checked){border-color:var(--sm-muted)}
+.store-row:has(input:checked){border-color:var(--sm-text)}
 .option{text-align:start;width:100%;justify-content:flex-start}
 .option::after{content:'›';margin-inline-start:auto;font-size:18px;color:var(--sm-muted)}
 .option small{line-height:1.4}
@@ -47,9 +49,9 @@ a{color:var(--sm-text);text-underline-offset:3px}
 #method-selection-count:empty,#status:empty,.fallback-slot:has([hidden]),.send-feedback:empty,.sm-rows:empty,.review-store:empty{display:none}
 .file-control{position:relative}
 .file-control input[type=file]{position:absolute;width:1px;height:1px;opacity:0;inset:0;padding:0;min-height:0}
-.file-picker,#spreadsheet-library{display:flex;align-items:center;gap:9px;min-height:42px;width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid var(--sm-muted);border-radius:10px;cursor:pointer;overflow-wrap:anywhere;text-align:start}
+.file-picker,#spreadsheet-library{display:flex;align-items:center;gap:9px;min-height:44px;width:100%;box-sizing:border-box;padding:10px 14px;border:1px solid var(--sm-border);border-radius:12px;background:var(--sm-field);cursor:pointer;overflow-wrap:anywhere;text-align:start}
 .file-picker::after,#spreadsheet-library::after{content:'›';margin-inline-start:auto;font-size:17px;color:var(--sm-muted)}
-.file-picker svg,#spreadsheet-library svg,.import-file svg,.import-template svg{width:17px;height:17px;flex:none}
+.file-picker svg,#spreadsheet-library svg,.import-file svg,.import-template svg{width:18px;height:18px;flex:none}
 #spreadsheet-library:not([hidden]){margin-top:8px}
 .file-control:has(.file-picker[hidden]) #spreadsheet-library{margin-top:0}
 .file-control input:focus-visible+.file-picker{outline:2px solid var(--sm-text);outline-offset:2px}
@@ -61,7 +63,7 @@ a{color:var(--sm-text);text-underline-offset:3px}
 .import-file strong{flex:1;min-width:0;overflow-wrap:anywhere}
 .import-file .sm-status{flex:none;font-size:12px}
 #spreadsheet-review{display:grid;gap:12px}
-#spreadsheet-review .sm-rows{gap:7px 12px}
+#spreadsheet-review .sm-rows{gap:8px 16px}
 #spreadsheet-review details{overflow-wrap:anywhere}
 #spreadsheet-review details p{margin:6px 0 0}
 #spreadsheet-review .secondary-actions{margin:0}
@@ -90,16 +92,17 @@ button.text-action:hover:not(:disabled){border-color:transparent;color:var(--sm-
 #search-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px}
 #search-form input{min-width:0;width:100%}
 .list{margin:8px 0}
-.list label{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,auto);align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid var(--sm-border);overflow-wrap:anywhere}
+.list label{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,auto);align-items:center;gap:8px;padding:10px 2px;border-bottom:1px solid var(--sm-border);overflow-wrap:anywhere}
 .recipient-department{text-align:end}
 .selection-tools{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 #count{white-space:nowrap;font-weight:600}
 .review-store{margin:2px 0 0}
-.campaign-name{font-size:15px}
-#send-preview{display:grid;gap:12px}
-#send-preview .sm-rows{gap:6px 12px}
+.campaign-name{font-size:15px;font-weight:650}
+#send-preview{display:grid;gap:14px}
+#send-preview .sm-rows{gap:8px 16px}
 #send-preview .review-wallet{margin-bottom:-6px}
-#review-back{display:block;margin:5px auto 0}
+#send-preview .sm-value{color:var(--sm-success)}
+#review-back{display:block;margin:8px auto 0}
 .review-people summary{font-weight:600}
 .review-people p{margin:7px 0 0}
 .positive-balance{color:var(--sm-success);font-weight:650}
@@ -127,7 +130,8 @@ const icons = Object.fromEntries(Object.entries({
   select: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/>',
   gift: '<rect x="4" y="8" width="16" height="4" rx="1"/><path d="M6 12v8h12v-8m-6-4v12m0-12C4 8 7 0 12 8c5-8 8 0 0 0"/>',
   review: '<rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 3h6v4H9zm0 9h6m-6 4h6"/>',
-}).map(([name, shape]) => [name, `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${shape}</svg>`]));
+  check: '<path d="M4.5 10.5l3.5 3.5 7.5-8"/>',
+}).map(([name, shape]) => [name, `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${name === 'check' ? '2.5' : '1.6'}" stroke-linecap="round" stroke-linejoin="round">${shape}</svg>`]));
 
 function startPointsSetup(directOrigin, icons) {
   const by = id => document.getElementById(id);
@@ -852,7 +856,9 @@ function startPointsSetup(directOrigin, icons) {
     const confirm = button('Confirm and send', () => submit());
     confirm.className = 'sm-primary';
     by('review-title').textContent = 'Review campaign';
+    by('review-icon').classList.remove('is-success');
     by('review-icon').innerHTML = icons.review;
+    by('review').querySelector('.card-heading')?.classList.remove('is-success');
     by('review-back').hidden = false;
     details.replaceChildren(campaign, store, funding, recipients, budget, total, people, feedback, confirm);
     if (setup.sendStarted || bridge?.widgetState?.submittedConfirmation === review.confirmationId) {
@@ -868,11 +874,13 @@ function startPointsSetup(directOrigin, icons) {
     const points = outcome.currencyMode === 'points';
     const details = by('send-preview');
     by('review-title').textContent = 'Send complete';
-    by('review-icon').innerHTML = icons.select;
+    by('review-icon').classList.add('is-success');
+    by('review-icon').innerHTML = icons.check;
+    by('review').querySelector('.card-heading')?.classList.add('is-success');
     by('review-back').hidden = true;
-    const heading = line('Points sent successfully');
-    heading.className = 'positive-balance';
-    details.replaceChildren(heading, summaryRows([
+    const subtitle = line('Points sent successfully');
+    subtitle.className = 'heading-sub positive-balance';
+    details.replaceChildren(subtitle, summaryRows([
       ['Campaign', name],
       ['Recipients', Number.isFinite(outcome.recipientCount) ? (outcome.recipientCount === 1 ? '1 employee' : outcome.recipientCount + ' recipients') : null],
       ['Per recipient', Number.isFinite(outcome.creditsPerRecipient) ? (points ? outcome.creditsPerRecipient * 2 : outcome.creditsPerRecipient) + (points ? ' Points' : ' INR Credits') : null],
@@ -1275,7 +1283,7 @@ function startPointsSetup(directOrigin, icons) {
 
 export function readPointsSetupApp(uri = POINTS_SETUP_URI) {
   const directOrigin = directPointsUploadOrigin();
-  const heading = (icon, title) => `<header class="card-heading">${icons[icon]}<h2 class="sm-title">${title}</h2></header>`;
+  const heading = (icon, title) => `<header class="card-heading"><span class="heading-icon" aria-hidden="true">${icons[icon]}</span><div class="heading-copy"><h2 class="sm-title">${title}</h2></div></header>`;
   return { contents: [{ uri, mimeType: 'text/html;profile=mcp-app',
     _meta: { ui: { prefersBorder: false, ...(directOrigin && { csp: { connectDomains: [directOrigin] } }) },
       ...([POINTS_SETUP_URI, POINTS_STEP_URI].includes(uri) && { 'openai/widgetDescription':
@@ -1287,7 +1295,7 @@ ${pointsSetupStyles}
 </style>
 <body class="sm-widget">
 <section id="configuration" class="sm-card" hidden>
-  <header class="card-heading">${icons.store}<h2 id="setup-title" class="sm-title">Set up Send Points</h2></header>
+  <header class="card-heading"><span class="heading-icon" aria-hidden="true">${icons.store}</span><div class="heading-copy"><h2 id="setup-title" class="sm-title">Set up Send Points</h2></div></header>
   <form id="setup-form" class="stack">
     <fieldset class="store-options"><legend>Select a store</legend><div id="store"></div><p id="no-stores" hidden>No live stores are available.</p></fieldset>
     <label class="field sm-section" for="name">Campaign name<input id="name" placeholder="Enter a campaign name" maxlength="160" required></label>
@@ -1357,11 +1365,11 @@ ${pointsSetupStyles}
   <button class="text-action" id="recipient-review-back">Change selection method</button>
 </section>
 <section id="review" class="sm-card" hidden aria-labelledby="review-title">
-  <header class="card-heading"><span id="review-icon" aria-hidden="true"></span><h2 id="review-title" class="sm-title"></h2></header>
+  <header class="card-heading"><span id="review-icon" class="heading-icon" aria-hidden="true"></span><div class="heading-copy"><h2 id="review-title" class="sm-title"></h2></div></header>
   <div id="send-preview"></div><button class="text-action" id="review-back">Back to rewards</button>
 </section>
 <section id="card-complete" class="sm-card" hidden aria-labelledby="card-complete-title">
-  <header class="card-heading">${icons.select}<h2 class="sm-title" id="card-complete-title"></h2></header>
+  <header class="card-heading"><span class="heading-icon" aria-hidden="true">${icons.select}</span><div class="heading-copy"><h2 class="sm-title" id="card-complete-title"></h2></div></header>
   <div id="card-complete-details"></div>
 </section>
 <div id="name-recovery" hidden></div>
