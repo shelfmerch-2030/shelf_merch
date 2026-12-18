@@ -17,6 +17,7 @@ import "./request-demo.css";
 import "./request-demo-success.css";
 
 type RequestDemoFormProps = {
+  catalogId?: string;
   titleId?: string;
   variant?: "page" | "landing";
   showHeading?: boolean;
@@ -46,6 +47,7 @@ function openWhatsApp(values?: Partial<DemoLeadFormValues>) {
 }
 
 export function RequestDemoForm({
+  catalogId,
   titleId = "demo-form-title",
   variant = "page",
   showHeading = true,
@@ -56,6 +58,13 @@ export function RequestDemoForm({
   idPrefix = "demo",
 }: RequestDemoFormProps) {
   const formRef = useRef<HTMLFormElement>(null);
+  const [pdfUrl, setPdfUrl] = useState("");
+  useEffect(
+    () => () => {
+      if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+    },
+    [pdfUrl],
+  );
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
   const submitInFlight = useRef(false);
   const [submitState, setSubmitState] = useState<"idle" | "submitting" | "success" | "error">(
@@ -102,6 +111,25 @@ export function RequestDemoForm({
     setMessage("");
 
     try {
+      if (catalogId) {
+        const pdf = await publicFetch<Blob>(`/demo-leads/catalog/${catalogId}`, {
+          method: "POST",
+          responseType: "blob",
+          body: JSON.stringify({
+            ...values,
+            companySize: values.companySize || undefined,
+            industry: values.industry || undefined,
+          }),
+        });
+        if (pdf.type !== "application/pdf" || !pdf.size) throw new Error("Missing PDF");
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(pdf);
+        link.download = `ShelfMerch-${catalogId}.pdf`;
+        setPdfUrl(link.href);
+        setSubmitState("success");
+        link.click();
+        return;
+      }
       const created = await publicFetch<{ id?: string; status?: string }>("/demo-leads", {
         method: "POST",
         responseMeta: true,
@@ -154,6 +182,18 @@ export function RequestDemoForm({
     openWhatsApp(values);
   }
 
+  if (catalogId && pdfUrl) {
+    return (
+      <div role="status">
+        <h3 ref={successHeadingRef} tabIndex={-1}>
+          Your PDF is ready.
+        </h3>
+        <a href={pdfUrl} download={`ShelfMerch-${catalogId}.pdf`}>
+          Download again
+        </a>
+      </div>
+    );
+  }
   if (submitState === "success" && !isLandingVariant) {
     return (
       <div className="demo-receipt" role="status" aria-labelledby={titleId}>
@@ -440,24 +480,28 @@ export function RequestDemoForm({
 
         <p className="request-demo__consent">{consentText}</p>
 
-        <div className="request-demo__whatsapp-divider" aria-hidden="true">
-          <span />
-          OR
-          <span />
-        </div>
+        {!catalogId && (
+          <>
+            <div className="request-demo__whatsapp-divider" aria-hidden="true">
+              <span />
+              OR
+              <span />
+            </div>
 
-        <button
-          type="button"
-          className="request-demo__whatsapp-button"
-          onClick={handleWhatsAppClick}
-        >
-          <MessageCircle size={22} aria-hidden="true" />
-          {whatsAppLabel}
-        </button>
+            <button
+              type="button"
+              className="request-demo__whatsapp-button"
+              onClick={handleWhatsAppClick}
+            >
+              <MessageCircle size={22} aria-hidden="true" />
+              {whatsAppLabel}
+            </button>
 
-        <p className="request-demo__commitment">
-          <Check size={14} aria-hidden="true" /> {commitmentText}
-        </p>
+            <p className="request-demo__commitment">
+              <Check size={14} aria-hidden="true" /> {commitmentText}
+            </p>
+          </>
+        )}
       </form>
     </>
   );

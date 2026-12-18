@@ -1,5 +1,4 @@
 import { escapeHtml } from './blogContent.js';
-import { BLOG_FOOTER_STYLES } from './blogFooterView.js';
 export { blogFooter } from './blogFooterView.js';
 
 export const BLOG_PUBLIC_STYLES = `
@@ -23,7 +22,7 @@ h1,h2,h3,p{margin-top:0}h1,h2,h3{font-weight:700;letter-spacing:-.035em}h1{font-
 .blog-card-copy{display:flex;flex-direction:column;align-items:flex-start;flex:1;min-width:0}.blog-card-copy>p{color:#5d6370}.blog-article-grid--single{grid-template-columns:minmax(0,1fr)}.blog-article-grid--single .blog-card{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);align-items:stretch;padding:0;gap:0;background:#f3f5fc;border:1px solid #e1e5ef;border-radius:8px;overflow:hidden}.blog-article-grid--single .blog-card-cover{margin:0;min-height:360px;background:#e6ecfa}.blog-article-grid--single .blog-card-cover img{height:100%;min-height:360px;aspect-ratio:auto;border-radius:0;object-fit:cover}.blog-article-grid--single .blog-card-copy{padding:36px 40px}.blog-article-grid--single .blog-card h3{font-size:clamp(26px,2.4vw,34px);line-height:1.2;margin:14px 0 20px}.blog-article-grid--single .blog-meta{font-size:14px}.blog-article-grid--single .blog-card-copy>p{font-size:18px;line-height:1.65;margin-bottom:28px}.blog-article-grid--single .blog-button{background:#171717;color:#fff;min-height:50px;padding:14px 24px;font-size:16px}.blog-card h3 a:hover{color:#3155ff}.blog-card .blog-button:hover{background:#3155ff;border-color:#3155ff;color:#fff}.blog-card .blog-button{transition:background-color .25s,color .25s,border-color .25s}#articles-title em{color:#3155ff}
 @media(max-width:760px){.blog-article-grid--single .blog-card{grid-template-columns:minmax(0,1fr)}.blog-article-grid--single .blog-card-cover,.blog-article-grid--single .blog-card-cover img{min-height:0;height:auto;aspect-ratio:16/10}.blog-article-grid--single .blog-card-copy{padding:26px 24px}.blog-article-grid--single .blog-card h3{font-size:27px}}
 @media(prefers-reduced-motion:reduce){.blog-guide-image img,.blog-card .blog-button{transition:none}}
-${BLOG_FOOTER_STYLES}
+
 `;
 
 export function blogHeader() {

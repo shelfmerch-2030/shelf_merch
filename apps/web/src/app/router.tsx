@@ -326,6 +326,10 @@ export const appRouter = createBrowserRouter([
         lazy: page(() => import("@/components/resources/ResourcesTeamPage"), "ResourcesTeamPage"),
       },
       {
+        path: "swag-catalogs",
+        lazy: page(() => import("@/components/SwagCatalogs")),
+      },
+      {
         path: "request-demo",
         lazy: page(() => import("@/features/request-demo/RequestDemoPage"), "RequestDemoPage"),
       },

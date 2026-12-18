@@ -1,3 +1,4 @@
+import { Footer } from "@/components/landing/Footer";
 import { useLayoutEffect } from "react";
 import { ArrowRight, Check, Star } from "lucide-react";
 import { Link } from "react-router";
@@ -77,6 +78,7 @@ export function RequestDemoPage() {
   }, []);
 
   return (
+    <>
     <main className="request-demo">
       <section className="request-demo__hero">
         <header className="request-demo__header">
@@ -211,5 +213,7 @@ export function RequestDemoPage() {
         </Link>
       </section>
     </main>
+    <Footer />
+    </>
   );
 }

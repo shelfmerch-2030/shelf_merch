@@ -45,14 +45,16 @@ export function CatalogProductCardContent({
 /** Shared product card for catalog listings, featured rows and related items. */
 export function ProductCard({
   product,
+  imageSrc,
   to,
   state,
 }: {
   product: UiProduct;
+  imageSrc?: string;
   to?: string;
   state?: { fromCatalog?: string };
 }) {
-  const src = thumb(product);
+  const src = imageSrc ?? thumb(product);
 
   const content = (
     <CatalogProductCardContent

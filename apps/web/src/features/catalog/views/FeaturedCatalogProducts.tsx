@@ -7,6 +7,14 @@ import { catalogHomePath } from "../catalogPaths";
 import { ProductCard } from "./ProductCard";
 import "./featured-catalog-products.css";
 
+const featuredImages = new Map([
+  ["activedry polo", "/images/featured-catalog/polo.jpg"],
+  ["bliss mug", "/images/featured-catalog/mug.jpg"],
+  ["glimmer diary", "/images/featured-catalog/diary.jpg"],
+  ["bamboo bluetooth speaker", "/images/featured-catalog/speaker.jpg"],
+  ["customized tote bag", "/images/featured-catalog/tote.jpg"],
+]);
+
 /** Show a cross-section of the live catalog, without repeating products. */
 export function selectFeaturedProducts(products: readonly UiProduct[]) {
   const excludedIds = new Set([
@@ -57,7 +65,12 @@ export function FeaturedCatalogProducts({ products, loading = false, error = nul
         {featured.length ? (
           <div className="sm-featured-products__grid">
             {featured.map((product) => <div className="sm-featured-products__item" key={product.id}>
-              <ProductCard product={product} to={`${home}/${product.id}`} state={{ fromCatalog: pathname + search }} />
+              <ProductCard
+                product={product}
+                imageSrc={featuredImages.get(product.nm.trim().toLowerCase())}
+                to={`${home}/${product.id}`}
+                state={{ fromCatalog: pathname + search }}
+              />
             </div>)}
           </div>
         ) : loading ? (
