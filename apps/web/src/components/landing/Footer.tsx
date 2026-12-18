@@ -1,4 +1,3 @@
-import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 
 const WORDMARK = "/images/logo/shelfmerch-wordmark-white.png";
@@ -45,256 +44,124 @@ function YouTubeIcon() {
   );
 }
 
-function MailIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      width="16"
-      height="16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-    >
-      <rect x="3" y="5" width="18" height="14" rx="2" />
-      <path d="M4 7l8 6 8-6" />
-    </svg>
-  );
-}
-
-function PhoneIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      width="16"
-      height="16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-    >
-      <path d="M7 3h3l1.5 4-2 1.2a12 12 0 0 0 6.3 6.3L17 12.5l4 1.5v3A16 16 0 0 1 7 3Z" />
-    </svg>
-  );
-}
-
-function ClockIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      width="16"
-      height="16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-    >
-      <circle cx="12" cy="12" r="8" />
-      <path d="M12 8v4.5L15 16" />
-    </svg>
-  );
-}
-
-type FooterSection = {
-  id: string;
-  title: string;
-  links: ReactNode;
-};
-
-const FOOTER_SECTIONS: FooterSection[] = [
-  {
-    id: "platform",
-    title: "Platform",
-    links: (
-      <>
-        <a href="/platform">Features</a>
-        <a href="/platform#connects">Integrations</a>
-      </>
-    ),
-  },
-  {
-    id: "resources",
-    title: "Resources",
-    links: (
-      <>
-        <a href="/blog">Blog</a>
-        <Link to="/resources/human-resources">Human Resource</Link>
-        <Link to="/resources/sales">Sales &amp; Marketing</Link>
-        <Link to="/resources/events">Events</Link>
-      </>
-    ),
-  },
-  {
-    id: "catalog",
-    title: "Catalog",
-    links: (
-      <>
-        <Link to="/apps/catalog">All Products</Link>
-        <Link to="/apps/catalog?category=Apparel">Apparel</Link>
-        <Link to="/apps/catalog?category=Drinkware">Drinkware</Link>
-        <Link to="/apps/catalog?category=Office%20Supplies">Office Supplies</Link>
-        <Link to="/apps/catalog?category=Technology">Tech Accessories</Link>
-        <Link to="/apps/catalog">Kits</Link>
-      </>
-    ),
-  },
-  {
-    id: "about",
-    title: "About Us",
-    links: (
-      <>
-        <Link to="/request-demo">Book a Demo</Link>
-        <a href="/careers">Careers</a>
-      </>
-    ),
-  },
-  {
-    id: "legal",
-    title: "Legal",
-    links: (
-      <>
-        <a href="/legal/terms-of-service">Terms &amp; Conditions</a>
-        <a href="/privacy">Privacy Policy</a>
-        <a
-          href="/privacy#cookie-preferences"
-          onClick={(event) => {
-            event.preventDefault();
-            window.dispatchEvent(new Event("shelfmerch:open-consent"));
-          }}
-        >
-          Cookie preferences
-        </a>
-        <span>Refund Policy</span>
-        <span>Shipping Policy</span>
-        <span>Cookie Policy</span>
-      </>
-    ),
-  },
-];
-
-function FooterAccordion() {
-  const [openId, setOpenId] = useState<string | null>(null);
-
-  return (
-    <div className="footer-accordion mobile-only">
-      {FOOTER_SECTIONS.map((section) => {
-        const open = openId === section.id;
-        return (
-          <div key={section.id} className={`footer-acc${open ? " is-open" : ""}`}>
-            <button
-              type="button"
-              className="footer-acc__trigger"
-              aria-expanded={open}
-              onClick={() => setOpenId(open ? null : section.id)}
-            >
-              {section.title}
-              <span aria-hidden="true">{open ? "−" : "+"}</span>
-            </button>
-            <div className="footer-acc__panel" hidden={!open}>
-              {section.links}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
+const sections = [
+  [
+    "Order",
+    [
+      ["All Products", "/apps/catalog"],
+      ["Apparel", "/apps/catalog?category=Apparel"],
+      ["Drinkware", "/apps/catalog?category=Drinkware"],
+      ["Office Supplies", "/apps/catalog?category=Office%20Supplies"],
+      ["Tech Accessories", "/apps/catalog?category=Technology"],
+      ["Kits", "/apps/catalog"],
+    ],
+  ],
+  [
+    "Explore",
+    [
+      ["Swag Lookbooks", "/swag-catalogs"],
+      ["Platform", "/platform"],
+      ["Integrations", "/platform#connects"],
+      ["Blog", "/blog"],
+      ["Human Resources", "/resources/human-resources"],
+      ["Sales & Marketing", "/resources/sales"],
+      ["Events", "/resources/events"],
+    ],
+  ],
+  [
+    "Connect",
+    [
+      ["About Us", "/about"],
+      ["Contact Us", "/contact-us"],
+      ["Careers", "/careers"],
+      ["Documentation", "/docs/zoho-people"],
+      ["support@shelfmerch.com", "mailto:support@shelfmerch.com"],
+      ["+91 88872 22888", "tel:+918887222888"],
+    ],
+  ],
+  [
+    "Legal",
+    [
+      ["Terms of Service", "/legal/terms-of-service"],
+      ["Privacy Policy", "/privacy"],
+      ["Cookie preferences", "/privacy#cookie-preferences"],
+    ],
+  ],
+] as const;
 
 export function Footer() {
   return (
-    <footer className="site-footer">
-      <div className="footer-top">
-        <div className="footer-brand-col">
-          <Link to="/" className="footer-logo" aria-label="Shelf Merch home">
-            <img src={WORDMARK} alt="Shelf Merch" className="brand-wordmark footer-wordmark" />
-          </Link>
-          <p>
-            Merch. Gifting. Recognition.
-            <br />
-            Made and delivered across India.
-          </p>
-          <div className="footer-socials" aria-label="Social media">
-            <a
-              className="footer-social"
-              href="https://www.facebook.com/people/Shelfmerch/100085365945333/"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Shelf Merch on Facebook"
-            >
-              <FacebookIcon />
-            </a>
-            <a
-              className="footer-social"
-              href="https://www.instagram.com/shelfmerch/"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Shelf Merch on Instagram"
-            >
-              <InstagramIcon />
-            </a>
-            <a
-              className="footer-social"
-              href="https://in.linkedin.com/company/shelfmerch"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Shelf Merch on LinkedIn"
-            >
-              <LinkedInIcon />
-            </a>
-            <a
-              className="footer-social"
-              href="https://www.youtube.com/@shelfmerch"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Shelf Merch on YouTube"
-            >
-              <YouTubeIcon />
-            </a>
-          </div>
-        </div>
-
-        {FOOTER_SECTIONS.map((section) => (
-          <div key={section.id} className="footer-col desktop-only">
-            <h4>{section.title}</h4>
-            {section.links}
-          </div>
+    <footer className="smf">
+      <link rel="stylesheet" href="/shelf-footer.css" precedence="default" />
+      <div className="smf-grid">
+        <Link to="/" aria-label="Shelf Merch home">
+          <img src={WORDMARK} alt="Shelf Merch" width="180" height="32" />
+        </Link>
+        {sections.map(([title, links]) => (
+          <nav key={title} aria-label={title}>
+            <h3>{title}</h3>
+            {links.map(([label, href]) => (
+              <a
+                key={label}
+                href={href}
+                onClick={
+                  href === "/privacy#cookie-preferences"
+                    ? (event) => {
+                        event.preventDefault();
+                        window.dispatchEvent(new Event("shelfmerch:open-consent"));
+                      }
+                    : undefined
+                }
+              >
+                {label}
+              </a>
+            ))}
+            {title === "Connect" && <small>Mon to Fri, 9 AM to 6 PM</small>}
+          </nav>
         ))}
       </div>
-
-      <FooterAccordion />
-
-      <div className="footer-bottom">
-        <div className="footer-contact">
-          <span className="footer-contact-icon">
-            <MailIcon />
-          </span>
-          <p>
-            <small>Need help?</small>
-            <a href="mailto:support@shelfmerch.com">support@shelfmerch.com</a>
-          </p>
+      <div className="smf-grid smf-actions">
+        <div className="smf-socials" aria-label="Social media">
+          <a
+            href="https://www.facebook.com/people/Shelfmerch/100085365945333/"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Shelf Merch on Facebook"
+          >
+            <FacebookIcon />
+          </a>
+          <a
+            href="https://www.instagram.com/shelfmerch/"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Shelf Merch on Instagram"
+          >
+            <InstagramIcon />
+          </a>
+          <a
+            href="https://in.linkedin.com/company/shelfmerch"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Shelf Merch on LinkedIn"
+          >
+            <LinkedInIcon />
+          </a>
+          <a
+            href="https://www.youtube.com/@shelfmerch"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Shelf Merch on YouTube"
+          >
+            <YouTubeIcon />
+          </a>
         </div>
-        <div className="footer-contact">
-          <span className="footer-contact-icon">
-            <PhoneIcon />
-          </span>
-          <p>
-            <small>Call us</small>
-            <a href="tel:+918887222888">8887222888</a>
-          </p>
-        </div>
-        <div className="footer-contact">
-          <span className="footer-contact-icon">
-            <ClockIcon />
-          </span>
-          <p>
-            <small>Mon to Fri, 9:00 AM to 6:00 PM</small>
-            <strong>We&apos;re here to help</strong>
-          </p>
-        </div>
-        <span className="footer-copy">© 2026 ShelfMerch. All rights reserved.</span>
+        <Link className="smf-demo" to="/request-demo">
+          Book a demo
+        </Link>
       </div>
+      <p>
+        &copy; {new Date().getFullYear()} ShelfMerch &middot; Chitlu Innovations Private Limited
+      </p>
     </footer>
   );
 }

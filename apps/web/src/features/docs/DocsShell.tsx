@@ -1,3 +1,4 @@
+import { Footer } from "@/components/landing/Footer";
 import { useCallback, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { ShelfMerchLogo } from "@/components/brand/ShelfMerchLogo";
@@ -111,18 +112,7 @@ export function DocsShell({
         </div>
       </div>
 
-      <footer className="docs-footer">
-        <div className="docs-footer-links">
-          <Link to="/docs/zoho-people">Documentation</Link>
-          <Link to="/legal/privacy-policy">Privacy Policy</Link>
-          <Link to="/legal/terms-of-service">Terms of Service</Link>
-          <a href="mailto:support@shelfmerch.com">Contact Support</a>
-        </div>
-        <div>
-          © 2026 Chitlu Innovations Private Limited · ShelfMerch ·{" "}
-          <a href="https://shelfmerch.io">shelfmerch.io</a>
-        </div>
-      </footer>
+      <Footer />
     </div>
   );
 }

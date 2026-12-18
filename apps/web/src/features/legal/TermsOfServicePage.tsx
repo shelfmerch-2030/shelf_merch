@@ -1,3 +1,4 @@
+import { Footer } from "@/components/landing/Footer";
 import { Link } from "react-router";
 import { ShelfMerchLogo } from "@/components/brand/ShelfMerchLogo";
 import "./legal.css";
@@ -371,11 +372,7 @@ export function TermsOfServicePage() {
         </LegalArticle>
       </main>
 
-      <footer className="legal-footer">
-        © 2026 Chitlu Innovations Private Limited · ShelfMerch ·{" "}
-        <Link to="/legal/terms-of-service">Terms of Service</Link> ·{" "}
-        <Link to="/legal/privacy-policy">Privacy Policy</Link>
-      </footer>
+      <Footer />
     </div>
   );
 }
