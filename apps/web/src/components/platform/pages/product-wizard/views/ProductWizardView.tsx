@@ -5,6 +5,7 @@ import { PrintAreaEditor } from "../../../PrintAreaEditor";
 import { PlatformError, PlatformPageHeader } from "../../../platform-ui";
 import type { ProductWizardVm } from "../controllers/useProductWizardController";
 import { MarketingImageGallery, MasterImageUpload } from "./product-wizard-upload";
+import { VariantEditModalView } from "./VariantEditModalView";
 
 /** Platform product create/edit wizard. */
 export function ProductWizardView({
@@ -17,6 +18,8 @@ export function ProductWizardView({
   id,
   details,
   variant,
+  editingVariant,
+  variantEditError,
   product,
   printAreas,
   physicalDimensions,
@@ -59,6 +62,10 @@ export function ProductWizardView({
   onImageView,
   onSaveDetails,
   onAddVariant,
+  onEditVariant,
+  onEditingVariant,
+  onSaveVariantEdit,
+  onCancelVariantEdit,
   onToggleVariantEnabled,
   onSetMarketingIndex,
   onUploadActiveMask,
@@ -273,8 +280,8 @@ export function ProductWizardView({
           <>
             <h3 style={{ marginBottom: 12 }}>Variants</h3>
             <p className="muted" style={{ fontSize: 13, marginBottom: 14 }}>
-              Disable a variant to hide it from tenant catalog and storefront. Enabled variants stay
-              available to clients.
+              Edit a variant to change its details. Disable a variant to hide it from tenant catalog
+              and storefront. Enabled variants stay available to clients.
             </p>
             {product?.variants?.length ? (
               <table className="tbl" style={{ marginBottom: 14 }}>
@@ -285,6 +292,7 @@ export function ProductWizardView({
                     <th>Color</th>
                     <th>Stock</th>
                     <th>Client</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -331,6 +339,17 @@ export function ProductWizardView({
                             />
                             {enabled ? "Enabled" : "Disabled"}
                           </label>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            disabled={busy || !v._id}
+                            aria-label={`Edit variant ${v.sku}`}
+                            onClick={() => onEditVariant(v)}
+                          >
+                            Edit
+                          </button>
                         </td>
                       </tr>
                     );
@@ -667,6 +686,16 @@ export function ProductWizardView({
           </>
         )}
       </div>
+      {editingVariant && (
+        <VariantEditModalView
+          variant={editingVariant}
+          busy={busy}
+          error={variantEditError}
+          onChange={onEditingVariant}
+          onSave={onSaveVariantEdit}
+          onClose={onCancelVariantEdit}
+        />
+      )}
     </>
   );
 }

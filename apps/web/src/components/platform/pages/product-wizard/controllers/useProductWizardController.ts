@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { isPlaceholderColorHex, resolveColorHex } from "@/lib/colorMap";
 import { hasSingleCatalogColor } from "@/lib/variantColors";
@@ -119,6 +119,8 @@ export function useProductWizardController(mode: "create" | "edit", productId?: 
   const [id, setId] = useState<string | undefined>(productId);
   const [details, setDetails] = useState<ProductInput>(emptyProductDetails);
   const [variant, setVariant] = useState<ProductVariant>(emptyVariant);
+  const [editingVariant, setEditingVariant] = useState<ProductVariant | null>(null);
+  const [variantEditError, setVariantEditError] = useState("");
   const [product, setProduct] = useState<PlatformProduct | null>(null);
   const [printAreas, setAreas] = useState<PrintArea[]>([]);
   const [physicalDimensions, setPhysicalDimensions] = useState<PhysicalDimensions>({
@@ -449,6 +451,55 @@ export function useProductWizardController(mode: "create" | "edit", productId?: 
     }
   }
 
+  function startVariantEdit(row: ProductVariant) {
+    if (busy || !row._id) return;
+    setEditingVariant({
+      ...row,
+      size: row.size ?? "",
+      color: row.color ?? "",
+      colorHex: resolveColorHex(row.color, row.colorHex),
+      stock: row.stock ?? 0,
+    });
+    setVariantEditError("");
+  }
+
+  const cancelVariantEdit = useCallback(() => {
+    if (busy) return;
+    setEditingVariant(null);
+    setVariantEditError("");
+  }, [busy]);
+
+  async function saveVariantEdit() {
+    if (!id || !editingVariant?._id || busy) return;
+    const sku = editingVariant.sku.trim();
+    const stock = editingVariant.stock ?? 0;
+    if (!sku) {
+      setVariantEditError("SKU is required.");
+      return;
+    }
+    if (!Number.isInteger(stock) || stock < 0) {
+      setVariantEditError("Stock must be a whole number of zero or more.");
+      return;
+    }
+    setBusy(true);
+    setVariantEditError("");
+    try {
+      await updateVariant(id, editingVariant._id, {
+        sku,
+        size: editingVariant.size ?? "",
+        color: (editingVariant.color ?? "").trim(),
+        colorHex: editingVariant.colorHex ?? "",
+        stock,
+      });
+      await refresh();
+      setEditingVariant(null);
+    } catch (e) {
+      setVariantEditError(e instanceof Error ? e.message : "Failed to update variant");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function toggleVariantEnabled(variantId: string | undefined, enabled: boolean) {
     if (!id || !variantId) return;
     setBusy(true);
@@ -602,6 +653,8 @@ export function useProductWizardController(mode: "create" | "edit", productId?: 
     id,
     details,
     variant,
+    editingVariant,
+    variantEditError,
     product,
     printAreas,
     physicalDimensions,
@@ -645,6 +698,10 @@ export function useProductWizardController(mode: "create" | "edit", productId?: 
     onImageView: setImageView,
     onSaveDetails: saveDetails,
     onAddVariant: addOneVariant,
+    onEditVariant: startVariantEdit,
+    onEditingVariant: setEditingVariant,
+    onSaveVariantEdit: saveVariantEdit,
+    onCancelVariantEdit: cancelVariantEdit,
     onToggleVariantEnabled: toggleVariantEnabled,
     onSetMarketingIndex: setMarketingIndex,
     onUploadActiveMask: uploadActiveMask,
