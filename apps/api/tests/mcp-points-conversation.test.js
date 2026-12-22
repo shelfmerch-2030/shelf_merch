@@ -7,7 +7,7 @@ import { ZohoIntegration } from '../src/modules/integrations/zoho/zohoIntegratio
 import * as zohoSync from '../src/modules/integrations/zoho/zohoSync.service.js';
 import { openPointsSetup, openPointsStep, POINTS_STEP_URI, pointsSetupAction, pointsSetupFile } from '../src/modules/mcp/pointsSetup.js';
 import { readPointsSetupApp } from '../src/modules/mcp/pointsSetupApp.js';
-import { pointsNarration } from '../src/modules/mcp/pointsNarration.js';
+import { pointsNarration, pointsNarrationInstructions } from '../src/modules/mcp/pointsNarration.js';
 import { clearTestDb, connectTestDb, disconnectTestDb } from './setup.js';
 import { makeShop, makeTenant, makeUser } from './helpers.js';
 
@@ -99,7 +99,10 @@ it('uses current-card reply guidance without inventing completion facts', () => 
   });
   expect(pointsNarration('methods', {
     previous: { step: 'setup', summary: [['Campaign', 'hey emp'], ['Store', 'Shelf Swag Store'], ['Rewards', 'Points']] },
-  }).reply).toBe('Campaign hey emp is saved. Choose how to add recipients: from your directory, Excel, manual entry, or HRMS.');
+  })).toMatchObject({
+    completed: { action: 'setup_saved', campaign: 'hey emp', store: 'Shelf Swag Store' },
+    reply: 'You selected Shelf Swag Store and saved campaign hey emp. Choose how to add recipients: from your directory, Excel, manual entry, or HRMS.',
+  });
   expect(pointsNarration('existing', {
     previous: { step: 'methods', summary: [['Method', 'Existing employees']] },
   }).reply).toBe('Existing employees is the selected method. Choose who should receive this campaign.');
@@ -131,6 +134,11 @@ it('uses current-card reply guidance without inventing completion facts', () => 
     completed: { action: 'setup_saved' },
     reply: 'Your campaign setup is saved.',
   });
+  expect(pointsNarrationInstructions).toMatch(/user.?s language/i);
+  expect(pointsNarrationInstructions).toMatch(/acknowledge/i);
+  expect(pointsNarrationInstructions).not.toMatch(/Prefer the reply field wording/);
+  expect(readPointsSetupApp(POINTS_STEP_URI).contents[0]._meta['openai/widgetDescription'])
+    .toMatch(/acknowledge the confirmed completed choice/i);
 });
 
 it('claims one new card, supports explicit reopen, and locks the replaced instance', async () => {
@@ -257,7 +265,8 @@ it.each(['ChatGPT bridge', 'MCP bridge'])('uses the %s for separate cards and re
     expect(methods.data.narration).toMatchObject({
       completed: { action: 'setup_saved' },
       nextAction: 'choose_how_to_add_recipients',
-      reply: 'Campaign December rewards is saved. Choose how to add recipients: from your directory, Excel, manual entry, or HRMS.',
+      reply: 'You selected Rewards store and saved campaign December rewards. Choose how to add recipients: from your directory, Excel, manual entry, or HRMS.',
+      completed: { action: 'setup_saved', campaign: 'December rewards', store: 'Rewards store' },
     });
     methods.by('options').querySelector('button').click();
     const selection = await next(methods, 'recipients', 'existing');

@@ -4,7 +4,9 @@ import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 const pointsSetupStyles = `
 body.sm-widget{box-sizing:border-box;padding:8px}
-body.sm-widget.is-step-complete{padding:0}
+html,body{height:auto;min-height:0}
+body.sm-widget.is-step-complete{padding:0;margin:0;min-height:0;height:auto}
+body.sm-widget.is-step-complete #status:empty{display:none}
 [hidden]{display:none!important}
 .card-heading{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:center;margin:0 0 16px}
 .card-heading:not(.is-success){padding-bottom:14px;border-bottom:1px solid var(--sm-border)}
@@ -284,7 +286,10 @@ function startPointsSetup(directOrigin, icons) {
         if (setup?.flowCard && error.code === 'STALE_CARD') {
           try {
             const { flowCard } = await action('cardStatus');
-            if (flowCard.summary) showFlowCompletion(flowCard);
+            if (flowCard.summary) {
+              showFlowCompletion(flowCard);
+              closeCompletedWidget();
+            }
           } catch { /* Keep the current status if the setup is unavailable. */ }
         }
       }
@@ -433,6 +438,7 @@ function startPointsSetup(directOrigin, icons) {
       : data.flowCard && savedCard?.id === data.flowCard.id && savedCard.summary ? savedCard : null;
     if (completedCard) {
       showFlowCompletion(completedCard);
+      closeCompletedWidget();
       return;
     }
     if (data.flowCard?.step === 'success') {
@@ -441,6 +447,7 @@ function startPointsSetup(directOrigin, icons) {
     }
     if (data.card === 'setup' && data.completion) {
       showCompletedSetup(data.completion);
+      closeCompletedWidget();
       return;
     }
     page = data.page;
@@ -502,12 +509,33 @@ function startPointsSetup(directOrigin, icons) {
     if (by('name-recovery')) by('name-recovery').hidden = true;
     by('status').textContent = '';
     document.body.classList.add('is-step-complete');
+    reportWidgetHeight();
+  }
+  function reportWidgetHeight() {
+    const collapsed = document.body.classList.contains('is-step-complete') && !by('status')?.textContent;
+    const measured = Math.ceil(Math.max(
+      document.body.getBoundingClientRect().height,
+      document.body.scrollHeight || 0,
+      document.documentElement.scrollHeight || 0,
+    ));
+    const height = collapsed ? Math.min(measured || 0, 1) : measured;
+    bridge?.notifyIntrinsicHeight?.(height);
+    parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height, width: document.body.clientWidth } }, '*');
+  }
+  function closeCompletedWidget() {
+    if (!document.body.classList.contains('is-step-complete') || by('status')?.textContent) return;
+    reportWidgetHeight();
+    try { void bridge?.requestClose?.(); } catch { /* Host may keep the collapsed iframe. */ }
   }
   async function restoreFlowCard() {
     by('status').textContent = 'Checking this Send Points step…';
     const { flowCard, state, page: currentPage, sendStarted } = await action('cardStatus');
     by('status').textContent = '';
-    if (flowCard.summary) return showFlowCompletion(flowCard);
+    if (flowCard.summary) {
+      showFlowCompletion(flowCard);
+      closeCompletedWidget();
+      return;
+    }
     Object.assign(setup, state, { sendStarted });
     selected = new Set(setup.recipientIds);
     if (currentPage) page = setup.page = currentPage;
@@ -534,6 +562,7 @@ function startPointsSetup(directOrigin, icons) {
   async function handoff(transition) {
     showFlowCompletion(transition.flowCard);
     await requestPointsFollowUp(transition.nextCard);
+    closeCompletedWidget();
   }
   const followUpMessages = {
     methods: 'Continue to recipient selection.', existing: 'Select existing employees.', spreadsheet: 'Continue to spreadsheet upload.',
@@ -565,7 +594,10 @@ function startPointsSetup(directOrigin, icons) {
   async function restoreSetupCard() {
     by('status').textContent = 'Checking setup…';
     const { completion } = await action('setupStatus');
-    if (completion) showCompletedSetup(completion);
+    if (completion) {
+      showCompletedSetup(completion);
+      closeCompletedWidget();
+    }
     else {
       by('setup-form').hidden = false;
       by('status').textContent = '';
@@ -616,6 +648,7 @@ function startPointsSetup(directOrigin, icons) {
       if (setup.card === 'setup') {
         showCompletedSetup(setup.completion);
         await requestPointsFollowUp({ reference: setup.reference, step: 'methods' });
+        closeCompletedWidget();
         return;
       }
       selected = new Set(setup.recipientIds);
@@ -1266,11 +1299,7 @@ function startPointsSetup(directOrigin, icons) {
     const globals = event.detail?.globals;
     boot(globals?.toolResponseMetadata, globals?.toolOutput);
   });
-  if (typeof ResizeObserver === 'function') new ResizeObserver(() => {
-    const height = Math.ceil(document.body.getBoundingClientRect().height);
-    bridge?.notifyIntrinsicHeight?.(height);
-    parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height, width: document.body.clientWidth } }, '*');
-  }).observe(document.body);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => reportWidgetHeight()).observe(document.body);
 }
 
 export function readPointsSetupApp(uri = POINTS_SETUP_URI) {
@@ -1279,7 +1308,7 @@ export function readPointsSetupApp(uri = POINTS_SETUP_URI) {
   return { contents: [{ uri, mimeType: 'text/html;profile=mcp-app',
     _meta: { ui: { prefersBorder: false, ...(directOrigin && { csp: { connectDomains: [directOrigin] } }) },
       ...([POINTS_SETUP_URI, POINTS_STEP_URI].includes(uri) && { 'openai/widgetDescription':
-        'The interactive Send Points card is already shown above. Reply with one or two short sentences matching the tool result reply field for this current card. Use only confirmed values from the tool result. Do not repeat form instructions or invent earlier-step narration.' }) },
+        'The interactive Send Points card is already shown above. Acknowledge the confirmed completed choice in the user\'s language, then the next step. Use only confirmed values from the tool result. Do not repeat form instructions or invent earlier-step narration.' }) },
     text: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 ${mcpCardStyles}
