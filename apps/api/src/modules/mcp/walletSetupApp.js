@@ -5,8 +5,8 @@ import {
 } from './chatFileUploadApp.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const WALLET_SETUP_URI = 'ui://shelfmerch/wallet-setup-v1.html';
-export const WALLET_SETUP_LEGACY_URIS = [];
+export const WALLET_SETUP_URI = 'ui://shelfmerch/wallet-setup-v2.html';
+export const WALLET_SETUP_LEGACY_URIS = ['ui://shelfmerch/wallet-setup-v1.html'];
 
 function startWalletSetupCard(uploadConfig, mountUpload) {
   const by = id => document.getElementById(id);
@@ -103,21 +103,106 @@ function startWalletSetupCard(uploadConfig, mountUpload) {
     );
   }
 
+  function documentReadyForReview() {
+    return documentVerified && documentTicketId && form.docNumber.trim();
+  }
+
+  async function maybeOpenReview() {
+    if (busy || step !== 'details' || !needsDocument() || !detailsComplete() || !documentReadyForReview()) return;
+    await openReview();
+  }
+
+  async function prepareDocumentUpload() {
+    if (busy || uploadMounted || documentState === 'preparing' || documentVerified) return;
+    busy = true;
+    documentVerified = false;
+    documentTicketId = '';
+    documentState = 'preparing';
+    setStatus('Preparing PDF upload…');
+    renderStep();
+    try {
+      const prepared = await cardAction({
+        action: 'prepareDocument',
+        docType: form.docType.trim() || 'Agreement',
+      });
+      documentTicketId = prepared.ticketId;
+      documentState = 'awaiting_file';
+      const root = by('document-upload-host');
+      root.classList.remove('has-upload');
+      const summary = root.querySelector('[data-upload="summary"]');
+      if (summary) summary.hidden = true;
+      root.hidden = false;
+      bindUploadStageListeners(root);
+      uploadMounted = true;
+      mountUpload(uploadConfig, {
+        root,
+        onVerified: () => void verifyUploadedDocument(),
+        result: {
+          structuredContent: {
+            ticketId: prepared.ticketId,
+            expiresAt: prepared.expiresAt,
+            status: prepared.status || 'pending',
+            ...(prepared.docType ? { docType: prepared.docType } : {}),
+          },
+          _meta: {
+            upload: {
+              ticketId: prepared.ticketId,
+              expiresAt: prepared.expiresAt,
+              fallbackUrl: prepared.fallbackUrl || prepared.browserUploadUrl,
+              kind: uploadConfig.tool,
+              ...(prepared.docType ? { docType: prepared.docType } : {}),
+            },
+          },
+        },
+        request: (method, params, timeoutMs = 45_000) => rpc(method, params, timeoutMs),
+      });
+      setStatus('');
+    } catch (error) {
+      documentState = 'choosing';
+      uploadMounted = false;
+      setStatus(error.message, 'error');
+    } finally {
+      busy = false;
+      renderStep();
+    }
+  }
+
+  async function ensureDocumentUpload() {
+    if (step !== 'details' || !needsDocument() || !detailsComplete() || uploadMounted || busy) return;
+    if (documentState !== 'choosing') return;
+    await prepareDocumentUpload();
+  }
+
+  function reportWidgetHeight() {
+    const height = Math.ceil(Math.max(
+      document.body.getBoundingClientRect().height,
+      document.body.scrollHeight || 0,
+      document.documentElement.scrollHeight || 0,
+    ));
+    window.openai?.notifyIntrinsicHeight?.(height);
+    notify('ui/notifications/size-changed', {
+      height,
+      width: document.documentElement.clientWidth,
+    });
+  }
+
   function renderStep() {
-    for (const id of ['step-details', 'step-document', 'step-review', 'step-done', 'step-configured']) {
+    for (const id of ['step-details', 'step-review', 'step-done', 'step-configured']) {
       by(id).hidden = id !== 'step-' + step;
     }
+    const poFields = by('po-fields');
+    if (poFields) poFields.hidden = step !== 'details' || !needsDocument();
+    by('details-next').hidden = needsDocument();
     by('title').textContent = availability !== 'not_configured' ? 'Organisation budget already set up'
       : step === 'details' ? 'Set up organisation budget'
-      : step === 'document' ? 'Upload agreement / PO'
       : step === 'review' ? 'Review organisation budget'
       : 'Organisation budget submitted';
     by('subtitle').textContent = availability !== 'not_configured'
       ? 'Use top-up or department allocation instead of restarting first-time setup.'
       : step === 'details'
-      ? 'Enter budget details and billing information. Nothing is saved until you confirm the preview.'
-      : step === 'document'
-      ? 'Upload a PDF agreement or purchase order, then continue to review.'
+      ? (needsDocument()
+        ? 'Enter budget details, then upload the agreement or PO. Review opens after the PDF is verified.'
+        : 'Enter budget details and billing information. Nothing is saved until you confirm the preview.')
       : step === 'review'
       ? 'Confirm the preview to create the organisation wallet. Card details are never collected here.'
       : (created?.nextStep === 'payment_required'
@@ -125,14 +210,15 @@ function startWalletSetupCard(uploadConfig, mountUpload) {
         : 'Wallet created and waiting for finance approval.');
 
     by('details-next').disabled = busy || !detailsComplete();
-    by('document-continue').disabled = busy || !documentVerified || !documentTicketId || !form.docNumber.trim();
-    by('document-back').disabled = busy || documentState === 'uploading' || documentState === 'verifying';
+    const uploadBtn = by('document-upload-btn');
+    if (uploadBtn) {
+      uploadBtn.hidden = documentState !== 'choosing' || uploadMounted;
+      uploadBtn.disabled = busy;
+    }
     by('review-confirm').disabled = busy || !preview?.confirmationId;
     by('review-back').disabled = busy;
-    notify('ui/notifications/size-changed', {
-      height: Math.ceil(document.body.getBoundingClientRect().height),
-      width: document.documentElement.clientWidth,
-    });
+    reportWidgetHeight();
+    if (step === 'details') void ensureDocumentUpload();
   }
 
   function renderRows(container, rows) {
@@ -209,6 +295,7 @@ function startWalletSetupCard(uploadConfig, mountUpload) {
     by(id).addEventListener('input', event => {
       form[key] = transform ? transform(event.target.value) : event.target.value;
       renderStep();
+      if (key === 'docNumber') void maybeOpenReview();
     });
   }
 
@@ -229,6 +316,7 @@ function startWalletSetupCard(uploadConfig, mountUpload) {
       documentTicketId = '';
       documentVerified = false;
       documentState = 'choosing';
+      uploadMounted = false;
       renderStep();
     });
   }
@@ -241,23 +329,9 @@ function startWalletSetupCard(uploadConfig, mountUpload) {
     event.preventDefault();
     if (busy || !detailsComplete()) return;
     if (needsDocument()) {
-      step = 'document';
-      setStatus('');
-      renderStep();
+      void maybeOpenReview();
       return;
     }
-    void openReview();
-  });
-
-  by('document-back').addEventListener('click', () => {
-    if (busy) return;
-    step = 'details';
-    setStatus('');
-    renderStep();
-  });
-
-  by('document-continue').addEventListener('click', () => {
-    if (busy || !documentVerified || !documentTicketId || !form.docNumber.trim()) return;
     void openReview();
   });
 
@@ -300,8 +374,9 @@ function startWalletSetupCard(uploadConfig, mountUpload) {
         form.docType = checked.docType;
         by('doc-type').value = checked.docType;
       }
-      setStatus('');
+      setStatus(form.docNumber.trim() ? '' : 'Enter the document reference number to review.');
       renderStep();
+      void maybeOpenReview();
     } catch (error) {
       documentVerified = false;
       documentState = 'awaiting_file';
@@ -310,63 +385,15 @@ function startWalletSetupCard(uploadConfig, mountUpload) {
     }
   }
 
-  by('document-upload-btn').addEventListener('click', async () => {
-    if (busy || (documentState !== 'choosing' && documentState !== 'verified')) return;
-    busy = true;
-    documentVerified = false;
-    documentTicketId = '';
-    documentState = 'preparing';
-    setStatus('Preparing PDF upload…');
-    renderStep();
-    try {
-      const prepared = await cardAction({
-        action: 'prepareDocument',
-        docType: form.docType.trim() || 'Agreement',
-      });
-      documentTicketId = prepared.ticketId;
-      documentState = 'awaiting_file';
-      const root = by('document-upload-host');
-      root.classList.remove('has-upload');
-      const summary = root.querySelector('[data-upload="summary"]');
-      if (summary) summary.hidden = true;
-      root.hidden = false;
-      bindUploadStageListeners(root);
-      uploadMounted = true;
-      mountUpload(uploadConfig, {
-        root,
-        onVerified: () => void verifyUploadedDocument(),
-        result: {
-          structuredContent: {
-            ticketId: prepared.ticketId,
-            expiresAt: prepared.expiresAt,
-            status: prepared.status || 'pending',
-            ...(prepared.docType ? { docType: prepared.docType } : {}),
-          },
-          _meta: {
-            upload: {
-              ticketId: prepared.ticketId,
-              expiresAt: prepared.expiresAt,
-              fallbackUrl: prepared.fallbackUrl || prepared.browserUploadUrl,
-              kind: uploadConfig.tool,
-              ...(prepared.docType ? { docType: prepared.docType } : {}),
-            },
-          },
-        },
-        request: (method, params, timeoutMs = 45_000) => rpc(method, params, timeoutMs),
-      });
-      setStatus('');
-    } catch (error) {
-      documentState = 'choosing';
-      setStatus(error.message, 'error');
-    } finally {
-      busy = false;
-      renderStep();
-    }
+  by('document-upload-btn')?.addEventListener('click', async () => {
+    if (busy || documentState !== 'choosing') return;
+    uploadMounted = false;
+    await prepareDocumentUpload();
   });
 
   by('review-back').addEventListener('click', () => {
     if (busy) return;
-    step = needsDocument() ? 'document' : 'details';
+    step = 'details';
     preview = null;
     setStatus('');
     renderStep();
@@ -395,6 +422,7 @@ function startWalletSetupCard(uploadConfig, mountUpload) {
       setStatus(created.nextStep === 'payment_required'
         ? 'Wallet created. Continue hosted checkout from the assistant.'
         : 'Wallet created. Finance approval is still required before funds are available.', 'success');
+      void acknowledgeCreated();
     } catch (error) {
       setStatus(error.message, 'error');
     } finally {
@@ -402,6 +430,32 @@ function startWalletSetupCard(uploadConfig, mountUpload) {
       renderStep();
     }
   });
+
+  async function acknowledgeCreated() {
+    const prompt = created?.nextStep === 'payment_required'
+      ? 'The organisation budget is created. Hosted checkout is next.'
+      : 'The organisation budget is created and waiting for finance approval.';
+    try {
+      await withTimeout(rpc('ui/update-model-context', {
+        structuredContent: {
+          walletSetup: {
+            created: true,
+            name: created?.name || form.name,
+            amount: Number(form.amount || 0),
+            fundingMethod: created?.fundingMethod || form.fundingMethod,
+            nextStep: created?.nextStep || '',
+          },
+        },
+      }), 2500).catch(() => {});
+      const bridge = window.openai;
+      const response = typeof bridge?.sendFollowUpMessage === 'function'
+        ? await withTimeout(bridge.sendFollowUpMessage({ prompt, scrollToBottom: true }), 8000)
+        : await rpc('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }, 8000);
+      if (response?.isError) throw new Error('Host rejected follow-up.');
+    } catch {
+      // The receipt stays visible even if chat follow-up is unavailable.
+    }
+  }
 
   function applyTheme(hostContext) {
     const theme = hostContext?.theme || window.openai?.theme || 'light';
@@ -452,7 +506,7 @@ function startWalletSetupCard(uploadConfig, mountUpload) {
   window.addEventListener('openai:set_globals', event => boot(event.detail?.globals?.toolResponseMetadata));
   rpc('ui/initialize', {
     protocolVersion: '2026-01-26',
-    appInfo: { name: 'shelfmerch-wallet-setup', version: '1.0.0' },
+    appInfo: { name: 'shelfmerch-wallet-setup', version: '2.0.0' },
     appCapabilities: {},
   }).then(res => { applyTheme(res?.hostContext); notify('ui/notifications/initialized'); }).catch(() => {});
   applyTheme();
@@ -543,7 +597,7 @@ export function readWalletSetupApp(uri = WALLET_SETUP_URI) {
     <button id="details-next" class="sm-primary" type="submit" disabled>Continue</button>
   </form>
 
-  <section id="step-document" class="sm-wallet-card" hidden>
+  <section id="po-fields" class="sm-wallet-card" hidden>
     <div class="sm-wallet-grid">
       <div class="sm-wallet-field">
         <label for="doc-type">Document type</label>
@@ -559,11 +613,7 @@ export function readWalletSetupApp(uri = WALLET_SETUP_URI) {
       </div>
     </div>
     <section id="document-upload-host" class="upload-card" hidden aria-labelledby="document-upload-title">${uploadWidgetHeader(CHAT_UPLOADS.document, 'h2', 'document-upload-title')}${uploadWidgetControls({ ...CHAT_UPLOADS.document, successTitle: 'PO / Agreement uploaded' }, 'data-upload')}</section>
-    <div class="sm-actions-row">
-      <button id="document-upload-btn" class="sm-primary" type="button">Upload PDF</button>
-      <button id="document-continue" class="sm-primary" type="button" disabled>Continue to review</button>
-    </div>
-    <button id="document-back" class="sm-secondary-btn" type="button">Back</button>
+    <button id="document-upload-btn" class="sm-primary" type="button" hidden>Upload PDF</button>
   </section>
 
   <section id="step-review" class="sm-wallet-card" hidden>

@@ -92,6 +92,9 @@ export const SHOPS_OPEN_CREATE_SETUP_DESCRIPTION = [
   'Pass name and currencyMode only if the user already provided them. Let the interactive card collect missing details: store name, currency (points or inr), explicit Upload Logo or Skip Logo decision, review, and explicit Confirm & Publish.',
   'Default categories and banner are applied automatically — never ask for categories.',
   'Keep confirmation IDs, ticket IDs, idempotency keys, and tool names out of user-facing messages. Never create or publish from chat text alone.',
+  'The store is published only after the user clicks Confirm & publish store on the card.',
+  'If a follow-up says the store was published, reply in the user\'s language with one or two short natural sentences. Acknowledge the confirmed store name, currency, logo choice, and live status from the conversation. The reply is guidance, not a script to copy.',
+  'Do not invent tool names, confirmation IDs, or a second create-store card.',
 ].join(' ');
 
 export function registerStoreCreateTools(server, requireScopes, mimeType) {

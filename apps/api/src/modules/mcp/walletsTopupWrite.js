@@ -62,6 +62,16 @@ const topupRequestSchema = z.object({
     .describe('Verified ready ticketId from wallets_prepare_document_upload.'),
 }).strict();
 
+export const WALLETS_OPEN_TOPUP_DESCRIPTION = [
+  'Open the payment method selector for an existing organisation wallet after collecting its walletId and a freshly confirmed amount.',
+  'Each top-up needs a new amount from the user in this conversation — never reuse a previous top-up amount.',
+  'Use this first for a new top-up on a wallet that already exists. Do not use for first-time organisation budget setup — use wallets_open_setup.',
+  'Let the user choose Purchase Order or Online Payment in this card. Do not open an upload card, create a payment order, or request a document type while waiting for their choice.',
+  'The top-up is submitted only after the user clicks Confirm top-up request on the card.',
+  'If a follow-up says the wallet top-up request was submitted, reply in the user\'s language with one or two short natural sentences. Acknowledge the wallet name, amount, and finance approval status from the conversation. The reply is guidance, not a script to copy.',
+  'Do not invent tool names, confirmation IDs, or a second top-up card.',
+].join(' ');
+
 export const WALLETS_PREPARE_TOPUP_DESCRIPTION = [
   'Preview an organization wallet top-up — dashboard Budget → Request top-up (Add Funds).',
   'Use this for an EXISTING funded wallet. Do NOT use for first-time organisation budget setup — use wallets_open_setup / wallets_prepare_setup instead.',

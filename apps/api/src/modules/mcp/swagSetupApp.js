@@ -1,11 +1,17 @@
 import { CATALOG_PRODUCT_CARD_MIME } from './catalogProductCard.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const SWAG_SETUP_URI = 'ui://shelfmerch/swag-setup-v2.html';
-export const SWAG_SETUP_LEGACY_URIS = ['ui://shelfmerch/swag-setup-v1.html'];
-export const SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v6.html';
-export const PREVIOUS_SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v3.html';
+export const SWAG_SETUP_URI = 'ui://shelfmerch/swag-setup-v4.html';
+export const SWAG_SETUP_LEGACY_URIS = [
+  'ui://shelfmerch/swag-setup-v3.html',
+  'ui://shelfmerch/swag-setup-v2.html',
+  'ui://shelfmerch/swag-setup-v1.html',
+];
+export const SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v8.html';
+export const PREVIOUS_SWAG_CATEGORIES_URI = 'ui://shelfmerch/swag-categories-v7.html';
 export const SWAG_CATEGORIES_LEGACY_URIS = [
+  'ui://shelfmerch/swag-categories-v7.html',
+  'ui://shelfmerch/swag-categories-v6.html',
   'ui://shelfmerch/swag-categories-v5.html',
   'ui://shelfmerch/swag-categories-v4.html',
   'ui://shelfmerch/swag-categories-v3.html',
@@ -13,7 +19,7 @@ export const SWAG_CATEGORIES_LEGACY_URIS = [
   'ui://shelfmerch/swag-categories-v1.html',
 ];
 
-function startSwagSetupCard(step) {
+function startSwagSetupCard() {
   const by = id => document.getElementById(id);
   const form = by('setup');
   const status = by('status');
@@ -67,56 +73,72 @@ function startSwagSetupCard(step) {
     return result._meta.swagResult;
   }
 
+  function reportWidgetHeight() {
+    const collapsed = document.body.classList.contains('is-step-complete') && !status.textContent;
+    const measured = Math.ceil(Math.max(
+      document.body.getBoundingClientRect().height,
+      document.body.scrollHeight || 0,
+      document.documentElement.scrollHeight || 0,
+    ));
+    const height = collapsed ? Math.min(measured || 0, 1) : measured;
+    window.openai?.notifyIntrinsicHeight?.(height);
+    notify('ui/notifications/size-changed', { height, width: document.documentElement.clientWidth });
+  }
+
+  function showFlowCompletion() {
+    form.hidden = true;
+    by('summary').hidden = true;
+    document.body.classList.add('is-step-complete');
+    reportWidgetHeight();
+  }
+
+  function closeCompletedWidget() {
+    if (!document.body.classList.contains('is-step-complete') || status.textContent) return;
+    reportWidgetHeight();
+    try { void window.openai?.requestClose?.(); } catch { /* Host may keep the collapsed iframe. */ }
+  }
+
+  function showRecovery(message) {
+    document.body.classList.remove('is-step-complete');
+    form.hidden = true;
+    by('summary').hidden = true;
+    status.textContent = message;
+    retry.hidden = false;
+    reportWidgetHeight();
+  }
+
   function renderControls() {
     const complete = Boolean(current?.card.completed);
-    form.hidden = !current || complete;
-    const allowed = current?.card.allowedActions.includes(step === 'name' ? 'setName' : 'setCategories');
+    form.hidden = !current || complete || document.body.classList.contains('is-step-complete');
+    const allowed = current?.card.allowedActions.includes('setCategories');
     by('fields').disabled = busy || uncertain || !allowed;
-    by('continue').disabled = by('fields').disabled || (step === 'name' ? !by('name').value.trim() : !selected.size);
+    by('continue').disabled = by('fields').disabled || !by('name').value.trim() || !selected.size;
     const next = current?.nextCard;
-    if (step === 'categories' && complete) {
-      const showRecovery = uncertain || handoffFailed || (Boolean(next) && !handoffJustSent);
-      retry.hidden = !showRecovery;
-      retry.textContent = uncertain ? 'Check status' : 'Open next step';
-    } else {
-      retry.hidden = !uncertain && (!complete || !next);
-      retry.textContent = uncertain ? 'Check status' : sentReference && next?.reference === sentReference ? 'Check next step' : 'Open next step';
-    }
+    const showRecovery = uncertain || handoffFailed || (Boolean(next) && !handoffJustSent && complete);
+    retry.hidden = !showRecovery && !(complete && next);
+    retry.textContent = uncertain ? 'Check status' : 'Open next step';
     retry.disabled = busy;
+    if (complete && !handoffFailed && !uncertain) retry.hidden = true;
+    reportWidgetHeight();
   }
 
   function show(state, initialize = false) {
     current = state;
-    const complete = state.card.completed;
-    const cardRoot = document.querySelector('.sm-card');
-    if (complete && step === 'categories' && !state.card.superseded) {
-      cardRoot?.classList.add('sm-compact');
-      by('title').textContent = '✓ Categories selected';
-      by('summary').replaceChildren();
-      by('summary').hidden = true;
-    } else if (complete) {
-      cardRoot?.classList.remove('sm-compact');
-      by('title').textContent = state.card.superseded
-        ? (step === 'name' ? 'Setup continued in another card' : 'Category selection continued in another card')
-        : 'Collection setup complete';
-      const rows = Object.entries(state.card.summary).flatMap(([label, value]) => {
-        const term = document.createElement('dt');
-        const detail = document.createElement('dd');
-        term.textContent = label;
-        detail.textContent = value;
-        return [term, detail];
-      });
-      by('summary').replaceChildren(...rows);
-      by('summary').hidden = false;
-    } else if (initialize && step === 'name') {
+    if (state.card.completed) {
+      showFlowCompletion();
+      renderControls();
+      return;
+    }
+    document.body.classList.remove('is-step-complete');
+    form.hidden = false;
+    if (initialize) {
       by('name').value = state.state.name || '';
-    } else if (initialize) {
-      by('collection').textContent = state.state.name;
       const categories = by('categories');
       if (!categories.children.length) renderCategories(categories, state.state.catalogCategoryTree || []);
       if (!categories.children.length) status.textContent = 'No catalog categories are available.';
       else if (status.textContent === 'No catalog categories are available.') status.textContent = '';
     }
+    by('count').textContent = selected.size + ' selected';
     renderControls();
   }
 
@@ -214,13 +236,12 @@ function startSwagSetupCard(step) {
 
   async function followUp() {
     const next = current.nextCard;
-    if (!next || !['categories', 'products'].includes(next.step) || next.reference === sentReference && sentReference) return;
+    if (!next || next.step !== 'products' || next.reference === sentReference && sentReference) return;
     if (!next.reference) throw new Error('The next step needs a fresh link. Select Open next step.');
-    const prompt = next.step === 'categories' ? 'Continue to category selection.' : 'Show products for my selected categories.';
-    // Both pickers can recover the saved workflow if model context is unavailable.
+    const prompt = 'Show products for my selected categories.';
     await rpc('ui/update-model-context', { structuredContent: { swagCollection: {
       reference: current.reference, cardReference: next.reference, step: next.step,
-      collectionName: current.state.name, setupSaved: current.state.setupSaved,
+      collectionName: current.state.name, setupSaved: true,
     } } }, 5000).catch(() => {});
     const bridge = window.openai;
     const result = typeof bridge?.sendFollowUpMessage === 'function'
@@ -231,17 +252,18 @@ function startSwagSetupCard(step) {
     handoffFailed = false;
     handoffJustSent = true;
     try { bridge?.setWidgetState?.({ ...bridge.widgetState, swagHandoff: { cardId: current.card.id, reference: sentReference } }); } catch { /* The server claims each next card once. */ }
-    status.textContent = step === 'categories' ? '' : 'Next step requested.';
+    status.textContent = '';
   }
 
   async function handoff() {
-    try { await followUp(); }
-    catch {
+    showFlowCompletion();
+    try {
+      await followUp();
+      closeCompletedWidget();
+    } catch {
       handoffFailed = true;
       handoffJustSent = false;
-      status.textContent = step === 'categories'
-        ? 'Categories saved. Select Open next step to try again.'
-        : 'This step is saved. Select Open next step to try again.';
+      showRecovery('Setup saved. Select Open next step to try again.');
     }
   }
 
@@ -252,14 +274,19 @@ function startSwagSetupCard(step) {
     renderControls();
     status.textContent = 'Saving…';
     try {
-      const saved = step === 'name' ? await action('setName', { name: by('name').value.trim() })
-        : await action('setCategories', { categories: [...selected] });
+      const name = by('name').value.trim();
+      let saved = current;
+      if (name !== (current.state.name || '')) {
+        saved = await action('setName', { name });
+        show(saved);
+      }
+      saved = await action('setCategories', { categories: [...selected] });
       show(saved);
       status.textContent = saved.state.lastError || '';
       if (saved.card.completed) await handoff();
     } catch (error) {
       try {
-        show(await action('status'));
+        show(await action('status'), true);
         status.textContent = current.card.completed ? '' : error.message;
         if (current.card.completed) await handoff();
       } catch {
@@ -284,19 +311,24 @@ function startSwagSetupCard(step) {
       status.textContent = '';
       if (checkingSent && saved.nextCard) {
         sentReference = undefined;
-        status.textContent = 'ChatGPT has not opened the next card yet. You can request it again.';
+        handoffFailed = true;
+        showRecovery('ChatGPT has not opened the next card yet. You can request it again.');
       } else if (saved.card.completed && saved.nextCard) await handoff();
-      else if (saved.card.completed) status.textContent = saved.card.superseded ? 'Use the latest card in this conversation.'
-        : step === 'name' ? 'If the category picker is missing, ask ChatGPT to reopen it.'
-          : 'If the product picker is missing, ask ChatGPT to reopen it.';
-    } catch { status.textContent = 'ShelfMerch could not check the saved step. Try again.'; }
+      else if (saved.card.completed) {
+        handoffFailed = true;
+        showRecovery('If the product picker is missing, ask ChatGPT to reopen it.');
+      }
+    } catch {
+      handoffFailed = true;
+      showRecovery('ShelfMerch could not check the saved step. Try again.');
+    }
     finally { busy = false; renderControls(); }
   });
 
   async function boot(result) {
     const data = unwrap(result);
     const swag = data?._meta?.swag || data?.swag;
-    if (!swag || swag.card.step !== step || current) return;
+    if (!swag || !['setup', 'name', 'categories'].includes(swag.card.step) || current) return;
     current = swag;
     busy = true;
     const cached = window.openai?.widgetState?.swagHandoff;
@@ -324,19 +356,18 @@ function startSwagSetupCard(step) {
     else if (method === 'ui/notifications/host-context-changed') theme(params);
   });
   window.addEventListener('openai:set_globals', event => void boot(event.detail?.globals?.toolResponseMetadata));
-  rpc('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'shelfmerch-swag-' + step, version: '1.0.0' }, appCapabilities: {} })
+  rpc('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'shelfmerch-swag-setup', version: '1.0.0' }, appCapabilities: {} })
     .then(result => { theme(result?.hostContext); notify('ui/notifications/initialized'); }).catch(() => {});
-  if (typeof ResizeObserver === 'function') new ResizeObserver(() => notify('ui/notifications/size-changed', {
-    height: Math.ceil(document.body.getBoundingClientRect().height), width: document.documentElement.clientWidth,
-  })).observe(document.body);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => reportWidgetHeight()).observe(document.body);
   theme();
   void boot(window.openai?.toolResponseMetadata);
 }
 
-export function swagSetupAppHtml(step) {
-  const setup = step === 'name';
+export function swagSetupAppHtml() {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${mcpCardStyles}
+body.sm-widget.is-step-complete{padding:0;margin:0;min-height:0;height:auto}
+body.sm-widget.is-step-complete .sm-card{display:none}
 .sm-card{display:grid;gap:14px} [hidden]{display:none!important} form,fieldset{display:grid;gap:12px;margin:0} fieldset{border:0;padding:0;min-width:0}
 label{display:flex;align-items:center;gap:8px} input[type=text]{box-sizing:border-box;width:100%;border:1px solid var(--sm-border);border-radius:12px;background:var(--sm-field);color:var(--sm-text);font:inherit;padding:8px 12px}
 #categories{display:grid;gap:12px} .category-department{display:grid;gap:8px}
@@ -350,19 +381,19 @@ label{display:flex;align-items:center;gap:8px} input[type=text]{box-sizing:borde
 .category-children{display:grid;gap:4px;margin:0 8px 8px 12px;padding:6px 0 0 8px;border-top:1px solid var(--sm-border);border-inline-start:1px solid var(--sm-border)}
 .category-branch .category-row label{padding:4px 6px;font-size:12.5px}
 input[type=checkbox]{accent-color:var(--sm-text);margin:0} p{margin:0} #status:empty{display:none} #retry{justify-self:start;border:1px solid var(--sm-border);background:var(--sm-field);color:var(--sm-text);border-radius:999px;padding:5px 12px}
-.sm-card.sm-compact{gap:6px;padding:10px 14px} .sm-card.sm-compact .sm-title{font-size:14px;font-weight:600}
-</style></head><body class="sm-widget"><main class="sm-card"><h1 id="title" class="sm-title">${setup ? 'Set up a swag collection' : 'Select categories'}</h1>
-<form id="setup" class="sm-section" hidden><fieldset id="fields" disabled>${setup
-    ? '<label for="name">Collection name</label><input id="name" type="text" maxlength="160" required>'
-    : '<p id="collection" class="sm-muted"></p><p class="sm-muted">Selecting a category includes its subcategories.</p><div id="categories" role="group" aria-label="Product categories"></div><p id="count" class="sm-muted" aria-live="polite">0 selected</p>'}
+</style></head><body class="sm-widget"><main class="sm-card"><h1 id="title" class="sm-title">Set up a swag collection</h1>
+<form id="setup" class="sm-section" hidden><fieldset id="fields" disabled>
+<label for="name">Collection name</label><input id="name" type="text" maxlength="160" required>
+<p class="sm-muted">Selecting a category includes its subcategories.</p>
+<div id="categories" role="group" aria-label="Product categories"></div>
+<p id="count" class="sm-muted" aria-live="polite">0 selected</p>
 <button id="continue" class="sm-primary" type="submit" disabled>Continue</button></fieldset></form>
 <dl id="summary" class="sm-rows sm-section" hidden></dl><p id="status" class="sm-muted" role="status"></p><button id="retry" type="button" hidden>Open next step</button>
-</main><script>${mcpCardTypographyScript}(${startSwagSetupCard.toString()})(${JSON.stringify(step)});</script></body></html>`;
+</main><script>${mcpCardTypographyScript}(${startSwagSetupCard.toString()})();</script></body></html>`;
 }
 
 export function readSwagSetupApp(uri) {
-  const setup = uri === SWAG_SETUP_URI || SWAG_SETUP_LEGACY_URIS.includes(uri);
-  return { contents: [{ uri, mimeType: CATALOG_PRODUCT_CARD_MIME, text: swagSetupAppHtml(setup ? 'name' : 'categories'),
+  return { contents: [{ uri, mimeType: CATALOG_PRODUCT_CARD_MIME, text: swagSetupAppHtml(),
     _meta: { ui: { prefersBorder: false }, 'openai/ui': { availableDisplayModes: ['inline'], preferredDisplayMode: 'inline' } },
   }] };
 }

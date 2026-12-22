@@ -4,8 +4,9 @@ import { startUpload, uploadWidgetConfig, uploadWidgetControls, uploadWidgetHead
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 export const COLLECTION_PICKER_APP_URI = 'ui://shelfmerch/collection-product-picker-v10.html';
-export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v7.html';
+export const SWAG_PICKER_URI = 'ui://shelfmerch/swag-products-v8.html';
 export const SWAG_PICKER_LEGACY_URIS = [
+  'ui://shelfmerch/swag-products-v7.html',
   'ui://shelfmerch/swag-products-v6.html',
   'ui://shelfmerch/swag-products-v5.html',
   'ui://shelfmerch/swag-products-v4.html',
@@ -213,7 +214,8 @@ function applyTheme(result) {
 
 function reportSize() {
   const width = document.documentElement.clientWidth || 360;
-  const height = SWAG_MODE
+  const collapsed = SWAG_MODE && document.body.classList.contains('is-step-complete') && !document.getElementById('status')?.textContent;
+  const height = collapsed ? 1 : SWAG_MODE
     ? Math.ceil(document.getElementById('picker').getBoundingClientRect().height) || PICKER_HEIGHT
     : PICKER_HEIGHT;
   post({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { width, height } });
@@ -533,10 +535,11 @@ function paint(force) {
   const viewMoreButton = document.getElementById('view-more');
   const back = document.getElementById('back');
   const confirm = document.getElementById('confirm');
-  reviewButton.hidden = mode !== 'grid';
-  back.hidden = mode !== 'review';
+  reviewButton.hidden = SWAG_MODE || mode !== 'grid';
+  back.hidden = SWAG_MODE || mode !== 'review';
   if (SWAG_MODE) back.disabled = loading;
-  confirm.hidden = mode !== 'review';
+  confirm.hidden = SWAG_MODE ? mode === 'done' : mode !== 'review';
+  if (SWAG_MODE) confirm.textContent = 'Confirm';
   confirm.disabled = !canConfirm() || loading;
   reviewButton.disabled = selected.size === 0 || SWAG_MODE && startingSwag;
   if (SWAG_MODE && viewMoreButton) {
@@ -709,6 +712,10 @@ let artworkRecoveryBusy = false;
 function showArtworkRecovery(action, message = '') {
   artworkRecovery = action;
   const button = document.getElementById('recover-swag');
+  if (action) {
+    document.body.classList.remove('is-step-complete');
+    document.getElementById('picker').hidden = false;
+  }
   button.hidden = !action;
   button.textContent = action === 'retry' ? 'Open artwork step' : 'Check next step';
   button.closest('.actions').hidden = !action;
@@ -721,15 +728,16 @@ function finishSwagPicker() {
   const picker = document.getElementById('picker');
   document.documentElement.classList.add('swag-summary');
   picker.classList.add('swag-completed');
-  const summary = swag.card.summary;
-  const saved = summary.Status === 'Draft saved';
-  picker.querySelector('h1').textContent = swag.card.superseded ? 'Product selection continued in another card'
-    : saved ? 'Draft saved' : 'Product selection complete';
-  document.getElementById('done').textContent = saved
-    ? [summary.Collection, summary.Products && summary.Products + (summary.Products === '1' ? ' product' : ' products')].filter(Boolean).join(' · ')
-    : summary.Status || 'Continue in the latest card.';
   paint(true);
   showArtworkRecovery();
+}
+
+function collapseSwagPicker() {
+  document.body.classList.add('is-step-complete');
+  document.getElementById('picker').hidden = true;
+  document.getElementById('message').hidden = true;
+  reportSize();
+  try { void window.openai?.requestClose?.(); } catch { /* Host may keep the collapsed iframe. */ }
 }
 
 async function checkArtworkHandoff() {
@@ -775,6 +783,7 @@ async function requestArtworkHandoff() {
     else {
       showArtworkRecovery();
       scheduleArtworkClaimCheck();
+      collapseSwagPicker();
     }
   } catch {
     showArtworkRecovery('check', 'ChatGPT didn’t confirm whether it received the artwork request.');
@@ -1129,6 +1138,7 @@ export function collectionPickerAppHtml(swag = false) {
   #artwork.upload-card { padding: 0; }
   #artwork[hidden] { display: none; }
   html.swag-mode, html.swag-mode body, html.swag-summary, html.swag-summary body { height: auto; }
+  body.sm-widget.is-step-complete { padding: 0; margin: 0; min-height: 0; height: auto; }
   .app.swag-picker { height: auto; max-height: none; gap: 10px; padding: 6px 0 2px; }
   .swag-picker .picker-header { gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--sm-border); }
   .swag-picker .fields { display: none; }
@@ -1188,7 +1198,7 @@ export function collectionPickerAppHtml(swag = false) {
     ${swag ? '<button id="view-more" type="button" hidden>View more</button>' : ''}
     <button id="review-button" class="sm-primary" type="button" disabled>Review selection</button>
     <button id="back" type="button" hidden>Back</button>
-    <button id="confirm" class="sm-primary" type="button" hidden>Confirm and save draft</button>
+    <button id="confirm" class="sm-primary" type="button" hidden>${swag ? 'Confirm' : 'Confirm and save draft'}</button>
     ${swag ? '' : '<button id="continue-artwork" type="button" hidden>Continue to artwork</button>'}
     <button id="fallback" type="button" hidden>Open in browser</button>
     ${swag ? '<button id="recover-swag" type="button" hidden>Check status</button>' : ''}

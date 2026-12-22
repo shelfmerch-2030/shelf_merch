@@ -35,6 +35,9 @@ export const BUDGET_PREPARE_DESCRIPTION = [
   'For Split evenly across N selected departments: floor(unallocatedAmount / N) per department, put any remainder on the last department, matching the dashboard.',
   'The preview shows balances, department allocations before and after, the net change, remaining unallocated, and who would be notified.',
   'Nothing is saved. Applying it requires budget_execute_allocation.',
+  'Prefer the interactive Allocate Department Budget card from the organisation budget overview. The allocation is saved only after the user clicks Confirm allocation on the card.',
+  'If a follow-up says the department budget allocation is confirmed, reply in the user\'s language with one or two short natural sentences. Acknowledge the departments, amounts, and remaining available budget from the conversation. The reply is guidance, not a script to copy.',
+  'Do not invent tool names, confirmation IDs, or a second allocation card.',
 ].join(' ');
 
 export const BUDGET_EXECUTE_DESCRIPTION = [

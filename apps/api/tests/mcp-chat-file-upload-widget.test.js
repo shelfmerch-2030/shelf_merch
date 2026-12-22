@@ -481,7 +481,7 @@ describe('MCP file upload UI', () => {
       const prompt = sendFollowUpMessage.mock.calls[0][0].prompt;
       const context = calls.find(call => call.method === 'ui/update-model-context').params.structuredContent;
       expect(prompt).toContain('Document reference number');
-      expect(prompt).toContain('wait for explicit confirmation');
+      expect(prompt).toContain('Confirm top-up request');
       if (docType) {
         expect(context.docType).toBe(docType);
         expect(prompt).toContain('Saved document type: ' + docType);
@@ -547,19 +547,13 @@ describe('MCP file upload UI', () => {
       element('choose').click();
       await vi.waitFor(() => expect(element('submit').disabled).toBe(false));
       element('submit').click();
-      await vi.waitFor(() => expect(element('next').disabled || element('next').hidden).toBe(false));
+      await vi.waitFor(() => expect(calledTools()).toEqual([config.tool, config.statusTool]));
       expect(element('selected').textContent).toBe('misleading-agreement.pdf');
       expect(element('summary-title').textContent).toBe('Document uploaded');
+      expect(element('next').hidden).toBe(true);
       expect(element('document-details').hidden).toBe(true);
       expect(element('topup-review').hidden).toBe(true);
-      expect(calledTools()).toEqual([config.tool]);
 
-      element('next').click();
-      element('next').dispatchEvent(new view.Event('click'));
-      expect(element('next').disabled).toBe(true);
-      expect(element('next').textContent).toBe('Verifying…');
-      expect(element('document-details').hidden).toBe(true);
-      expect(calledTools()).toEqual([config.tool, config.statusTool]);
       stagedReplies[config.statusTool](ready);
       await vi.waitFor(() => expect(element('document-details').hidden).toBe(false));
       expect(element('document-type-recovery').hidden).toBe(true);
@@ -567,17 +561,18 @@ describe('MCP file upload UI', () => {
       expect(element('document-details').querySelector('select, input[type="radio"]')).toBeNull();
       expect(element('document-number-label').textContent).toBe(docType + ' number');
       expect(element('summary-title').textContent).toBe('Document verified');
+      expect(element('details-continue').hidden).toBe(true);
       expect(element('topup-review').hidden).toBe(true);
       submit();
       expect(calledTools()).toEqual([config.tool, config.statusTool]);
 
       element('document-number').value = ' REF-10 ';
-      submit();
+      element('document-number').dispatchEvent(new view.Event('input', { bubbles: true }));
       submit();
       const details = { walletId, amount: 5000, documentTicketId: ticketId,
         docType, docNumber: 'REF-10', fundingMethod: 'po_upload', description: '' };
       expect(callTool).toHaveBeenLastCalledWith('wallets_prepare_topup', details);
-      expect(element('details-continue').disabled).toBe(true);
+      expect(element('details-continue').hidden).toBe(true);
       expect(element('topup-review').hidden).toBe(true);
       stagedReplies.wallets_prepare_topup({ structuredContent: {
         confirmationId: 'confirmation-from-server',
@@ -614,8 +609,8 @@ describe('MCP file upload UI', () => {
       expect(element('topup-review').classList.contains('is-complete')).toBe(true);
       element('confirm-topup').dispatchEvent(new view.Event('click'));
       expect(calledTools().filter(name => name === 'wallets_execute_topup')).toHaveLength(1);
-      expect(sendFollowUpMessage).not.toHaveBeenCalled();
-      expect(calls.some(call => ['ui/message', 'ui/update-model-context'].includes(call.method))).toBe(false);
+      await vi.waitFor(() => expect(sendFollowUpMessage).toHaveBeenCalled());
+      expect(sendFollowUpMessage.mock.calls[0][0].prompt.toLowerCase()).toMatch(/top-up|submitted|approval/);
     } finally {
       await view.happyDOM.abort();
     }
@@ -633,8 +628,6 @@ describe('MCP file upload UI', () => {
       topup: { walletId: 'b'.repeat(24), walletName: 'Company budget', amount: 5000 },
     });
     try {
-      await vi.waitFor(() => expect(element('next').hidden).toBe(false));
-      element('next').click();
       await vi.waitFor(() => expect(element('document-type-recovery').hidden).toBe(false));
       expect(element('document-details').hidden).toBe(true);
       expect(callTool.mock.calls.map(([name]) => name)).toEqual([config.statusTool, config.statusTool]);

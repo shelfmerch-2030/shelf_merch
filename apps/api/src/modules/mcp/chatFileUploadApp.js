@@ -27,7 +27,7 @@ export function uploadAppResult(output, config) {
   const manual = config.tool === 'wallets_store_chat_document';
   const guidance = manual && mcpWalletTopupEnabled()
     ? (status === 'ready' ? 'The PDF is already saved on this ticket. ' : 'Use this card for the PDF. ') +
-      'Wait for the user to click Verify upload and continue. Leave top-up details, review, and submission in the card.'
+      'The card verifies the PDF, collects the document number, and opens review automatically. Leave top-up details, review, and Confirm top-up request in the card.'
     : status === 'ready'
     ? 'The PDF is already uploaded. Continue the funding workflow without requesting another upload.'
     : browserUploadUrl
@@ -98,6 +98,7 @@ export function startUpload(config, embedded) {
   let confirmShopId;
   let continued = false;
   let continuing = false;
+  let reviewTimer;
 
   function post(message) {
     window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
@@ -142,7 +143,7 @@ export function startUpload(config, embedded) {
     submit.textContent = verifying ? 'Verifying…' : uploading ? 'Uploading…' : retry && !ticketClosed ? 'Try again' : config.button;
     submit.classList.toggle('is-busy', verifying || uploading);
     fallback.hidden = !fallbackAvailable || ready || active || ticketClosed || (canChoose() && !retry);
-    next.hidden = Boolean(embedded?.onVerified) || (config.manualVerification
+    next.hidden = Boolean(embedded?.onVerified) || Boolean(topup) || (config.manualVerification
       ? !ready || ticketClosed || continued || Boolean(topupStep)
       : !ready || continued || continuing);
     next.disabled = active || continuing;
@@ -371,7 +372,7 @@ export function startUpload(config, embedded) {
   function continuationInstructions() {
     if (!config.documentTypes) return config.next;
     const instructions = config.next + (config.manualVerification
-      ? ' Show document details with a Continue action. Wait for Continue before showing a single final review. For top-ups, wait for Confirm top-up request before executing.' : '');
+      ? ' Show document details, open review after the reference number is entered, and wait for Confirm top-up request before executing.' : '');
     if (verifiedDocType) {
       return instructions + ' Saved document type: ' + verifiedDocType +
         '. Carry this exact docType into review and confirmation. Omit the document-type selector.';
@@ -401,7 +402,10 @@ export function startUpload(config, embedded) {
       embedded.onVerified();
       return;
     }
-    if (config.manualVerification || embedded?.deferContinue) return;
+    if (config.manualVerification || embedded?.deferContinue) {
+      if (topup) queueTopupVerify();
+      return;
+    }
     void publishUploadContext().then(() => continueInChat());
   }
   function publishUploadContext() {
@@ -679,6 +683,11 @@ export function startUpload(config, embedded) {
   document.addEventListener('visibilitychange', () => {
     if (browserUploadOpened && !document.hidden) void refreshUpload();
   });
+  function queueTopupVerify() {
+    setTimeout(() => {
+      if (ready && topup && !topupStep && !active && !continuing && !ticketClosed) void verifyAndContinue();
+    }, 0);
+  }
   async function verifyAndContinue() {
     if (!ready || active || continuing || ticketClosed || continued || topupStep) return;
     active = true;
@@ -718,9 +727,20 @@ export function startUpload(config, embedded) {
     documentType.textContent = verifiedDocType;
     byId('document-number-label').textContent = verifiedDocType + ' number';
     documentDetails.hidden = false;
+    if (detailsContinue) detailsContinue.hidden = true;
     card.setAttribute('aria-labelledby', 'document-details-heading');
     documentNumber.focus();
-    showStatus('');
+    showStatus('Enter the ' + verifiedDocType + ' number to review.');
+    scheduleTopupReview();
+  }
+  function scheduleTopupReview() {
+    clearTimeout(reviewTimer);
+    if (topupStep !== 'details' || !documentNumber?.value.trim()) return;
+    reviewTimer = setTimeout(() => {
+      if (topupStep === 'details' && documentNumber.value.trim()) {
+        void prepareTopupReview({ preventDefault() {} });
+      }
+    }, 350);
   }
   async function recoverDocumentType(docType) {
     if (topupStep !== 'recover-type' || active || ticketClosed) return;
@@ -748,7 +768,11 @@ export function startUpload(config, embedded) {
   }
   async function prepareTopupReview(event) {
     event.preventDefault();
-    if (topupStep !== 'details' || active || ticketClosed) return;
+    if (topupStep !== 'details' || ticketClosed) return;
+    if (active) {
+      scheduleTopupReview();
+      return;
+    }
     const docType = verifiedDocType;
     const docNumber = documentNumber.value.trim();
     if (!config.documentTypes.includes(docType) || !docNumber || docNumber.length > 120) {
@@ -868,11 +892,33 @@ export function startUpload(config, embedded) {
       }
       clearTopupWidgetState();
       showStatus('Top-up request submitted · Finance approval: ' + result.fundingApprovalStatus, 'success');
+      void acknowledgeTopup(result);
     } catch {
       showStatus('Couldn’t confirm the outcome. Retry to check this request.', 'error');
     } finally {
       active = confirmTopup.disabled = false;
       confirmTopup.textContent = 'Confirm top-up request';
+    }
+  }
+  async function acknowledgeTopup(result) {
+    const prompt = 'The wallet top-up request is submitted and waiting for finance approval.';
+    try {
+      await request('ui/update-model-context', {
+        structuredContent: {
+          walletTopup: {
+            submitted: true,
+            walletName: topup?.walletName || '',
+            amount: topup?.amount,
+            fundingApprovalStatus: result?.fundingApprovalStatus || 'pending',
+          },
+        },
+      }, 2500).catch(() => {});
+      const response = typeof bridge?.sendFollowUpMessage === 'function'
+        ? await bridge.sendFollowUpMessage({ prompt, scrollToBottom: true })
+        : await request('ui/message', { role: 'user', content: [{ type: 'text', text: prompt }] }, 8000);
+      if (response?.isError) throw new Error('Host rejected follow-up.');
+    } catch {
+      // The receipt stays visible even if chat follow-up is unavailable.
     }
   }
   async function continueInChat() {
@@ -1000,6 +1046,7 @@ export function startUpload(config, embedded) {
     showStatus('Complete Online Payment in ShelfMerch. Your wallet changes only after finance approval.');
   });
   documentDetails?.addEventListener('submit', event => void prepareTopupReview(event));
+  documentNumber?.addEventListener('input', () => scheduleTopupReview());
   for (const button of documentTypeRecovery?.querySelectorAll('button') || []) {
     button.addEventListener('click', () => void recoverDocumentType(button.value));
   }
@@ -1113,7 +1160,7 @@ export function uploadWidgetControls({ mime, extension, button, successTitle }, 
   <label><span ${attribute}="document-number-label">Document reference number</span>
     <input ${attribute}="document-number" required maxlength="120">
   </label>
-  <button ${attribute}="details-continue" class="upload-primary sm-primary">Continue</button>
+  <button ${attribute}="details-continue" class="upload-primary sm-primary" hidden>Continue</button>
 </form>
 <section ${attribute}="topup-review" class="wallet-details topup-receipt" hidden>
   <h2 ${attribute}="review-heading" class="sm-title">Review top-up request</h2>

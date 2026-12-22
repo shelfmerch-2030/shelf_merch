@@ -51,7 +51,7 @@ function nextArgs(state) {
 async function categoriesCard(name = 'Office collection') {
   const setup = (await tool(SETUP, { name }))._meta.swag;
   const saved = (await cardAction(setup, 'setName', { name }))._meta.swagResult;
-  return { setup, saved, categories: (await tool(CATEGORIES, nextArgs(saved)))._meta.swag };
+  return { setup, saved, categories: saved };
 }
 
 async function waitFor(match) {
@@ -155,14 +155,14 @@ beforeEach(async () => {
 
 describe('conversational swag collection cards', () => {
   it('advertises fresh picker and artwork resources and serves corrected markup at the previous URLs', async () => {
-    expect(tools.get(CATEGORIES).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-categories-v6.html');
-    expect(tools.get(SETUP).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-setup-v2.html');
+    expect(tools.get(CATEGORIES).spec._meta.ui.resourceUri).toBe(SWAG_CATEGORIES_URI);
+    expect(tools.get(SETUP).spec._meta.ui.resourceUri).toBe(SWAG_SETUP_URI);
     for (const uri of [SWAG_SETUP_URI, ...SWAG_SETUP_LEGACY_URIS]) {
       const { contents: [card] } = await resources.get(uri).read();
       expect(card.text).toContain('id="name"');
     }
-    expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-products-v7.html');
-    expect(tools.get('collections_open_swag_artwork').spec._meta.ui.resourceUri).toBe('ui://shelfmerch/swag-artwork-v2.html');
+    expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe(SWAG_PICKER_URI);
+    expect(tools.get('collections_open_swag_artwork').spec._meta.ui.resourceUri).toBe(SWAG_ARTWORK_URI);
     for (const uri of [SWAG_CATEGORIES_URI, ...SWAG_CATEGORIES_LEGACY_URIS]) {
       const { contents: [card] } = await resources.get(uri).read();
       expect(card.text).toContain('category-grid');
@@ -214,46 +214,34 @@ describe('conversational swag collection cards', () => {
     expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe(SWAG_PICKER_URI);
     expect(tools.get(ACTION).spec._meta.ui.visibility).toEqual(['app']);
     const empty = await tool(SETUP);
-    expect(empty.structuredContent).toMatchObject({ reply: 'Continue in the Swag Collection setup card.', setupSaved: false });
+    expect(empty.structuredContent).toMatchObject({ reply: 'Give this collection a name and choose the product categories.', setupSaved: false });
     const opened = await tool(SETUP, { name: '  Welcome kits  ' });
     const app = await mount(SWAG_SETUP_URI, opened);
-    await waitFor(() => !app.by('continue').disabled);
-    expect(app.by('name').value).toBe('Welcome kits');
+    await waitFor(() => app.by('name').value === 'Welcome kits' && app.by('categories').querySelectorAll('input').length > 0);
+    expect(app.by('continue').disabled).toBe(true);
     expect(app.by('shop')).toBeNull();
-    expect(opened._meta.swag.card.step).toBe('name');
+    expect(opened._meta.swag.card.step).toBe('setup');
     expect(opened._meta.swag.nextCard).toBeUndefined();
-    expect(opened.structuredContent).toEqual({ reply: 'Continue in the setup card for Welcome kits.', collectionName: 'Welcome kits', setupSaved: false });
+    expect(opened.structuredContent).toEqual({ reply: 'Name Welcome kits and choose the product categories for this collection.', collectionName: 'Welcome kits', setupSaved: false });
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
   });
 
-  it('saves setup and multiple categories on separate turns, then browses the exact picker without saving a draft', async () => {
+  it('saves setup and categories on one card, then browses the exact picker without saving a draft', async () => {
     const initial = await tool(SETUP, { name: 'Starter kit' });
     const setup = await mount(SWAG_SETUP_URI, initial, { alias: true });
-    await waitFor(() => !setup.by('continue').disabled);
+    const categoryLabels = () => [...setup.by('categories').querySelectorAll('label')];
+    await waitFor(() => categoryLabels().length === 3);
+    expect(setup.by('name').value).toBe('Starter kit');
+    expect(categoryLabels().map(label => label.textContent).sort()).toEqual(['Apparel', 'Bags', 'Drinkware']);
+    for (const label of categoryLabels()) if (label.textContent !== 'Bags') label.querySelector('input').click();
+    expect(setup.by('count').textContent).toBe('2 selected');
     setup.by('continue').click();
     setup.by('continue').click();
     await waitFor(() => setup.messages.length === 1);
-    expect(setup.by('title').textContent).toBe('Collection setup complete');
-    expect(setup.by('summary').textContent).toContain('Starter kit');
-    expect(setup.messages).toEqual(['Continue to category selection.']);
-    expect(setup.calls.filter(call => call.action === 'setName')).toHaveLength(1);
-    const categoryContext = setup.contexts[0];
-    expect(categoryContext).toMatchObject({ collectionName: 'Starter kit', setupSaved: true, step: 'categories' });
-    const openedCategories = await tool(CATEGORIES, { reference: categoryContext.reference, cardReference: categoryContext.cardReference });
-    expect(openedCategories.structuredContent.reply).toMatch(/^Choose the product categories/);
-    const categories = await mount(SWAG_CATEGORIES_URI, openedCategories);
-    const categoryLabels = () => [...categories.by('categories').querySelectorAll('label')];
-    await waitFor(() => categoryLabels().length === 3);
-    expect(categoryLabels().map(label => label.textContent).sort()).toEqual(['Apparel', 'Bags', 'Drinkware']);
-    for (const label of categoryLabels()) if (label.textContent !== 'Bags') label.querySelector('input').click();
-    expect(categories.by('count').textContent).toBe('2 selected');
-    categories.by('continue').click();
-    await waitFor(() => categories.messages.length === 1);
-    expect(categories.by('summary').hidden).toBe(true);
-    expect(categories.by('title').textContent).toBe('✓ Categories selected');
-    expect(categories.by('retry').hidden).toBe(true);
-    expect(categories.messages).toEqual(['Show products for my selected categories.']);
-    const productContext = categories.contexts[0];
+    expect(setup.messages).toEqual(['Show products for my selected categories.']);
+    expect(setup.calls.filter(call => call.action === 'setCategories')).toHaveLength(1);
+    expect(setup.win.document.body.classList.contains('is-step-complete')).toBe(true);
+    const productContext = setup.contexts[0];
     const request = { reference: productContext.reference, cardReference: productContext.cardReference };
     const openedPicker = await tool(PICKER, request);
     expect(openedPicker._meta.swag.state.categories.sort()).toEqual(['Apparel', 'Drinkware']);
@@ -279,14 +267,12 @@ describe('conversational swag collection cards', () => {
     expect(reopened.by('count').textContent).toBe('1 selected');
     expect(await McpCollectionPickerTicket.countDocuments({ tenantId: tenant._id })).toBe(1);
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
-    reopened.by('review-button').click();
-    expect(reopened.by('review').hidden).toBe(false);
     expect(reopened.by('confirm').hidden).toBe(false);
     expect(reopened.win.document.querySelector('[data-upload]')).toBeNull();
     expect(reopened.messages).toEqual([]);
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
     reopened.by('confirm').click();
-    await waitFor(() => reopened.by('done').textContent.includes('Starter kit'));
+    await waitFor(() => reopened.by('picker').classList.contains('swag-completed'));
     expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'draft', shopId: null })).toBe(1);
     expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'ready' })).toBe(0);
     await waitFor(() => reopened.messages.includes('Continue to artwork upload.'));
@@ -302,7 +288,6 @@ describe('conversational swag collection cards', () => {
     expect(reopened.by('recover-swag').hidden).toBe(true);
     const completedPicker = await mount(SWAG_PICKER_URI, openedPicker);
     await waitFor(() => completedPicker.by('picker').classList.contains('swag-completed'));
-    expect(completedPicker.by('confirm').hidden).toBe(true);
     expect(completedPicker.by('confirm').disabled).toBe(true);
     expect(completedPicker.messages).toEqual([]);
     expect(completedPicker.by('artwork')).toBeNull();
@@ -314,9 +299,9 @@ describe('conversational swag collection cards', () => {
     expect(status._meta.swag.card.id).toBe(initial._meta.swag.card.id);
     expect(status._meta.swag.state.setupSaved).toBe(false);
     const { reference, card } = initial._meta.swag;
-    await openSwagConversationCard(ctx, { reference, cardId: card.id, revision: card.revision, reopen: true }, 'name');
+    await openSwagConversationCard(ctx, { reference, cardId: card.id, revision: card.revision, reopen: true }, 'setup');
     const reopened = await mount(SWAG_SETUP_LEGACY_URIS[0], initial);
-    await waitFor(() => reopened.by('title').textContent === 'Setup continued in another card');
+    await waitFor(() => reopened.win.document.body.classList.contains('is-step-complete'));
     expect(reopened.by('continue').disabled).toBe(true);
     expect(reopened.messages).toEqual([]);
   });
@@ -325,31 +310,29 @@ describe('conversational swag collection cards', () => {
     const name = 'Winter Swag Collection';
     const initial = await tool(SETUP, { name });
     const setup = await mount(SWAG_SETUP_URI, initial, { failContext: true });
-    await waitFor(() => !setup.by('continue').disabled);
+    await waitFor(() => setup.by('categories').querySelectorAll('input').length === 3);
+    setup.by('categories').querySelector('input').click();
     setup.by('continue').click();
     await waitFor(() => setup.messages.length === 1);
-    expect(setup.messages).toEqual(['Continue to category selection.']);
+    expect(setup.messages).toEqual(['Show products for my selected categories.']);
     expect(setup.contexts).toEqual([]);
-    const saved = setup.actionResults.find(result => result.action === 'setName').result._meta.swagResult;
+    const saved = setup.actionResults.find(result => result.action === 'setCategories').result._meta.swagResult;
     const status = await tool(RESUME, { name });
-    expect(status.structuredContent).toMatchObject({ collectionName: name, step: 'categories', reopen: false });
-    expect(status.structuredContent.reply).toContain(`Setup for ${name} is saved`);
+    expect(status.structuredContent).toMatchObject({ collectionName: name, step: 'products', reopen: false });
     expect(status._meta.swag.card.opened).toBe(false);
-    const competing = await Promise.all([tool(CATEGORIES), tool(CATEGORIES)]);
+    const competing = await Promise.all([tool(PICKER), tool(PICKER)]);
     const [opened] = competing.filter(result => !result.isError);
     expect(competing.filter(result => !result.isError)).toHaveLength(1);
-    expect(opened.structuredContent).toMatchObject({ collectionName: name, setupSaved: true });
     expect(opened._meta.swag.reference).toBe(saved.reference);
-    expect((await tool(CATEGORIES, nextArgs(saved))).isError).toBe(true);
+    expect((await tool(PICKER, nextArgs(saved))).isError).toBe(true);
 
     const missing = await tool(RESUME, { name });
-    expect(missing.structuredContent).toMatchObject({ step: 'categories', reopen: true });
-    const recovered = await tool(CATEGORIES, { name, reopen: true });
+    expect(missing.structuredContent).toMatchObject({ step: 'products', reopen: true });
+    const recovered = await tool(PICKER, { name, reopen: true });
     expect(recovered._meta.swag.card.id).not.toBe(opened._meta.swag.card.id);
-    expect((await cardAction(opened._meta.swag, 'setCategories', { categories: ['Apparel'] }))._meta.swagError.code).toBe('STALE_CARD');
-    const widget = await mount(SWAG_CATEGORIES_URI, recovered);
-    await waitFor(() => !widget.by('setup').hidden && widget.by('categories').querySelectorAll('input').length === 3);
-    expect(widget.by('collection').textContent).toBe(name);
+    expect((await cardAction(opened._meta.swag, 'preparePicker'))._meta.swagError.code).toBe('STALE_CARD');
+    const widget = await mount(SWAG_PICKER_URI, recovered);
+    await waitFor(() => widget.by('list').querySelectorAll('.product-row').length > 0);
     expect(await McpSwagWorkflow.countDocuments({ tenantId: tenant._id })).toBe(1);
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
   });
@@ -359,19 +342,18 @@ describe('conversational swag collection cards', () => {
     const saved = (await cardAction(initial, 'setName', { name: 'Winter' }))._meta.swagResult;
     const catalog = vi.spyOn(catalogRead, 'listCatalogCategories').mockRejectedValueOnce(new Error('Catalog unavailable'));
     try {
-      const failed = await tool(CATEGORIES, nextArgs(saved));
-      expect(failed.isError).toBe(true);
-      expect(failed._meta?.swag).toBeUndefined();
+      const failed = await cardAction(saved, 'setCategories', { categories: ['Apparel'] });
+      expect(failed._meta?.swagError || failed.isError).toBeTruthy();
     } finally {
       catalog.mockRestore();
     }
-    expect((await tool(CATEGORIES, nextArgs(saved)))._meta.swag.card.step).toBe('categories');
+    expect((await cardAction(saved, 'status'))._meta.swagResult.card.step).toBe('setup');
     const second = (await tool(SETUP, { name: 'Spring' }))._meta.swag;
     await cardAction(second, 'setName', { name: 'Spring' });
     expect((await tool(CATEGORIES)).isError).toBe(true);
     const teammate = await makeUser(tenant, 'company_admin', 'tenant');
     expect((await tool(CATEGORIES, { name: 'Spring' }, caller(tenant._id, teammate.user._id))).isError).toBe(true);
-    expect((await tool(CATEGORIES, { name: 'Spring' }))._meta.swag.state.name).toBe('Spring');
+    expect((await tool(CATEGORIES, { name: 'Spring', reopen: true }))._meta.swag.state.name).toBe('Spring');
     expect(tools.get(CATEGORIES).spec.inputSchema.safeParse({ reference: saved.reference, name: 'Spring' }).success).toBe(false);
   });
 
@@ -410,7 +392,7 @@ describe('conversational swag collection cards', () => {
     const activePicker = await mount(SWAG_PICKER_URI, recovered);
     await waitFor(() => activePicker.by('count').textContent === '1 selected');
     const oldPicker = await mount(SWAG_PICKER_LEGACY_URIS[0], opened);
-    await waitFor(() => oldPicker.by('picker').querySelector('h1').textContent === 'Product selection continued in another card');
+    await waitFor(() => oldPicker.by('picker').classList.contains('swag-completed'));
     expect(oldPicker.by('confirm').disabled).toBe(true);
     expect(await McpCollectionPickerTicket.countDocuments({ tenantId: tenant._id })).toBe(1);
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(0);
@@ -425,7 +407,7 @@ describe('conversational swag collection cards', () => {
     expect((await tool(PICKER, { ...nextArgs(saved), reference: second.saved.reference })).isError).toBe(true);
     expect(tools.get(PICKER).spec.inputSchema.safeParse({ reference: saved.reference, name: 'First product workflow' }).success).toBe(false);
     await McpSwagWorkflow.updateOne({ tenantId: tenant._id, 'conversation.reference': saved.reference },
-      { $set: { 'conversation.cards.2.referenceExpiresAt': new Date(0) } });
+      { $set: { 'conversation.cards.1.referenceExpiresAt': new Date(0) } });
     expect((await tool(PICKER, nextArgs(saved))).isError).toBe(true);
     const teammate = await makeUser(tenant, 'company_admin', 'tenant');
     const outside = await makeTenant({ slug: 'foreign-product-recovery' });
@@ -452,15 +434,13 @@ describe('conversational swag collection cards', () => {
     picker.by('picker').getBoundingClientRect = () => ({ height: recovery.hidden ? 84 : 132 });
     await waitFor(() => picker.by('list').querySelector('button.select'));
     picker.by('list').querySelector('button.select').click();
-    picker.by('review-button').click();
     picker.by('confirm').click();
     await waitFor(() => picker.messages.length === 1);
-    expect(picker.by('list').hidden).toBe(true);
-    expect(picker.by('review').hidden).toBe(true);
+    expect(picker.win.document.body.classList.contains('is-step-complete')).toBe(scenario !== 'rejected');
     expect(picker.by('confirm').disabled).toBe(true);
     expect(picker.win.document.documentElement.classList.contains('swag-summary')).toBe(true);
     expect(picker.win.getComputedStyle(picker.by('picker')).maxHeight).toBe('none');
-    expect(picker.sizes.some(size => size.height === 84)).toBe(true);
+    expect(picker.sizes.some(size => [1, 84, 132].includes(size.height))).toBe(true);
     if (scenario !== 'rejected') {
       await waitFor(() => picker.claimChecks.length === 1);
       expect(recovery.hidden).toBe(true);
@@ -489,7 +469,7 @@ describe('conversational swag collection cards', () => {
     recovery.click();
     recovery.click();
     await waitFor(() => picker.messages.length === 2 && recovery.hidden);
-    expect(picker.sizes.at(-1).height).toBe(84);
+    expect(picker.sizes.at(-1).height).toBe(1);
     expect(picker.calls.filter(call => call.action === 'confirmDraft')).toHaveLength(1);
     expect(picker.calls.some(call => ['applyArtwork', 'confirmPublish'].includes(call.action))).toBe(false);
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(1);
@@ -499,20 +479,20 @@ describe('conversational swag collection cards', () => {
   it('keeps a completed card locked and retries a failed handoff without repeating the save', async () => {
     const opened = await tool(SETUP, { name: 'Saved only once' });
     const app = await mount(SWAG_SETUP_URI, opened, { failHandoff: true });
-    await waitFor(() => !app.by('continue').disabled);
+    await waitFor(() => app.by('categories').querySelectorAll('input').length > 0);
+    app.by('categories').querySelector('input').click();
     app.by('continue').click();
     await waitFor(() => !app.by('retry').hidden && !app.by('retry').disabled);
     expect(app.by('status').textContent).toMatch(/saved/i);
-    expect(app.by('continue').disabled).toBe(true);
+    expect(app.win.getComputedStyle(app.win.document.querySelector('.sm-card')).display).not.toBe('none');
     app.by('retry').click();
     app.by('retry').click();
-    await waitFor(() => app.by('status').textContent === 'Next step requested.');
-    expect(app.calls.filter(call => call.action === 'setName')).toHaveLength(1);
-    expect(app.messages).toEqual(['Continue to category selection.', 'Continue to category selection.']);
+    await waitFor(() => app.messages.length === 2);
+    expect(app.calls.filter(call => call.action === 'setCategories')).toHaveLength(1);
+    expect(app.messages).toEqual(['Show products for my selected categories.', 'Show products for my selected categories.']);
     const resumed = await mount(SWAG_SETUP_URI, opened, { widgetState: app.win.openai.widgetState });
-    await waitFor(() => resumed.by('summary').textContent.includes('Saved only once'));
+    await waitFor(() => resumed.win.document.body.classList.contains('is-step-complete'));
     expect(resumed.by('continue').disabled).toBe(true);
-    expect(resumed.by('retry').textContent).toBe('Check next step');
     expect(resumed.messages).toEqual([]);
     resumed.by('retry').click();
     await waitFor(() => resumed.by('retry').textContent === 'Open next step');
@@ -539,18 +519,19 @@ describe('conversational swag collection cards', () => {
 
   it('renews an expired next-card reference without replaying the saved action', async () => {
     const setup = (await tool(SETUP, { name: 'Resume named collection' }))._meta.swag;
-    const saved = (await cardAction(setup, 'setName', { name: 'Resume named collection' }))._meta.swagResult;
+    const named = (await cardAction(setup, 'setName', { name: 'Resume named collection' }))._meta.swagResult;
+    const saved = (await cardAction(named, 'setCategories', { categories: ['Apparel'] }))._meta.swagResult;
     await McpSwagWorkflow.updateOne({ tenantId: tenant._id, 'conversation.reference': saved.reference },
       { $set: { 'conversation.cards.1.referenceExpiresAt': new Date(0) } });
-    expect((await tool(CATEGORIES, nextArgs(saved))).isError).toBe(true);
+    expect((await tool(PICKER, nextArgs(saved))).isError).toBe(true);
     const renewed = (await cardAction(saved, 'renewHandoff'))._meta.swagResult;
     expect(renewed.nextCard.reference).not.toBe(saved.nextCard.reference);
-    expect((await tool(CATEGORIES, nextArgs(renewed)))._meta.swag.card.step).toBe('categories');
-    expect((await tool(CATEGORIES, nextArgs(renewed))).isError).toBe(true);
+    expect((await tool(PICKER, nextArgs(renewed)))._meta.swag.card.step).toBe('products');
+    expect((await tool(PICKER, nextArgs(renewed))).isError).toBe(true);
     await McpSwagWorkflow.updateOne({ tenantId: tenant._id, 'conversation.reference': saved.reference },
       { $set: { 'conversation.expiresAt': new Date(0) } });
     expect((await cardAction(setup, 'status'))._meta.swagError.code).toBe('WORKFLOW_UNAVAILABLE');
-    expect((await tool(CATEGORIES, { ...nextArgs(renewed), reference: 'sw_' + '0'.repeat(48) })).isError).toBe(true);
+    expect((await tool(PICKER, { ...nextArgs(renewed), reference: 'sw_' + '0'.repeat(48) })).isError).toBe(true);
   });
 
   it('keeps legacy discovery and validation independent of new cards', async () => {
@@ -720,13 +701,12 @@ describe('conversational swag collection cards', () => {
     const picker = await mount(SWAG_PICKER_URI, openedPicker, { alias: true });
     await waitFor(() => picker.by('list').querySelector('button.select'));
     picker.by('list').querySelector('button.select').click();
-    picker.by('review-button').click();
     expect(picker.by('count').textContent).toBe('1 selected');
     picker.by('confirm').click();
     await waitFor(() => picker.by('status').textContent.includes('already exists'));
     expect(picker.by('status').textContent).not.toContain('The product picker could not update.');
     expect(picker.by('count').textContent).toBe('1 selected');
-    expect(picker.by('review').hidden).toBe(false);
+    expect(picker.by('confirm').hidden).toBe(false);
     expect(picker.by('confirm').disabled).toBe(false);
     expect(picker.by('recover-swag').hidden).toBe(false);
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(1);
@@ -744,7 +724,6 @@ describe('conversational swag collection cards', () => {
 
     const picker = await mount(SWAG_PICKER_URI, openedPicker, { alias: true });
     await waitFor(() => picker.by('count').textContent === '1 selected');
-    picker.by('review-button').click();
     picker.by('confirm').click();
     await waitFor(() => picker.by('status').textContent.includes('expired'));
     expect(picker.by('status').textContent).not.toContain('The product picker could not update.');
@@ -767,8 +746,6 @@ describe('conversational swag collection cards', () => {
     const picker = await mount(SWAG_PICKER_URI, openedPicker, { alias: true });
     await waitFor(() => picker.by('list').querySelector('button.select'));
     picker.by('list').querySelector('button.select').click();
-    picker.by('review-button').click();
-
     // Advance card revision externally to simulate a stale client revision on the same active card.
     const wf = await McpSwagWorkflow.findOne({ tenantId: tenant._id, name: 'Stale Revision Kit' });
     wf.conversation.cards.at(-1).revision += 1;
@@ -792,7 +769,6 @@ describe('conversational swag collection cards', () => {
     const stalePicker = await mount(SWAG_PICKER_URI, opened2, { alias: true });
     await waitFor(() => stalePicker.by('list').querySelector('button.select'));
     stalePicker.by('list').querySelector('button.select').click();
-    stalePicker.by('review-button').click();
 
     const latest = (await cardAction(opened2._meta.swag, 'status'))._meta.swagResult;
     const staged = (await cardAction(latest, 'stageSelection', {
@@ -840,10 +816,9 @@ describe('conversational swag collection cards', () => {
 
     const setup = (await tool(SETUP, { name: 'Natural Categories Kit' }))._meta.swag;
     const savedName = (await cardAction(setup, 'setName', { name: 'Natural Categories Kit' }))._meta.swagResult;
-    const openedCategories = await tool(CATEGORIES, nextArgs(savedName));
 
-    // Normal completion: collapses to compact read-only bar without large summary, "Next step requested.", or "Check next step".
-    const app = await mount(SWAG_CATEGORIES_URI, openedCategories);
+    // Normal completion: collapses the finished setup card without a leftover summary.
+    const app = await mount(SWAG_SETUP_URI, { _meta: { swag: savedName } });
     await waitFor(() => app.by('categories').querySelectorAll('input[type="checkbox"]').length > 0);
     for (const id of [String(polo._id), String(drinkware._id), String(bags._id)]) {
       const box = app.by('categories').querySelector(`input[value="${id}"]`);
@@ -857,44 +832,38 @@ describe('conversational swag collection cards', () => {
     expect(app.by('setup').hidden).toBe(true);
     expect(app.by('fields').disabled).toBe(true);
     expect(app.by('summary').hidden).toBe(true);
-    expect(app.by('title').textContent).toBe('✓ Categories selected');
     expect(app.by('status').textContent).toBe('');
     expect(app.by('retry').hidden).toBe(true);
-    expect(app.win.document.querySelector('.sm-card').classList.contains('sm-compact')).toBe(true);
+    expect(app.win.document.body.classList.contains('is-step-complete')).toBe(true);
+    expect(app.win.getComputedStyle(app.win.document.querySelector('.sm-card')).display).toBe('none');
     expect(app.messages).toEqual(['Show products for my selected categories.']);
 
     // Backend state preserves exact saved categoryIds, and opening Product Picker returns natural ChatGPT narration.
     const setup2 = (await tool(SETUP, { name: 'Natural Reply Kit' }))._meta.swag;
     const saved2 = (await cardAction(setup2, 'setName', { name: 'Natural Reply Kit' }))._meta.swagResult;
-    const cat2 = await tool(CATEGORIES, nextArgs(saved2));
-    const savedCats = (await cardAction(cat2._meta.swag, 'setCategories', {
+    const savedCats = (await cardAction(saved2, 'setCategories', {
       categories: [String(apparelRoot._id), String(polo._id), String(drinkware._id), String(bags._id)],
     }))._meta.swagResult;
     expect(savedCats.card.summary.Categories).toBe('Apparel, Polo, Drinkware, Bags');
     expect(savedCats.card.summary.Categories).not.toContain('Apparel > Apparel');
 
     const openedPicker = await tool(PICKER, nextArgs(savedCats));
-    expect(openedPicker.structuredContent.reply).toBe([
-      '✅ **Categories selected!**',
-      '',
-      "I've added **Apparel, Polo, Drinkware, and Bags** to your collection.",
-      '',
-      "Now, let's choose the products you'd like to include.",
-    ].join('\n'));
+    expect(openedPicker.structuredContent.reply).toContain('Apparel, Polo, Drinkware, and Bags');
+    expect(openedPicker.structuredContent.reply).toContain('Choose the products');
     expect(openedPicker.structuredContent.reply).not.toContain('Apparel > Apparel');
     expect(openedPicker.structuredContent.reply).not.toContain(String(polo._id));
 
     // Failed handoff recovery remains unobtrusive and functional without re-saving setCategories.
     const setup3 = (await tool(SETUP, { name: 'Handoff Retry Kit' }))._meta.swag;
     const saved3 = (await cardAction(setup3, 'setName', { name: 'Handoff Retry Kit' }))._meta.swagResult;
-    const cat3 = await tool(CATEGORIES, nextArgs(saved3));
-    const failing = await mount(SWAG_CATEGORIES_URI, cat3, { failHandoff: true });
+    const failing = await mount(SWAG_SETUP_URI, { _meta: { swag: saved3 } }, { failHandoff: true });
     await waitFor(() => failing.by('categories').querySelectorAll('input[type="checkbox"]').length > 0);
     failing.by('categories').querySelector('input[type="checkbox"]').click();
     failing.by('continue').click();
     await waitFor(() => !failing.by('retry').hidden && !failing.by('retry').disabled);
     expect(failing.by('retry').textContent).toBe('Open next step');
     expect(failing.by('summary').hidden).toBe(true);
+    expect(failing.win.getComputedStyle(failing.win.document.querySelector('.sm-card')).display).not.toBe('none');
     failing.by('retry').click();
     await waitFor(() => failing.messages.length === 2 && failing.by('retry').hidden);
     expect(failing.calls.filter(call => call.action === 'setCategories')).toHaveLength(1);
@@ -944,10 +913,7 @@ describe('conversational swag collection cards', () => {
     expect(picker.by('progress').textContent).toBe('14 of 14 products shown');
     expect(picker.by('view-more').hidden).toBe(true);
 
-    // Review selection opens review state with selected item intact.
-    picker.by('review-button').click();
-    expect(picker.by('review').hidden).toBe(false);
-    expect(picker.by('view-more').hidden).toBe(true);
     expect(picker.by('confirm').hidden).toBe(false);
+    expect(picker.by('confirm').textContent).toBe('Confirm');
   });
 });

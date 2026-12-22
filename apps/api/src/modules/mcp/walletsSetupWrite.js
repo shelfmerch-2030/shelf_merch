@@ -89,6 +89,9 @@ export const WALLETS_OPEN_SETUP_DESCRIPTION = [
   'Pass name, amount, or fundingMethod only if the user already provided them. Let the interactive card collect budget name, amount, period, billing address, PIN, mobile, GSTIN, funding method, optional PO upload, review, and explicit confirmation.',
   'Do not ask for those fields in chat. Do not call wallets_prepare_setup to open the form, and never call wallets_prepare_setup with missing required fields.',
   'Opening this card does not create a wallet. Preview validation still uses wallets_prepare_setup after the card submits completed values.',
+  'The wallet is created only after the user clicks Confirm & create wallet on the card. Never create it from chat.',
+  'If a follow-up says the organisation budget was created, reply in the user\'s language with one or two short natural sentences. Acknowledge the confirmed budget name, amount, funding method, and next step from the conversation. The reply is guidance, not a script to copy.',
+  'Do not invent tool names, confirmation IDs, or a second setup card. If hosted checkout is next, say so. If finance approval is required, say that clearly.',
   'Do not use for department budget allocation (budget_prepare_allocation) or topping up an existing funded wallet (wallets_open_topup / wallets_prepare_topup).',
 ].join(' ');
 

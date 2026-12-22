@@ -7,6 +7,7 @@ export function startAllocation({ main, add, walletHeader, walletId, call, back,
   let status;
   let busy = false;
   let drafts = [];
+  let reviewTimer;
   const selected = () => drafts.filter(d => d.selected);
   const completed = [];
   const title = 'Allocate Department Budget';
@@ -94,8 +95,8 @@ export function startAllocation({ main, add, walletHeader, walletId, call, back,
       if (wallet.canManage) drafts.push(...previous.filter(d => d.fresh));
       if (first && drafts.length === 1 && drafts[0].manager?.assigned) {
         drafts[0].selected = true;
-        amounts();
-      } else departments();
+      }
+      setup();
     });
   }
 
@@ -105,7 +106,10 @@ export function startAllocation({ main, add, walletHeader, walletId, call, back,
     input.type = type;
     input.maxLength = limit;
     input.value = object[key] ?? '';
-    input.addEventListener('input', () => { object[key] = input.value; });
+    input.addEventListener('input', () => {
+      object[key] = input.value;
+      scheduleReview();
+    });
     return input;
   }
 
@@ -127,7 +131,69 @@ export function startAllocation({ main, add, walletHeader, walletId, call, back,
     resize();
   }
 
-  function departments() {
+  function needsManagers() {
+    return wallet.canManage && selected().some(d => !d.manager?.assigned);
+  }
+
+  function managersReady() {
+    if (!needsManagers()) return true;
+    const names = new Set();
+    for (const d of selected()) {
+      const key = d.name.trim().toLowerCase();
+      if (!key || names.has(key)) return false;
+      names.add(key);
+      if (d.fresh && (!/^\d+$/.test(d.expectedUsers) || Number(d.expectedUsers) > 1000000)) return false;
+      if (!d.fresh && !d.assign) continue;
+      if (d.manager?.assigned) continue;
+      const m = d.contact;
+      if (!m?.name?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m.email?.trim() || '')) return false;
+      if (m.mobile && !/^(?:\+?91)?\d{10}$/.test(m.mobile.replace(/[\s()-]/g, ''))) return false;
+    }
+    return true;
+  }
+
+  function amountsReady(lines = selected()) {
+    if (!lines.length || lines.some(d => !d.amount)) return false;
+    let sum = 0;
+    for (const d of lines) {
+      const n = Number(d.amount);
+      if (!/^\d+(?:\.\d{1,2})?$/.test(d.amount || '') || !(n > 0)) return false;
+      if (d.fresh && (!Number.isInteger(n) || n > 100000000)) return false;
+      sum += Math.round(n * 100);
+    }
+    return sum <= Math.round(wallet.unallocatedAmount * 100);
+  }
+
+  function setupReady() {
+    return selected().length > 0
+      && selected().filter(d => d.fresh).length <= 20
+      && managersReady()
+      && amountsReady();
+  }
+
+  function scheduleReview() {
+    clearTimeout(reviewTimer);
+    if (busy || !setupReady()) return;
+    reviewTimer = setTimeout(() => {
+      if (!busy && setupReady()) openReview();
+    }, 400);
+  }
+
+  function openReview() {
+    const lines = selected();
+    const fresh = lines.filter(d => d.fresh).map(d => ({
+      name: d.name.trim(), expectedUsers: Number(d.expectedUsers), description: d.description || '',
+      budget: Number(d.amount), manager: d.contact,
+    }));
+    const allocations = lines.filter(d => !d.fresh).map(d => ({
+      entityId: d.entityId, amount: Number(d.amount), ...(d.assign ? { manager: d.contact } : {}),
+    }));
+    const manage = fresh.length || allocations.some(d => d.manager);
+    request(manage ? 'plan' : 'batch', { allocations, ...(fresh.length ? { departments: fresh } : {}) }, preview);
+  }
+
+  function setup() {
+    clearTimeout(reviewTimer);
     show(title, wallet, 'Departments');
     add(panel, 'h2', 'Select departments', 'wallet-name sm-section');
     if (drafts.length) {
@@ -137,7 +203,7 @@ export function startAllocation({ main, add, walletHeader, walletId, call, back,
       search.setAttribute('aria-label', search.placeholder);
       const list = add(panel, 'div', '', 'allocation-list');
       const choices = drafts.map(d => toggle(list,
-        d.name + (d.fresh ? ' · New' : ' · ' + format(d.allocatedAmount)), d, 'selected', departmentsChanged));
+        d.name + (d.fresh ? ' · New' : ' · ' + format(d.allocatedAmount)), d, 'selected', setup));
       const empty = add(panel, 'p', 'No matching departments', 'sm-muted');
       empty.hidden = true;
       search.addEventListener('input', () => {
@@ -153,6 +219,7 @@ export function startAllocation({ main, add, walletHeader, walletId, call, back,
       const draft = { name: '' };
       const name = field(panel, 'New department', draft, 'name', 'text', 120);
       name.placeholder = 'Enter a name or choose a suggestion';
+      name.addEventListener('input', () => { draft.name = name.value; });
       const options = add(panel, 'datalist');
       options.id = 'suggestions';
       name.setAttribute('list', options.id);
@@ -163,127 +230,63 @@ export function startAllocation({ main, add, walletHeader, walletId, call, back,
           return fail('Enter a unique department name or select an existing department.');
         }
         drafts.push({ name: value, selected: true, fresh: true, expectedUsers: '10', assign: true });
-        departments();
+        setup();
       }, true);
     }
-    const next = button(panel, 'Continue', () => {
-      if (selected().filter(d => d.fresh).length > 20) return fail('Select up to 20 new departments at a time.');
-      if (needsManagers()) managers();
-      else amounts();
-    });
-    function departmentsChanged() {
-      next.disabled = !selected().length;
-      next.textContent = selected().length ? 'Continue with ' + selected().length + ' selected' : 'Continue';
+
+    const lines = selected();
+    if (needsManagers()) {
+      add(panel, 'h2', 'Manager details', 'wallet-name sm-section');
+      for (const d of lines) {
+        const group = add(panel, 'div', '', 'allocation-group sm-section');
+        add(group, 'h2', d.name, 'wallet-name');
+        if (d.manager?.assigned) {
+          add(group, 'p', d.manager.name || 'Manager assigned', 'sm-muted');
+          continue;
+        }
+        if (d.fresh) {
+          field(group, 'Department name', d, 'name', 'text', 120);
+          field(group, 'Description (optional)', d, 'description', 'text', 2000);
+          field(group, 'Expected users', d, 'expectedUsers').inputMode = 'numeric';
+        } else toggle(group, 'Assign first manager', d, 'assign', setup);
+        if (!d.assign && !d.fresh) continue;
+        const m = d.contact ||= { sendInvite: true };
+        field(group, 'Manager name', m, 'name');
+        field(group, 'Work email', m, 'email', 'email', 254);
+        field(group, 'Designation (optional)', m, 'role');
+        field(group, 'Mobile (optional)', m, 'mobile', 'tel');
+        toggle(group, 'Send invitation if needed', m, 'sendInvite');
+      }
     }
-    departmentsChanged();
+
+    if (lines.length) {
+      add(panel, 'h2', 'Allocation amounts', 'wallet-name sm-section');
+      const inputs = lines.map(d => {
+        const group = add(panel, 'div', '', 'allocation-group sm-section');
+        const input = field(group, d.name + (d.fresh ? ' · Initial budget (₹)' : ' · Add budget (₹)'), d, 'amount');
+        input.inputMode = 'decimal';
+        input.placeholder = '0.00';
+        if (!d.fresh) add(group, 'div', 'Current allocation ' + format(d.allocatedAmount), 'sm-muted');
+        return input;
+      });
+      if (lines.length > 1) button(panel, 'Split evenly', () => {
+        const share = Math.floor(wallet.unallocatedAmount / lines.length);
+        inputs.forEach((input, i) => { lines[i].amount = input.value = String(share); });
+        scheduleReview();
+      }, true);
+      const list = add(panel, 'dl', '', 'sm-rows');
+      let sum = 0;
+      for (const d of lines) sum += Math.round(Number(d.amount || 0) * 100);
+      const over = sum > Math.round(wallet.unallocatedAmount * 100);
+      row(list, 'Total allocation', format(sum / 100));
+      row(list, 'Remaining available', over ? '—' : format(wallet.unallocatedAmount - sum / 100));
+      add(panel, 'p', 'Nothing is saved until you confirm. Review opens when the amounts are valid.', 'allocation-note sm-muted');
+      if (over) status.textContent = 'Total exceeds the available budget.';
+    }
+
     button(panel, completed.length ? 'Finish with saved changes' : 'Cancel', close, true);
     resize();
-  }
-
-  function needsManagers() {
-    return wallet.canManage && selected().some(d => !d.manager?.assigned);
-  }
-
-  function managers() {
-    show(title, wallet, 'Managers');
-    for (const d of selected()) {
-      const group = add(panel, 'div', '', 'allocation-group sm-section');
-      add(group, 'h2', d.name, 'wallet-name');
-      if (d.manager?.assigned) {
-        add(group, 'p', d.manager.name || 'Manager assigned', 'sm-muted');
-        continue;
-      }
-      if (d.fresh) {
-        field(group, 'Department name', d, 'name', 'text', 120);
-        field(group, 'Description (optional)', d, 'description', 'text', 2000);
-        field(group, 'Expected users', d, 'expectedUsers').inputMode = 'numeric';
-      } else toggle(group, 'Assign first manager', d, 'assign', managers);
-      if (!d.assign) continue;
-      const m = d.contact ||= { sendInvite: true };
-      field(group, 'Manager name', m, 'name');
-      field(group, 'Work email', m, 'email', 'email', 254);
-      field(group, 'Designation (optional)', m, 'role');
-      field(group, 'Mobile (optional)', m, 'mobile', 'tel');
-      toggle(group, 'Send invitation if needed', m, 'sendInvite');
-    }
-    button(panel, 'Continue to budget', () => {
-      const names = new Set();
-      for (const d of selected()) {
-        const key = d.name.trim().toLowerCase();
-        if (!key || names.has(key)) return fail('Use a unique name for each department.');
-        names.add(key);
-        if (d.fresh && (!/^\d+$/.test(d.expectedUsers) || Number(d.expectedUsers) > 1000000)) {
-          return fail('Enter an expected headcount from 0 to 1,000,000.');
-        }
-        if (!d.assign) continue;
-        const m = d.contact;
-        if (!m.name?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m.email?.trim() || '')) {
-          return fail('Enter a manager name and work email for ' + d.name + '.');
-        }
-        if (m.mobile && !/^(?:\+?91)?\d{10}$/.test(m.mobile.replace(/[\s()-]/g, ''))) {
-          return fail('Enter a valid 10-digit mobile number for ' + d.name + '.');
-        }
-      }
-      amounts();
-    });
-    button(panel, 'Back to departments', departments, true);
-    resize();
-  }
-  function amounts() {
-    show(title, wallet, 'Allocation');
-    const lines = selected();
-    const inputs = lines.map(d => {
-      const group = add(panel, 'div', '', 'allocation-group sm-section');
-      const input = field(group, d.name + (d.fresh ? ' · Initial budget (₹)' : ' · Add budget (₹)'), d, 'amount');
-      input.inputMode = 'decimal';
-      input.placeholder = '0.00';
-      input.addEventListener('input', validate);
-      if (!d.fresh) add(group, 'div', 'Current allocation ' + format(d.allocatedAmount), 'sm-muted');
-      return input;
-    });
-    if (lines.length > 1) button(panel, 'Split evenly', () => {
-      const share = Math.floor(wallet.unallocatedAmount / lines.length);
-      inputs.forEach((input, i) => { lines[i].amount = input.value = String(share); });
-      validate();
-    }, true);
-    const list = add(panel, 'dl', '', 'sm-rows');
-    const total = row(list, 'Total allocation', '');
-    const remaining = row(list, 'Remaining available', '');
-    add(panel, 'p', 'Nothing is saved until you confirm.', 'allocation-note sm-muted');
-    const review = button(panel, 'Review allocation', () => {
-      if (!validate()) return;
-      const fresh = lines.filter(d => d.fresh).map(d => ({
-        name: d.name.trim(), expectedUsers: Number(d.expectedUsers), description: d.description || '',
-        budget: Number(d.amount), manager: d.contact,
-      }));
-      const allocations = lines.filter(d => !d.fresh).map(d => ({
-        entityId: d.entityId, amount: Number(d.amount), ...(d.assign ? { manager: d.contact } : {}),
-      }));
-      const manage = fresh.length || allocations.some(d => d.manager);
-      request(manage ? 'plan' : 'batch', { allocations, ...(fresh.length ? { departments: fresh } : {}) }, preview);
-    });
-    button(panel, needsManagers() ? 'Back to managers' : 'Change departments', needsManagers() ? managers : departments, true);
-
-    function validate() {
-      let error = '';
-      let sum = 0;
-      for (const d of lines) {
-        const n = Number(d.amount);
-        if (!/^\d+(?:\.\d{1,2})?$/.test(d.amount || '') || !(n > 0)) {
-          if (d.amount) error = 'Enter positive amounts with up to two decimal places.';
-        } else if (d.fresh && (!Number.isInteger(n) || n > 100000000)) {
-          error = 'Use whole rupees up to ₹10,00,00,000 for new departments.';
-        } else sum += Math.round(n * 100);
-      }
-      const over = sum > Math.round(wallet.unallocatedAmount * 100);
-      total.textContent = format(sum / 100);
-      remaining.textContent = over ? '—' : format(wallet.unallocatedAmount - sum / 100);
-      status.textContent = over ? 'Total exceeds the available budget.' : error;
-      review.disabled = Boolean(error || over || lines.some(d => !d.amount));
-      resize();
-      return !review.disabled;
-    }
-    validate();
+    scheduleReview();
   }
 
   function preview({ rows, total, before, after, next, steps }) {
@@ -329,6 +332,7 @@ export function startAllocation({ main, add, walletHeader, walletId, call, back,
       if (steps === 1) {
         show('Budget allocated', result, 'Allocated');
         status.textContent = 'Allocation confirmed.';
+        void acknowledgeAllocation(result);
         return;
       }
       if (step === 'setup') Object.assign(wallet, result);
@@ -336,9 +340,30 @@ export function startAllocation({ main, add, walletHeader, walletId, call, back,
       button(panel, 'Continue with remaining budgets', load);
       button(panel, 'Finish here', close, true);
     }, true));
-    button(panel, 'Edit allocation', amounts, true);
+    button(panel, 'Edit allocation', setup, true);
     button(panel, 'Cancel', close, true);
     resize();
+  }
+
+  async function acknowledgeAllocation(result) {
+    const prompt = 'The department budget allocation is confirmed.';
+    try {
+      const bridge = window.openai;
+      const response = typeof bridge?.sendFollowUpMessage === 'function'
+        ? await bridge.sendFollowUpMessage({ prompt, scrollToBottom: true })
+        : null;
+      if (response?.isError) throw new Error('Host rejected follow-up.');
+      if (!response) {
+        window.parent.postMessage({
+          jsonrpc: '2.0',
+          method: 'ui/message',
+          params: { role: 'user', content: [{ type: 'text', text: prompt }] },
+        }, '*');
+      }
+    } catch {
+      // The receipt stays visible even if chat follow-up is unavailable.
+    }
+    void result;
   }
 
   show(title);

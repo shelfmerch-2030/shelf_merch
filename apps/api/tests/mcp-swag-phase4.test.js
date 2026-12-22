@@ -11,7 +11,7 @@ import { McpWriteConfirmation } from '../src/modules/mcp/mcpWriteConfirmation.mo
 import { uploadResourceDomains } from '../src/modules/mcp/chatFileUploadApp.js';
 import { registerSwagConversationTools } from '../src/modules/mcp/swagConversationTools.js';
 import {
-  PREVIOUS_SWAG_PUBLISH_REVIEW_URI, SWAG_PUBLISHED_URI, SWAG_PUBLISH_CONFIRM_URI,
+  PREVIOUS_SWAG_PUBLISH_REVIEW_URI, PREVIOUS_SWAG_PUBLISHED_URI, SWAG_PUBLISHED_LEGACY_URIS, SWAG_PUBLISHED_URI, SWAG_PUBLISH_CONFIRM_URI,
   SWAG_PUBLISH_REVIEW_URI, SWAG_STORE_URI,
 } from '../src/modules/mcp/swagPhase4App.js';
 import { executeCollectionPublish, prepareCollectionPublish } from '../src/modules/mcp/shopsCollectionWrite.js';
@@ -74,8 +74,7 @@ function action(state, name, input) {
 async function reviewedDraft(name = 'New Year Collection 2027') {
   const setup = (await tool(SETUP, { name }))._meta.swag;
   const named = (await cardAction(setup, 'setName', { name }))._meta.swagResult;
-  const categories = (await tool(CATEGORIES, nextArgs(named)))._meta.swag;
-  const categorized = (await cardAction(categories, 'setCategories', { categories: [category] }))._meta.swagResult;
+  const categorized = (await cardAction(named, 'setCategories', { categories: [category] }))._meta.swagResult;
   const products = (await tool(PICKER, nextArgs(categorized)))._meta.swag;
   const prepared = (await cardAction(products, 'preparePicker'))._meta.swagResult;
   const staged = (await cardAction(prepared, 'stageSelection', {
@@ -97,10 +96,8 @@ async function reviewedDraft(name = 'New Year Collection 2027') {
   }));
   try {
     const verified = await action(assigned, 'verifyArtwork', input);
-    const customize = (await tool(CUSTOMIZE, nextArgs(verified)))._meta.swag;
-    const designed = await action(customize, 'applyArtwork', input);
-    const review = (await tool(REVIEW, nextArgs(designed)))._meta.swag;
-    const reviewed = await action(review, 'reviewMockups', { collectionId });
+    const designed = await action(verified, 'applyArtwork', input);
+    const reviewed = await action(designed, 'reviewMockups', { collectionId });
     return { reviewed, collectionId };
   } finally {
     rendererReady.mockRestore();
@@ -180,53 +177,73 @@ describe('conversational swag Phase 4 store selection, review, publish, and resu
     expect(tools.get(PUBLISH_REVIEW).spec._meta.ui.resourceUri).toBe(SWAG_PUBLISH_REVIEW_URI);
     expect(tools.get(PUBLISH_CONFIRM).spec._meta.ui.resourceUri).toBe(SWAG_PUBLISH_CONFIRM_URI);
     expect(tools.get(PUBLISHED).spec._meta.ui.resourceUri).toBe(SWAG_PUBLISHED_URI);
+    expect(SWAG_PUBLISHED_URI).toBe('ui://shelfmerch/swag-published-v4.html');
+    expect(resources.has(PREVIOUS_SWAG_PUBLISHED_URI)).toBe(true);
+    expect(SWAG_PUBLISHED_LEGACY_URIS.every(uri => resources.has(uri))).toBe(true);
     expect(tools.has(RESUME)).toBe(true);
+  });
+
+  it('renders the published receipt as a ChatGPT success card and keeps legacy published URIs readable', async () => {
+    const html = (await resources.get(SWAG_PUBLISHED_URI).read()).contents[0].text;
+    expect(html).toContain('card-heading');
+    expect(html).toContain('published-card');
+    expect(html).toContain('html,body{height:auto;min-height:0}');
+    expect(html).toContain('Published successfully');
+    expect((await resources.get(PREVIOUS_SWAG_PUBLISHED_URI).read()).contents[0].text).toContain('published-card');
+    expect((await resources.get(SWAG_PUBLISHED_LEGACY_URIS[0]).read()).contents[0].text).toContain('Collection published');
+
+    const { reviewed, collectionId } = await reviewedDraft('Receipt Design Collection');
+    const storeCard = (await tool(STORE, nextArgs(reviewed)))._meta.swag;
+    const selected = await action(storeCard, 'selectStore', { collectionId, shopId: String(shop._id) });
+    const prepared = await action(selected, 'reviewPublish', { collectionId, shopId: String(shop._id) });
+    const confirmed = await action(prepared, 'confirmPublish', {
+      collectionId, shopId: String(shop._id), manifestHash: prepared.state.publishReview.manifestHash,
+    });
+    const openedPublished = await tool(PUBLISHED, nextArgs(confirmed));
+    const { win } = await mountReview(SWAG_PUBLISHED_URI, openedPublished);
+    await waitFor(() => win.document.getElementById('subtitle')?.textContent === 'Published successfully');
+    expect(win.document.getElementById('title').textContent).toBe('Collection published');
+    expect(win.document.getElementById('heading').classList.contains('is-success')).toBe(true);
+    expect(win.document.getElementById('details').textContent).toContain('Receipt Design Collection');
+    expect(win.document.getElementById('details').textContent).toContain('Christmas Store');
+    expect(win.document.querySelector('#details .sm-status')?.textContent).toBe('Published');
+    expect(win.document.querySelector('#details a')?.href).toMatch(/^https?:\/\//);
+    expect(win.document.getElementById('primary').hidden).toBe(true);
   });
 
   it('completes mockup review -> store -> final review -> explicit confirm -> verified published receipt', async () => {
     const { reviewed, collectionId } = await reviewedDraft();
-    expect(reviewed.nextCard.step).toBe('store');
+    expect(reviewed.nextCard.step).toBe('publish');
 
     const openedStore = await tool(STORE, nextArgs(reviewed));
     expect(openedStore.structuredContent.reply).toContain('destination store');
     const storeCard = openedStore._meta.swag;
+    expect(storeCard.card.step).toBe('publish');
     expect(storeCard.state.stores).toEqual([
       expect.objectContaining({ id: String(shop._id), name: 'Christmas Store' }),
     ]);
 
     const selected = await action(storeCard, 'selectStore', { collectionId, shopId: String(shop._id) });
-    expect(selected.card.completed).toBe(true);
-    expect(selected.nextCard.step).toBe('publish');
-
-    // Previous store card is locked
-    await expect(action(storeCard, 'selectStore', { collectionId, shopId: String(shop._id) }))
-      .rejects.toMatchObject({ code: 'STALE_CARD' });
-
-    const openedReview = await tool(PUBLISH_REVIEW, nextArgs(selected));
-    const reviewCard = openedReview._meta.swag;
-    expect(reviewCard.state.publishReview).toMatchObject({
+    expect(selected.card.completed).toBe(false);
+    expect(selected.card.step).toBe('publish');
+    expect(selected.state.publishReview).toMatchObject({
       collectionName: 'New Year Collection 2027',
       storeName: 'Christmas Store',
       totalProducts: 1,
       missingMockups: 0,
       readyToPublish: true,
     });
-    // Opening final review never publishes
     expect((await Collection.findOne({ _id: collectionId, tenantId: tenant._id })).status).toBe('draft');
 
-    const prepared = await action(reviewCard, 'reviewPublish', { collectionId, shopId: String(shop._id) });
-    expect(prepared.card.completed).toBe(true);
-    expect(prepared.nextCard.step).toBe('confirmPublish');
-
-    const openedConfirm = await tool(PUBLISH_CONFIRM, nextArgs(prepared));
-    const confirmCard = openedConfirm._meta.swag;
-    // Opening confirm card never publishes
+    const prepared = await action(selected, 'reviewPublish', { collectionId, shopId: String(shop._id) });
+    expect(prepared.card.completed).toBe(false);
+    expect(prepared.card.step).toBe('publish');
     expect((await Collection.findOne({ _id: collectionId, tenantId: tenant._id })).status).toBe('draft');
 
-    const confirmed = await action(confirmCard, 'confirmPublish', {
+    const confirmed = await action(prepared, 'confirmPublish', {
       collectionId,
       shopId: String(shop._id),
-      manifestHash: confirmCard.state.publishReview.manifestHash,
+      manifestHash: prepared.state.publishReview.manifestHash,
     });
     expect(confirmed.card.completed).toBe(true);
     expect(confirmed.nextCard.step).toBe('published');
@@ -264,16 +281,14 @@ describe('conversational swag Phase 4 store selection, review, publish, and resu
     })).rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
 
     const selected = await action(storeCard, 'selectStore', { collectionId, shopId: String(shop._id) });
-    const reviewCard = (await tool(PUBLISH_REVIEW, nextArgs(selected)))._meta.swag;
-    const prepared = await action(reviewCard, 'reviewPublish', { collectionId, shopId: String(shop._id) });
-    const confirmCard = (await tool(PUBLISH_CONFIRM, nextArgs(prepared)))._meta.swag;
+    const prepared = await action(selected, 'reviewPublish', { collectionId, shopId: String(shop._id) });
 
     // Mutate collection manifest after review -> confirmation must be rejected as stale
     await Collection.updateOne({ _id: collectionId, tenantId: tenant._id }, { $set: { name: 'Renamed After Review' } });
-    const staleResult = await cardAction(confirmCard, 'confirmPublish', {
+    const staleResult = await cardAction(prepared, 'confirmPublish', {
       collectionId,
       shopId: String(shop._id),
-      manifestHash: confirmCard.state.publishReview.manifestHash,
+      manifestHash: prepared.state.publishReview.manifestHash,
     });
     expect(staleResult.isError).toBeUndefined();
     expect(staleResult.structuredContent).toMatchObject({ success: false, code: 'CONFIRMATION_STALE' });
@@ -284,9 +299,7 @@ describe('conversational swag Phase 4 store selection, review, publish, and resu
     const { reviewed, collectionId } = await reviewedDraft('Idempotent Publish');
     const storeCard = (await tool(STORE, nextArgs(reviewed)))._meta.swag;
     const selected = await action(storeCard, 'selectStore', { collectionId, shopId: String(shop._id) });
-    const reviewCard = (await tool(PUBLISH_REVIEW, nextArgs(selected)))._meta.swag;
-    const prepared = await action(reviewCard, 'reviewPublish', { collectionId, shopId: String(shop._id) });
-    const confirmCard = (await tool(PUBLISH_CONFIRM, nextArgs(prepared)))._meta.swag;
+    const prepared = await action(selected, 'reviewPublish', { collectionId, shopId: String(shop._id) });
 
     // Simulate backend publish having completed before response reached the client
     await Collection.updateOne({ _id: collectionId, tenantId: tenant._id }, {
@@ -296,7 +309,7 @@ describe('conversational swag Phase 4 store selection, review, publish, and resu
       $addToSet: { activeListingKeys: `${collectionId}:${product._id}` },
     });
 
-    const recovered = await action(confirmCard, 'confirmPublish', {
+    const recovered = await action(prepared, 'confirmPublish', {
       collectionId,
       shopId: String(shop._id),
     });
@@ -310,9 +323,7 @@ describe('conversational swag Phase 4 store selection, review, publish, and resu
     const input = { collectionId, shopId: String(shop._id) };
     const storeCard = (await tool(STORE, nextArgs(reviewed)))._meta.swag;
     const selected = await action(storeCard, 'selectStore', input);
-    const reviewCard = (await tool(PUBLISH_REVIEW, nextArgs(selected)))._meta.swag;
-    const prepared = await action(reviewCard, 'reviewPublish', input);
-    const confirmCard = (await tool(PUBLISH_CONFIRM, nextArgs(prepared)))._meta.swag;
+    const prepared = await action(selected, 'reviewPublish', input);
     const filter = { tenantId: tenant._id, 'conversation.draftId': collectionId };
     const workflow = await McpSwagWorkflow.findOne(filter).lean();
     const { confirmationId, idempotencyKey } = workflow.conversation.publishAttempt;
@@ -334,7 +345,7 @@ describe('conversational swag Phase 4 store selection, review, publish, and resu
       }
       return updateConfirmation(...args);
     });
-    const confirmed = action(confirmCard, 'confirmPublish', input);
+    const confirmed = action(prepared, 'confirmPublish', input);
     try {
       await Promise.race([consuming, confirmed]);
       const claimed = await McpSwagWorkflow.findOne(filter).lean();
@@ -354,8 +365,8 @@ describe('conversational swag Phase 4 store selection, review, publish, and resu
         .rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
       await expect(executeCollectionPublish({ ...direct, workflowPublish: { ...workflowPublish, revision: workflow.__v } }))
         .rejects.toMatchObject({ code: 'WORKFLOW_STEP' });
-      await expect(action(confirmCard, 'confirmPublish', input)).rejects.toMatchObject({ code: 'CARD_BUSY' });
-      await expect(submitSwagConversationAction(otherCtx, submission(confirmCard, 'confirmPublish', input)))
+      await expect(action(prepared, 'confirmPublish', input)).rejects.toMatchObject({ code: 'CARD_BUSY' });
+      await expect(submitSwagConversationAction(otherCtx, submission(prepared, 'confirmPublish', input)))
         .rejects.toMatchObject({ code: 'WORKFLOW_UNAVAILABLE' });
       expect((await McpWriteConfirmation.findOne({ tenantId: tenant._id, confirmationId })).status).toBe('pending');
       expect((await Collection.findOne({ _id: collectionId, tenantId: tenant._id }).select('status'))?.status)
@@ -383,7 +394,7 @@ describe('conversational swag Phase 4 store selection, review, publish, and resu
     // Resume by unambiguous name succeeds without creating another draft
     const resumed = await tool(RESUME, { name: 'Summer Swag' });
     expect(resumed.structuredContent.resumed).toBe(true);
-    expect(resumed._meta.swag.card.step).toBe('store');
+    expect(resumed._meta.swag.card.step).toBe('publish');
     expect(resumed._meta.swag.state.collectionId).toBe(firstId);
     expect(await Collection.countDocuments({ tenantId: tenant._id })).toBe(1);
 
@@ -410,7 +421,7 @@ describe('conversational swag Phase 4 store selection, review, publish, and resu
     const { reviewed, collectionId } = await reviewedDraft('Mockup Preview Check');
     const storeCard = (await tool(STORE, nextArgs(reviewed)))._meta.swag;
     const selected = await action(storeCard, 'selectStore', { collectionId, shopId: String(shop._id) });
-    const openedReview = await tool(PUBLISH_REVIEW, nextArgs(selected));
+    const openedReview = { _meta: { swag: selected }, structuredContent: { reply: '' } };
     const productState = openedReview._meta.swag.state.products[0];
     expect(productState.mockupUrl).toMatch(/^https?:\/\//);
     expect(productState.variant).toMatchObject({ color: 'Black', size: 'M' });
