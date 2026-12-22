@@ -5,12 +5,27 @@ import {
 } from './chatFileUploadApp.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const SWAG_ARTWORK_URI = 'ui://shelfmerch/swag-artwork-v4.html';
-export const PREVIOUS_SWAG_ARTWORK_URI = 'ui://shelfmerch/swag-artwork-v3.html';
-export const SWAG_CUSTOMIZE_URI = 'ui://shelfmerch/swag-customize-v4.html';
-export const PREVIOUS_SWAG_CUSTOMIZE_URI = 'ui://shelfmerch/swag-customize-v3.html';
-export const SWAG_REVIEW_URI = 'ui://shelfmerch/swag-review-v4.html';
-export const PREVIOUS_SWAG_REVIEW_URI = 'ui://shelfmerch/swag-review-v3.html';
+export const SWAG_ARTWORK_URI = 'ui://shelfmerch/swag-artwork-v5.html';
+export const PREVIOUS_SWAG_ARTWORK_URI = 'ui://shelfmerch/swag-artwork-v4.html';
+export const SWAG_ARTWORK_LEGACY_URIS = [
+  'ui://shelfmerch/swag-artwork-v3.html',
+  'ui://shelfmerch/swag-artwork-v2.html',
+  'ui://shelfmerch/swag-artwork-v1.html',
+];
+export const SWAG_CUSTOMIZE_URI = 'ui://shelfmerch/swag-customize-v5.html';
+export const PREVIOUS_SWAG_CUSTOMIZE_URI = 'ui://shelfmerch/swag-customize-v4.html';
+export const SWAG_CUSTOMIZE_LEGACY_URIS = [
+  'ui://shelfmerch/swag-customize-v3.html',
+  'ui://shelfmerch/swag-customize-v2.html',
+  'ui://shelfmerch/swag-customize-v1.html',
+];
+export const SWAG_REVIEW_URI = 'ui://shelfmerch/swag-review-v5.html';
+export const PREVIOUS_SWAG_REVIEW_URI = 'ui://shelfmerch/swag-review-v4.html';
+export const SWAG_REVIEW_LEGACY_URIS = [
+  'ui://shelfmerch/swag-review-v3.html',
+  'ui://shelfmerch/swag-review-v2.html',
+  'ui://shelfmerch/swag-review-v1.html',
+];
 
 const STORE_TOOL = 'collections_swag_store_artwork';
 
@@ -216,6 +231,7 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
       primary.disabled = busy || uncertain || !mockupsReady() || !current?.card.allowedActions?.includes('reviewMockups');
       primary.textContent = 'Confirm mockups';
     }
+    if (mockupsReady() && status.textContent === 'Creating mockups…') status.textContent = '';
     reportWidgetHeight();
   }
 
@@ -283,7 +299,7 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
       collectionId: current.state.collectionId, artworkTicketId: current.state.artworkTicketId,
     });
     show(designed);
-    status.textContent = designed.state.lastError || status.textContent;
+    status.textContent = designed.state.lastError || '';
     return designed;
   }
 
@@ -302,7 +318,6 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
         });
         show(verified);
         status.textContent = '';
-        if (!verified.card.completed) await applyMockups();
         return;
       }
       const root = by('upload');
@@ -340,7 +355,6 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
       });
       show(verified);
       status.textContent = '';
-      if (!verified.card.completed) await applyMockups();
     } catch (error) {
       uncertain = true;
       status.textContent = error.message;
@@ -418,10 +432,7 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
     if (cached?.cardId === current.card.id) sentReference = cached.reference;
     try {
       show(await action('status'), true);
-      if (!current.card.completed) {
-        if (current.state.artwork?.status === 'ready' && designedCount() < productCount()) await applyMockups();
-        else if (designedCount() < productCount()) await ensureArtworkUpload();
-      }
+      if (!current.card.completed && designedCount() < productCount()) await ensureArtworkUpload();
     } catch {
       uncertain = true;
       status.textContent = 'Check the saved step before continuing.';

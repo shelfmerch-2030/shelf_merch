@@ -69,8 +69,8 @@ function claim(state) {
   return openSwagConversationCard(ctx, { reference: state.reference, cardReference: state.nextCard.reference });
 }
 
-async function waitFor(match) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+async function waitFor(match, attempts = 100) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (match()) return;
     await new Promise(resolve => setTimeout(resolve, 15));
   }
@@ -177,6 +177,7 @@ describe('conversational swag Phase 3 artwork and mockups', () => {
 
   it('advertises artwork, customize, and review cards without a publish opener', () => {
     expect(tools.get(ARTWORK).spec._meta.ui.resourceUri).toBe(SWAG_ARTWORK_URI);
+    expect(SWAG_ARTWORK_URI).toBe('ui://shelfmerch/swag-artwork-v5.html');
     expect(tools.get(CUSTOMIZE).spec._meta.ui.resourceUri).toBe(SWAG_CUSTOMIZE_URI);
     expect(tools.get(REVIEW).spec._meta.ui.resourceUri).toBe(SWAG_REVIEW_URI);
     expect(tools.get(PICKER).spec._meta.ui.resourceUri).toBe(SWAG_PICKER_URI);
@@ -233,17 +234,28 @@ describe('conversational swag Phase 3 artwork and mockups', () => {
       await waitFor(() => widget.by('status').textContent === 'Try verifying again.');
       expect(control('next').hidden).toBe(true);
       widget.by('retry').click();
+      await waitFor(() => widget.by('primary').textContent === 'Apply artwork' && !widget.by('primary').disabled);
+      expect(widget.calls.some(call => call.args.action === 'applyArtwork')).toBe(false);
+      expect(widget.by('status').textContent).not.toBe('Creating mockups…');
+      const artworkTicketId = widget.calls.find(call => call.name === STORE).args.ticketId;
+      const ticket = await McpShopAssetTicket.findOne({ tenantId: tenant._id, ticketId: artworkTicketId });
+      await CatalogProduct.updateOne({ _id: product._id }, { $set: { baseImageUrl: ticket.assetUrl } });
+      widget.by('primary').click();
       await waitFor(() => widget.calls.some(call => call.args.action === 'applyArtwork'));
+      await waitFor(() => widget.by('primary').textContent === 'Confirm mockups' && widget.by('status').textContent !== 'Creating mockups…', 200);
+      expect(widget.by('status').textContent).not.toBe('Creating mockups…');
+      const preview = widget.by('products').querySelector('img');
+      if (preview) preview.dispatchEvent(new widget.win.Event('load'));
       expect(widget.messages).toEqual([]);
       expect(widget.calls.filter(call => call.name === STORE)).toHaveLength(2);
       expect(download).toHaveBeenCalledTimes(2);
-      const artworkTicketId = widget.calls.find(call => call.name === STORE).args.ticketId;
       const collectionId = saved.state.collectionId;
       expect(await McpShopAssetTicket.countDocuments({ tenantId: tenant._id, userId: user.user._id,
-        draftCollectionId: collectionId, ticketId: artworkTicketId, status: 'ready' })).toBe(1);
+        draftCollectionId: collectionId, ticketId: artworkTicketId, status: { $in: ['ready', 'consumed'] } })).toBe(1);
       expect(widget.calls.some(call => call.args.action === 'applyArtwork')).toBe(true);
       const draft = await Collection.findOne({ tenantId: tenant._id, _id: collectionId });
       expect(draft).toMatchObject({ status: 'draft', shopId: null });
+      expect(String(draft.productRefs[0].mockupUrl || '').trim()).not.toBe('');
     } finally {
       download.mockRestore();
       rendererReady.mockRestore();
