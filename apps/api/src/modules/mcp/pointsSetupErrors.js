@@ -47,6 +47,7 @@ export const RECOVERABLE_POINTS_SETUP_ERRORS = new Set([
   'UPLOAD_EXPIRED',
   'INVALID_FILE',
   'RECIPIENT_DUPLICATE',
+  'SEND_POINTS_IN_PROGRESS',
 ]);
 
 export function isRecoverablePointsSetupError(error) {
@@ -134,6 +135,10 @@ export function pointsSetupError(error, fallback = 'ShelfMerch could not complet
     }, { canContinue: details.canContinue === true });
   }
   if (error?.code === 'VALIDATION' && error instanceof ApiError && error.status < 500
+    && error.message && !isTechnicalMessage(error.message)) {
+    return error.message;
+  }
+  if (error?.code === 'BUDGET_TOO_LOW' && error instanceof ApiError && error.status < 500
     && error.message && !isTechnicalMessage(error.message)) {
     return error.message;
   }

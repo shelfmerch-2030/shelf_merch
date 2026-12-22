@@ -712,7 +712,13 @@ function startPointsSetup(directOrigin, icons) {
       return item;
     }));
     select.value = wallets.some(wallet => wallet.id === previous) ? previous : '';
-    by('allocation-label').textContent = setup.currency === 'points' ? 'Points per recipient' : 'INR Credits per recipient';
+    const points = setup.currency === 'points';
+    by('allocation-label').textContent = points ? 'Points per recipient' : 'INR Credits per recipient';
+    by('amount').min = points ? '500' : '250';
+    by('amount').step = '1';
+    by('amount-hint').textContent = points
+      ? 'Minimum 500 points (₹250) per recipient. Whole numbers only.'
+      : 'Minimum ₹250 per recipient. Whole numbers only.';
     updateAllocationButton();
     screen('allocation');
   }
@@ -1352,7 +1358,8 @@ ${pointsSetupStyles}
   ${heading('gift', 'Set rewards')}
   <form id="allocation-form" class="stack">
     <label class="field">Wallet<select id="wallet" required></select></label>
-    <label class="field"><span id="allocation-label"></span><input id="amount" type="number" min="1" step="1" required></label>
+    <label class="field"><span id="allocation-label"></span><input id="amount" type="number" min="250" step="1" required></label>
+    <p id="amount-hint" class="muted"></p>
     <div class="sm-section"><button id="review-next" class="sm-primary" disabled>Review campaign</button></div>
   </form>
   <button class="text-action" id="recipient-back">Back to recipients</button>
