@@ -72,7 +72,7 @@ export const CHAT_UPLOADS = {
     extension: '.pdf',
     maxMb: 25,
     hint: 'PDF only · Up to 25 MB',
-    next: 'Resume the existing wallet setup or top-up. Confirm the ticket with wallets_get_document_upload and use it as documentTicketId. Keep the verified PDF, wallet, amount, funding method, reference note, summary, and Review button. Ask for the required Document reference number if missing. Prepare the preview and wait for explicit confirmation before submitting.',
+    next: 'Resume the existing wallet setup or top-up. Confirm the ticket with wallets_get_document_upload and use it as documentTicketId. Keep the verified PDF, wallet, amount, funding method, and reference note on the card. Ask for the required Document reference number if missing. The card opens review after the number is entered. Wait for explicit Confirm top-up request before submitting.',
     store: args => storeWalletDocumentForActor({ ...args, transferMethod: 'chatgpt_fallback' }),
   },
 };
