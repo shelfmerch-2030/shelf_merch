@@ -9,7 +9,8 @@ import { logger } from '../../config/logger.js';
 import { readSwagSetupApp, SWAG_CATEGORIES_LEGACY_URIS, SWAG_CATEGORIES_URI, SWAG_SETUP_LEGACY_URIS, SWAG_SETUP_URI } from './swagSetupApp.js';
 import {
   PREVIOUS_SWAG_ARTWORK_URI, PREVIOUS_SWAG_CUSTOMIZE_URI, PREVIOUS_SWAG_REVIEW_URI,
-  readSwagPhase3App, SWAG_ARTWORK_URI, SWAG_CUSTOMIZE_URI, SWAG_REVIEW_URI,
+  readSwagPhase3App, SWAG_ARTWORK_LEGACY_URIS, SWAG_ARTWORK_URI, SWAG_CUSTOMIZE_LEGACY_URIS, SWAG_CUSTOMIZE_URI,
+  SWAG_REVIEW_LEGACY_URIS, SWAG_REVIEW_URI,
 } from './swagPhase3App.js';
 import {
   PREVIOUS_SWAG_PUBLISH_CONFIRM_URI, PREVIOUS_SWAG_PUBLISH_REVIEW_URI, PREVIOUS_SWAG_PUBLISHED_URI,
@@ -134,13 +135,13 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
     { tool: 'collections_open_swag_products', uri: SWAG_PICKER_URI, previousUris: SWAG_PICKER_LEGACY_URIS, title: 'Select collection products', inputSchema: recoverableOpenSchema,
       description: 'Use for “Show products for my selected categories” or to recover the product picker after setup was saved. The user confirms the draft from the picker. ' + recoveryGuidance,
       open: openSwagProducts, read: readCollectionPickerApp, scopes: scope },
-    { tool: 'collections_open_swag_artwork', uri: SWAG_ARTWORK_URI, previousUri: PREVIOUS_SWAG_ARTWORK_URI, title: 'Upload and review collection artwork', inputSchema: recoverableOpenSchema,
-      description: 'Open the artwork card after the draft was saved and swagCollection.step is artwork. The same card uploads artwork, generates mockups, and lets the user confirm them. ' + recoveryGuidance,
+    { tool: 'collections_open_swag_artwork', uri: SWAG_ARTWORK_URI, previousUri: PREVIOUS_SWAG_ARTWORK_URI, previousUris: SWAG_ARTWORK_LEGACY_URIS, title: 'Upload and review collection artwork', inputSchema: recoverableOpenSchema,
+      description: 'Open the artwork card after the draft was saved and swagCollection.step is artwork. The same card uploads artwork. Apply artwork only after the user clicks Apply artwork, then let the user confirm the mockups. ' + recoveryGuidance,
       open: (ctx, args) => openRecoverableSwagCard(ctx, args, 'artwork', 'artwork card'), read: readSwagPhase3App, scopes: artworkScope },
-    { tool: 'collections_open_swag_customize', uri: SWAG_CUSTOMIZE_URI, previousUri: PREVIOUS_SWAG_CUSTOMIZE_URI, title: 'Customize collection products', inputSchema: recoverableOpenSchema,
+    { tool: 'collections_open_swag_customize', uri: SWAG_CUSTOMIZE_URI, previousUri: PREVIOUS_SWAG_CUSTOMIZE_URI, previousUris: SWAG_CUSTOMIZE_LEGACY_URIS, title: 'Customize collection products', inputSchema: recoverableOpenSchema,
       description: 'Recover the artwork card while mockups are still being created. Does not publish. ' + recoveryGuidance,
       open: (ctx, args) => openRecoverableSwagCard(ctx, args, 'artwork', 'artwork card'), read: readSwagPhase3App, scopes: artworkScope },
-    { tool: 'collections_open_swag_review', uri: SWAG_REVIEW_URI, previousUri: PREVIOUS_SWAG_REVIEW_URI, title: 'Review collection mockups', inputSchema: recoverableOpenSchema,
+    { tool: 'collections_open_swag_review', uri: SWAG_REVIEW_URI, previousUri: PREVIOUS_SWAG_REVIEW_URI, previousUris: SWAG_REVIEW_LEGACY_URIS, title: 'Review collection mockups', inputSchema: recoverableOpenSchema,
       description: 'Recover the artwork card while mockups still need review. ' + recoveryGuidance,
       open: (ctx, args) => openRecoverableSwagCard(ctx, args, 'artwork', 'artwork card'), read: readSwagPhase3App, scopes: scope },
     { tool: 'collections_open_swag_store', uri: SWAG_STORE_URI, previousUri: PREVIOUS_SWAG_STORE_URI, title: 'Publish collection', inputSchema: recoverableOpenSchema,

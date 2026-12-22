@@ -173,7 +173,7 @@ describe('conversational swag collection cards', () => {
       expect(card.text).toContain('const SWAG_MODE = true;');
       expect(card.text).not.toContain('data-upload=');
     }
-    for (const uri of [SWAG_ARTWORK_URI, PREVIOUS_SWAG_ARTWORK_URI]) {
+    for (const uri of [SWAG_ARTWORK_URI, PREVIOUS_SWAG_ARTWORK_URI, 'ui://shelfmerch/swag-artwork-v3.html']) {
       const { contents: [card] } = await resources.get(uri).read();
       expect(card.text).toContain('data-upload="choose"');
     }
