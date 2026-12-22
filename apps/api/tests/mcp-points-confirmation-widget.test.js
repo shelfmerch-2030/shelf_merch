@@ -144,3 +144,85 @@ it.each(['success', 'in progress', 'timeout', 'disconnected', 'expired', 'unveri
     }
   },
 );
+
+it('returns to rewards after an expired confirmation without a tool failure', async () => {
+  const window = new Window({ url: 'https://widget.example.test' });
+  const parent = { postMessage(message) {
+    queueMicrotask(() => window.dispatchEvent(new window.MessageEvent('message', {
+      source: parent, data: { id: message.id, jsonrpc: '2.0', result: {} },
+    })));
+  } };
+  Object.defineProperty(window, 'parent', { value: parent });
+  const setup = {
+    setupId: 'test-setup', shopId: 'store', name: 'Preview rewards', currency: 'points', recipientIds: [],
+    amount: 500, flowCard: { id: 'review', step: 'campaignReview' },
+    shops: [{ id: 'store', name: 'Store', currencyMode: 'points', activeProductCount: 1 }],
+    sendReview: { confirmationId, preview: { name: 'Preview rewards', recipientCount: 1, creditsPerRecipient: 250, totalBudget: 250,
+      recipientIdentities: [], walletImpact: { unallocatedBefore: 20000, unallocatedAfter: 19750 } } },
+  };
+  const callTool = vi.fn(async (_tool, { action }) => {
+    if (action === 'cardStatus') return { _meta: { setupResult: { flowCard: setup.flowCard, state: setup, sendStarted: false } } };
+    if (action === 'send') {
+      return { isError: false, structuredContent: { success: false, recoverable: true, code: 'CONFIRMATION_EXPIRED',
+        message: 'This campaign confirmation expired. Review the campaign again before sending.' } };
+    }
+    if (action === 'backToRewards') {
+      return { _meta: { setupResult: { flowCard: { id: 'review', step: 'campaignReview', summary: [['Status', 'Returned to rewards']] },
+        nextCard: { id: 'rewards', reference: 'sp_' + 'a'.repeat(32), step: 'rewards' } } } };
+    }
+    return { _meta: { setupResult: {} } };
+  });
+  window.openai = {
+    callTool,
+    sendFollowUpMessage: vi.fn(async () => ({})),
+    toolResponseMetadata: { setup },
+  };
+  try {
+    window.document.write(readPointsSetupApp().contents[0].text);
+    window.eval(window.document.querySelector('script').textContent);
+    const by = id => window.document.getElementById(id);
+    await vi.waitFor(() => expect(by('review').hidden, by('status').textContent).toBe(false));
+    by('send-preview').querySelector('button').click();
+    await vi.waitFor(() => expect(by('send-preview').textContent).toContain('This confirmation is no longer valid'));
+    expect(by('review-back').hidden).toBe(false);
+    by('review-back').click();
+    await vi.waitFor(() => expect(callTool.mock.calls.map(([, args]) => args.action)).toContain('backToRewards'));
+    await vi.waitFor(() => expect(by('card-complete').hidden).toBe(false));
+    expect(by('status').textContent).not.toMatch(/already in progress|INVALID_ARGUMENT|RuntimeException/);
+  } finally {
+    await window.happyDOM.abort();
+  }
+});
+
+it('requires the dashboard minimum on the rewards card', async () => {
+  const window = new Window({ url: 'https://widget.example.test' });
+  Object.defineProperty(window, 'parent', { value: { postMessage() {} } });
+  window.openai = {
+    callTool: vi.fn(async () => ({ _meta: { setupResult: { wallets: [{ id: 'wallet', name: 'Rewards wallet', currency: 'INR' }] } } })),
+    toolResponseMetadata: { setup: {
+      setupId: 'setup', name: 'Corporate gifting', shopId: 'store', currency: 'points', recipientIds: ['employee'],
+      shops: [{ id: 'store', name: 'Rewards store', currencyMode: 'points', activeProductCount: 1 }],
+      page: { items: [{ id: 'employee', name: 'Employee', department: 'Finance' }], pagination: { page: 1, totalPages: 1, total: 1 } },
+    } },
+  };
+  try {
+    window.document.write(readPointsSetupApp().contents[0].text);
+    window.eval(window.document.querySelector('script').textContent);
+    const by = id => window.document.getElementById(id);
+    by('options').querySelector('button').click();
+    await Promise.resolve();
+    by('allocation-next').click();
+    await vi.waitFor(() => expect(by('allocation').hidden).toBe(false));
+    expect(by('amount').min).toBe('500');
+    expect(by('allocation').textContent).toMatch(/Minimum 500 points|₹250/);
+    by('wallet').value = 'wallet';
+    by('amount').value = '200';
+    by('amount').dispatchEvent(new window.Event('input', { bubbles: true }));
+    expect(by('review-next').disabled).toBe(true);
+    by('amount').value = '500';
+    by('amount').dispatchEvent(new window.Event('input', { bubbles: true }));
+    expect(by('review-next').disabled).toBe(false);
+  } finally {
+    await window.happyDOM.abort();
+  }
+});

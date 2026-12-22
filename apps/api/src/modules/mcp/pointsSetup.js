@@ -7,6 +7,8 @@ import { env, mergeConfigured, zohoPeopleConfigured } from '../../config/env.js'
 import { employeeReaderFromContext } from './employeesRead.js';
 import { executeMcpWrite, loadMcpActor, prepareMcpWrite } from './mcpWriteSafety.js';
 import { McpPointsSetup } from './mcpPointsSetup.model.js';
+import { McpWriteConfirmation } from './mcpWriteConfirmation.model.js';
+import { SendPointsOperation } from '../copilot/sendPointsWorkflow.js';
 import { listShops } from './shopsRead.js';
 import { prepareSendPoints, executeSendPoints } from '../copilot/sendPointsWorkflow.js';
 import { MERGE_HRIS_INTEGRATIONS } from '../integrations/merge/merge.constants.js';
@@ -23,19 +25,21 @@ import { activePointsCard, advancePointsCard, claimPointsCard, newPointsConversa
 import { pointsNarration } from './pointsNarration.js';
 import { assertUniquePointsCampaignName } from './pointsSetupErrors.js';
 
-export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v22.html';
-export const POINTS_RECIPIENTS_URI = 'ui://shelfmerch/points-recipients-v7.html';
+export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v23.html';
+export const POINTS_RECIPIENTS_URI = 'ui://shelfmerch/points-recipients-v8.html';
 export const POINTS_RECIPIENTS_LEGACY_URIS = [
   'ui://shelfmerch/points-recipients-v1.html', 'ui://shelfmerch/points-recipients-v2.html',
   'ui://shelfmerch/points-recipients-v3.html', 'ui://shelfmerch/points-recipients-v4.html',
   'ui://shelfmerch/points-recipients-v5.html', 'ui://shelfmerch/points-recipients-v6.html',
+  'ui://shelfmerch/points-recipients-v7.html',
 ];
-export const POINTS_STEP_URI = 'ui://shelfmerch/points-step-v9.html';
+export const POINTS_STEP_URI = 'ui://shelfmerch/points-step-v10.html';
 export const POINTS_STEP_LEGACY_URIS = [
   'ui://shelfmerch/points-step-v1.html', 'ui://shelfmerch/points-step-v2.html',
   'ui://shelfmerch/points-step-v3.html', 'ui://shelfmerch/points-step-v4.html',
   'ui://shelfmerch/points-step-v5.html', 'ui://shelfmerch/points-step-v6.html',
   'ui://shelfmerch/points-step-v7.html', 'ui://shelfmerch/points-step-v8.html',
+  'ui://shelfmerch/points-step-v9.html',
 ];
 export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v1.html',
@@ -59,6 +63,7 @@ export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v19.html',
   'ui://shelfmerch/points-setup-v20.html',
   'ui://shelfmerch/points-setup-v21.html',
+  'ui://shelfmerch/points-setup-v22.html',
 ];
 export const POINTS_SETUP_SCOPE = ['campaigns:draft', 'employees:read'];
 export const POINTS_SEND_SCOPE = ['wallets:allocate', 'campaigns:send'];
@@ -103,7 +108,7 @@ export const pointsSetupActionSchema = z.object({
   rows: rows.optional(),
   confirmationId: key.optional(),
   walletId: id.optional(),
-  amount: z.number().positive().optional(),
+  amount: z.number().int().positive().optional(),
   provider: z.string().regex(/^[a-z-]+$/).max(32).optional(),
 }).strict();
 export const pointsSetupFileSchema = z.object({ setupId: id, cardId: pointsCardId, file: chatUploadInput.shape.file }).strict();
@@ -148,6 +153,36 @@ function dashboardUrl(path) {
     throw new Error('Invalid ShelfMerch dashboard origin');
   }
   return new URL(path, origin);
+}
+
+async function sendCanBeAbandoned(actor, review) {
+  if (!review?.confirmationId) return true;
+  const journal = await SendPointsOperation.findOne({
+    tenantId: actor.tenantId, actorUserId: actor.actorUserId, confirmationId: review.confirmationId,
+  }).select('_id');
+  if (journal) return false;
+  const confirmation = await McpWriteConfirmation.findOne({
+    tenantId: actor.tenantId, actorUserId: actor.actorUserId, confirmationId: review.confirmationId,
+  }).select('status expiresAt');
+  if (confirmation?.status === 'consumed') return false;
+  return !confirmation || confirmation.status === 'rejected' || confirmation.expiresAt <= new Date();
+}
+
+async function releaseAbandonedSend(actor, row) {
+  if (!row.sendStarted || !(await sendCanBeAbandoned(actor, row.sendReview))) return false;
+  row.sendStarted = false;
+  await row.save();
+  return true;
+}
+
+function requireRewardAmount(row, amount) {
+  const points = row.currency === 'points';
+  const minimum = points ? 500 : 250;
+  if (!Number.isInteger(amount) || amount < minimum) {
+    throw new ApiError(422, points
+      ? 'Minimum 500 points (₹250) must be allocated per recipient.'
+      : 'Minimum of ₹250 must be allocated per recipient.', 'BUDGET_TOO_LOW');
+  }
 }
 
 async function pointsSetupSnapshot(actor, row) {
@@ -437,7 +472,10 @@ export async function pointsSetupAction(ctx, args, { prepareSend = prepareSendPo
     if (args.action === 'changeMethod') return advance('methods', [['Status', 'Changed recipient method']]);
     if (args.action === 'backToRecipients') return advance('recipientReview', [['Status', 'Returned to recipient review']]);
     if (args.action === 'backToRewards') {
-      if (row.sendStarted) throw new ApiError(409, 'Check the submitted campaign before changing its rewards.', 'SEND_POINTS_IN_PROGRESS');
+      if (row.sendStarted && !(await releaseAbandonedSend(actor, row))) {
+        throw new ApiError(409, 'Check the submitted campaign before changing its rewards.', 'SEND_POINTS_IN_PROGRESS');
+      }
+      row.sendReview = null;
       return advance('rewards', [['Status', 'Returned to rewards']]);
     }
   } else if (['chooseMethod', 'reviewRecipients', 'setRewards', 'changeMethod', 'backToRecipients', 'backToRewards'].includes(args.action)) {
@@ -534,18 +572,32 @@ export async function pointsSetupAction(ctx, args, { prepareSend = prepareSendPo
         throw new ApiError(409, 'Review the campaign before confirming.', 'CONFIRMATION_INVALID');
       }
       if (!row.sendStarted) {
-        if (new Date(review.expiresAt) <= new Date()) {
+        const confirmation = await McpWriteConfirmation.findOne({
+          tenantId: actor.tenantId, actorUserId: actor.actorUserId, confirmationId: review.confirmationId,
+        }).select('status expiresAt');
+        if (confirmation && confirmation.status !== 'pending' && confirmation.status !== 'rejected') {
+          throw new ApiError(409, 'Review the campaign before confirming.', 'CONFIRMATION_INVALID');
+        }
+        if (!review.expiresAt || new Date(review.expiresAt) <= new Date()
+          || confirmation?.status === 'rejected' || (confirmation && confirmation.expiresAt <= new Date())) {
           throw new ApiError(409, 'This campaign review expired. Review the campaign again.', 'CONFIRMATION_EXPIRED');
         }
         row.sendStarted = true;
         await row.save();
       }
-      const outcome = await executeSend({ ...actor, ...review });
+      let outcome;
+      try {
+        outcome = await executeSend({ ...actor, ...review });
+      } catch (error) {
+        await releaseAbandonedSend(actor, row);
+        throw error;
+      }
       if (!current || outcome?.outcome !== 'completed') return outcome;
       row.conversation.receipt = outcome;
       return advance('success', [['Status', 'Campaign sent'], ['Campaign', row.name], ['Recipients', outcome.recipientCount]]);
     }
     if (row.sendStarted) throw new ApiError(409, 'This campaign has already started. Reopen its confirmation to check the outcome.');
+    requireRewardAmount(row, args.amount);
     const input = {
       name: row.name, shopId: row.shopId, walletId: args.walletId,
       recipients: row.recipientIds.map(contactId => ({ contactId })),
