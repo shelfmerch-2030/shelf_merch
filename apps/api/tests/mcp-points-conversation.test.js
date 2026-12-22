@@ -97,11 +97,20 @@ it('uses current-card reply guidance without inventing completion facts', () => 
   expect(pointsNarration('methods')).toMatchObject({
     reply: 'You can select employees from your directory, upload Excel, add them manually, or connect HRMS.',
   });
+  expect(pointsNarration('methods', {
+    previous: { step: 'setup', summary: [['Campaign', 'hey emp'], ['Store', 'Shelf Swag Store'], ['Rewards', 'Points']] },
+  }).reply).toBe('Campaign hey emp is saved. Choose how to add recipients: from your directory, Excel, manual entry, or HRMS.');
+  expect(pointsNarration('existing', {
+    previous: { step: 'methods', summary: [['Method', 'Existing employees']] },
+  }).reply).toBe('Existing employees is the selected method. Choose who should receive this campaign.');
   expect(pointsNarration('campaignReview')).not.toHaveProperty('completed');
   expect(pointsNarration('campaignReview').reply)
     .toBe('Everything is ready. Review the allocation and confirm when you\'re satisfied.');
-  expect(pointsNarration('campaignReview', { previous: { step: 'rewards', summary: [['Points per recipient', 500]] } }).completed)
-    .toEqual({ action: 'rewards_prepared', rewardPerRecipient: 500, rewardUnit: 'points' });
+  expect(pointsNarration('campaignReview', { previous: { step: 'rewards', summary: [['Points per recipient', 500]] } }))
+    .toMatchObject({
+      completed: { action: 'rewards_prepared', rewardPerRecipient: 500, rewardUnit: 'points' },
+      reply: '500 points per recipient are set. Review the allocation and confirm when you\'re satisfied.',
+    });
   expect(pointsNarration('rewards', {
     previous: { step: 'recipientReview', summary: [['Recipients', 2]] }, currency: 'inr',
   })).toMatchObject({
@@ -224,7 +233,8 @@ it.each(['ChatGPT bridge', 'MCP bridge'])('uses the %s for separate cards and re
     return { by: id => window.document.getElementById(id), window, data };
   }
   async function next(previous, section, step) {
-    await vi.waitFor(() => expect(previous.by('card-complete').hidden).toBe(false));
+    await vi.waitFor(() => expect(previous.window.document.body.classList.contains('is-step-complete')).toBe(true));
+    expect([...previous.window.document.querySelectorAll('section')].every(section => section.hidden)).toBe(true);
     await vi.waitFor(() => expect(followUp).toHaveBeenCalledTimes(steps.length));
     const request = steps.at(-1);
     expect(request).toEqual({ reference: expect.stringMatching(/^sp_[a-f0-9]{32}$/), step });
@@ -247,7 +257,7 @@ it.each(['ChatGPT bridge', 'MCP bridge'])('uses the %s for separate cards and re
     expect(methods.data.narration).toMatchObject({
       completed: { action: 'setup_saved' },
       nextAction: 'choose_how_to_add_recipients',
-      reply: 'You can select employees from your directory, upload Excel, add them manually, or connect HRMS.',
+      reply: 'Campaign December rewards is saved. Choose how to add recipients: from your directory, Excel, manual entry, or HRMS.',
     });
     methods.by('options').querySelector('button').click();
     const selection = await next(methods, 'recipients', 'existing');
@@ -262,7 +272,7 @@ it.each(['ChatGPT bridge', 'MCP bridge'])('uses the %s for separate cards and re
     const selected = await next(selection, 'recipient-review', 'recipientReview');
     expect(selected.data.narration.completed).toMatchObject({ action: 'recipients_selected', method: 'existing', recipientCount: 1 });
     const stale = mount(selection.data);
-    await vi.waitFor(() => expect(stale.by('card-complete').hidden).toBe(false));
+    await vi.waitFor(() => expect(stale.window.document.body.classList.contains('is-step-complete')).toBe(true));
     stale.by('allocation-next').click();
     expect(followUp).toHaveBeenCalledTimes(3);
     expect(selected.by('recipient-review-list').textContent).toContain('Ada Doe');
@@ -281,7 +291,7 @@ it.each(['ChatGPT bridge', 'MCP bridge'])('uses the %s for separate cards and re
     expect(review.data.narration).toMatchObject({
       completed: { action: 'rewards_prepared', rewardPerRecipient: 300, rewardUnit: 'INR Credits' },
       nextAction: 'review_the_campaign_and_confirm_only_if_ready',
-      reply: 'Everything is ready. Review the allocation and confirm when you\'re satisfied.',
+      reply: '300 INR Credits per recipient are set. Review the allocation and confirm when you\'re satisfied.',
     });
     expect(prepareSend).toHaveBeenCalledOnce();
     expect(executeSend).not.toHaveBeenCalled();

@@ -4,6 +4,7 @@ import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
 const pointsSetupStyles = `
 body.sm-widget{box-sizing:border-box;padding:8px}
+body.sm-widget.is-step-complete{padding:0}
 [hidden]{display:none!important}
 .card-heading{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:center;margin:0 0 16px}
 .card-heading:not(.is-success){padding-bottom:14px;border-bottom:1px solid var(--sm-border)}
@@ -98,8 +99,8 @@ button.text-action:hover:not(:disabled){border-color:transparent;color:var(--sm-
 #count{white-space:nowrap;font-weight:600}
 .review-store{margin:2px 0 0}
 .campaign-name{font-size:15px;font-weight:650}
-#send-preview{display:grid;gap:14px}
-#send-preview .sm-rows{gap:8px 16px}
+#send-preview,#card-complete-details,#setup-complete{display:grid;gap:14px}
+#send-preview .sm-rows,#card-complete-details .sm-rows,#setup-complete .sm-rows{gap:8px 16px}
 #send-preview .review-wallet{margin-bottom:-6px}
 #send-preview .sm-value{color:var(--sm-success)}
 #review-back{display:block;margin:8px auto 0}
@@ -491,19 +492,16 @@ function startPointsSetup(directOrigin, icons) {
     } else if (data.name && data.shopId) onboarding();
     else screen('configuration');
   }
-  const flowTitles = {
-    setup: 'Send Points setup complete', methods: 'Recipient method selected', existing: 'Employee selection complete',
-    spreadsheet: 'Spreadsheet selection complete', manual: 'Manual selection complete', hrms: 'HRMS selection complete',
-    recipientReview: 'Recipients reviewed', rewards: 'Rewards step complete', campaignReview: 'Campaign review complete',
-  };
   function showFlowCompletion(flowCard) {
-    setup.flowCard = flowCard;
-    try { bridge?.setWidgetState?.({ ...bridge.widgetState, sendPointsCompletedCard: flowCard }); } catch { /* Server locks the step. */ }
+    if (flowCard) {
+      setup.flowCard = flowCard;
+      try { bridge?.setWidgetState?.({ ...bridge.widgetState, sendPointsCompletedCard: flowCard }); } catch { /* Server locks the step. */ }
+    }
     for (const control of document.querySelectorAll('button, input, select')) control.disabled = true;
-    by('card-complete-title').textContent = flowTitles[flowCard.step] || 'Send Points step complete';
-    by('card-complete-details').replaceChildren(summaryRows(flowCard.summary));
+    for (const section of document.querySelectorAll('section')) section.hidden = true;
+    if (by('name-recovery')) by('name-recovery').hidden = true;
     by('status').textContent = '';
-    screen('card-complete');
+    document.body.classList.add('is-step-complete');
   }
   async function restoreFlowCard() {
     by('status').textContent = 'Checking this Send Points step…';
@@ -562,19 +560,7 @@ function startPointsSetup(directOrigin, icons) {
   function showCompletedSetup(completion) {
     setup.completion = completion;
     by('setup-form').hidden = true;
-    for (const input of by('setup-form').elements) input.disabled = true;
-    by('restart-setup').hidden = true;
-    by('restart-setup').disabled = true;
-    by('setup-complete').replaceChildren(summaryRows([
-      ['Campaign', completion.name], ['Store', completion.storeName],
-      ['Rewards', completion.currency === 'points' ? 'Points' : 'INR Credits'],
-    ]));
-    by('setup-complete').hidden = false;
-    by('setup-title').textContent = 'Send Points setup complete';
-    by('status').textContent = '';
-    screen('configuration');
-    by('setup-title').tabIndex = -1;
-    by('setup-title').focus({ preventScroll: true });
+    showFlowCompletion();
   }
   async function restoreSetupCard() {
     by('status').textContent = 'Checking setup…';
@@ -1301,7 +1287,7 @@ ${pointsSetupStyles}
 </style>
 <body class="sm-widget">
 <section id="configuration" class="sm-card" hidden>
-  <header class="card-heading"><span class="heading-icon" aria-hidden="true">${icons.store}</span><div class="heading-copy"><h2 id="setup-title" class="sm-title">Set up Send Points</h2></div></header>
+  <header class="card-heading"><span id="setup-icon" class="heading-icon" aria-hidden="true">${icons.store}</span><div class="heading-copy"><h2 id="setup-title" class="sm-title">Set up Send Points</h2></div></header>
   <form id="setup-form" class="stack">
     <fieldset class="store-options"><legend>Select a store</legend><div id="store"></div><p id="no-stores" hidden>No live stores are available.</p></fieldset>
     <label class="field sm-section" for="name">Campaign name<input id="name" placeholder="Enter a campaign name" maxlength="160" required></label>
@@ -1376,7 +1362,7 @@ ${pointsSetupStyles}
   <div id="send-preview"></div><button class="text-action" id="review-back">Back to rewards</button>
 </section>
 <section id="card-complete" class="sm-card" hidden aria-labelledby="card-complete-title">
-  <header class="card-heading"><span class="heading-icon" aria-hidden="true">${icons.select}</span><div class="heading-copy"><h2 class="sm-title" id="card-complete-title"></h2></div></header>
+  <header class="card-heading"><span id="card-complete-icon" class="heading-icon" aria-hidden="true">${icons.check}</span><div class="heading-copy"><h2 class="sm-title" id="card-complete-title"></h2></div></header>
   <div id="card-complete-details"></div>
 </section>
 <div id="name-recovery" hidden></div>
