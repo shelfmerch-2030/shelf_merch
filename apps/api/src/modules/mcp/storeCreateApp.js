@@ -5,8 +5,9 @@ import {
 } from './chatFileUploadApp.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const STORE_CREATE_URI = 'ui://shelfmerch/store-create-v3.html';
+export const STORE_CREATE_URI = 'ui://shelfmerch/store-create-v4.html';
 export const STORE_CREATE_LEGACY_URIS = [
+  'ui://shelfmerch/store-create-v3.html',
   'ui://shelfmerch/store-create-v2.html',
   'ui://shelfmerch/store-create-v1.html',
 ];
@@ -118,16 +119,28 @@ function startStoreCreateCard(uploadConfig, mountUpload) {
     by('step-logo').hidden = !setup || !detailsComplete();
     by('step-review').hidden = step !== 'review';
     by('step-done').hidden = step !== 'done';
+    const done = step === 'done';
+    by('heading')?.classList.toggle('is-success', done);
+    by('main')?.classList.toggle('published-card', done);
+    const icon = by('heading-icon');
+    if (icon) {
+      icon.hidden = !done;
+      icon.innerHTML = done
+        ? '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>'
+        : '';
+    }
     by('title').textContent = setup ? 'Create a company store'
       : step === 'review' ? 'Review & publish store'
-      : 'Store is live';
+      : 'Store published';
     by('subtitle').textContent = setup
       ? (detailsComplete()
         ? 'Upload a PNG logo now, or skip and add one later. Nothing is published until you confirm.'
         : 'Enter your store name and choose its currency. Currency cannot be changed after creation.')
       : step === 'review'
       ? 'Default categories and banner are included automatically. Confirm to publish your store live.'
-      : 'Your store has been created and published.';
+      : 'Published successfully';
+    by('subtitle').classList.toggle('positive', done);
+    by('subtitle').classList.toggle('sm-muted', !done);
 
     const stepLogo = by('step-logo');
     stepLogo.dataset.logoState = logoState;
@@ -150,11 +163,26 @@ function startStoreCreateCard(uploadConfig, mountUpload) {
 
   function renderReviewRows(container, rows) {
     container.replaceChildren();
-    for (const [label, value] of rows) {
+    for (const [label, value, kind] of rows) {
       const dt = document.createElement('dt');
       const dd = document.createElement('dd');
       dt.textContent = label;
-      dd.textContent = value;
+      if (kind === 'badge') {
+        const badge = document.createElement('span');
+        badge.className = 'sm-status';
+        badge.dataset.tone = 'approved';
+        badge.textContent = value;
+        dd.append(badge);
+      } else if (kind === 'link') {
+        const link = document.createElement('a');
+        link.href = value;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = value;
+        dd.append(link);
+      } else {
+        dd.textContent = value;
+      }
       container.append(dt, dd);
     }
   }
@@ -377,14 +405,14 @@ function startStoreCreateCard(uploadConfig, mountUpload) {
       });
       const rows = [
         ['Store name', created.name],
-        ['Status', created.status],
+        ['Status', created.status === 'live' ? 'Live' : created.status, 'badge'],
         ['Currency', created.currencyMode === 'points' ? 'Points (₹1 = 2 Points)' : 'INR (₹1 = 1 Credit)'],
         ['Logo', created.hasLogo ? (logoName || 'Uploaded') : 'None (can add later)'],
       ];
-      if (created.storefrontUrl) rows.push(['Storefront', created.storefrontUrl]);
+      if (created.storefrontUrl) rows.push(['Storefront', created.storefrontUrl, 'link']);
       renderReviewRows(by('done-rows'), rows);
       step = 'done';
-      setStatus('Store published live. You can now create a swag collection or send points.', 'success');
+      setStatus('');
       void acknowledgePublished();
     } catch (error) {
       setStatus(error.message, 'error');
@@ -449,7 +477,7 @@ function startStoreCreateCard(uploadConfig, mountUpload) {
   window.addEventListener('openai:set_globals', event => boot(event.detail?.globals?.toolResponseMetadata));
   rpc('ui/initialize', {
     protocolVersion: '2026-01-26',
-    appInfo: { name: 'shelfmerch-store-create', version: '3.0.0' },
+    appInfo: { name: 'shelfmerch-store-create', version: '4.0.0' },
     appCapabilities: {},
   }).then(res => { applyTheme(res?.hostContext); notify('ui/notifications/initialized'); }).catch(() => {});
   applyTheme();
@@ -474,16 +502,31 @@ ${uploadCardStyles}
 .sm-status-line { margin: 0; font-size: 13px; color: var(--sm-muted); min-height: 18px; }
 .sm-status-line[data-tone="error"] { color: #d93025; }
 .sm-status-line[data-tone="success"] { color: var(--sm-success); font-weight: 600; }
+.sm-status-line:empty { display: none; }
+.card-heading { display: grid; gap: 4px; margin: 0; }
+.card-heading.is-success { grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: center; }
+.card-heading .heading-icon { display: none; }
+.card-heading.is-success .heading-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 999px; background: #16c656; color: #0b0b0b; }
+.card-heading svg { display: block; width: 20px; height: 20px; }
+.card-heading .heading-copy { min-width: 0; }
+.card-heading.is-success .sm-title { font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
+.card-heading .heading-sub, .card-heading #subtitle { margin: 2px 0 0; font-size: 13.5px; line-height: 1.4; }
+.heading-sub.positive, #subtitle.positive { color: var(--sm-success); font-weight: 650; }
+.published-card #done-rows { border-block-start: 1px solid var(--sm-border); padding-block-start: 14px; }
+.published-card #done-rows a { color: var(--sm-text); text-underline-offset: 3px; overflow-wrap: anywhere; }
 `;
 
 export function readStoreCreateApp(uri = STORE_CREATE_URI) {
   const logoConfig = uploadWidgetConfig(CHAT_UPLOADS.logo);
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${STYLES}</style></head><body class="sm-widget">
-<main class="sm-card sm-store-card">
-  <header>
-    <h1 id="title" class="sm-title">Create a company store</h1>
-    <p id="subtitle" class="sm-muted">Enter your store name and choose its currency. Currency cannot be changed after creation.</p>
+<main id="main" class="sm-card sm-store-card">
+  <header id="heading" class="card-heading">
+    <span id="heading-icon" class="heading-icon" hidden aria-hidden="true"></span>
+    <div class="heading-copy">
+      <h1 id="title" class="sm-title">Create a company store</h1>
+      <p id="subtitle" class="sm-muted">Enter your store name and choose its currency. Currency cannot be changed after creation.</p>
+    </div>
   </header>
 
   <form id="step-details" class="sm-store-card">
