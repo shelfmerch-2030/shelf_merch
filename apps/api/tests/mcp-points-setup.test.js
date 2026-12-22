@@ -92,8 +92,9 @@ describe('MCP Send Points employee onboarding', () => {
       by('name').value = 'December rewards';
       by('configure-continue').click();
       by('configure-continue').click();
-      await vi.waitFor(() => expect(by('setup-complete').hidden).toBe(false));
-      expect(by('setup-complete').textContent).toContain('CampaignDecember rewardsStoreRewards storeRewardsINR Credits');
+      await vi.waitFor(() => expect(windows[0].document.body.classList.contains('is-step-complete')).toBe(true));
+      expect(by('setup-complete').hidden).toBe(true);
+      expect(by('configuration').hidden).toBe(true);
       expect(by('configure-continue').disabled).toBe(true);
       expect(by('onboarding').hidden).toBe(true);
       expect(followUp.mock.calls.length + postMessage.mock.calls.length).toBe(1);
@@ -106,9 +107,10 @@ describe('MCP Send Points employee onboarding', () => {
 
       const refreshed = mount(original);
       const reopened = mount(await openPointsSetup(ctx, { setupId: original.setupId }));
-      await vi.waitFor(() => expect(refreshed('setup-complete').hidden).toBe(false));
+      await vi.waitFor(() => expect(windows[1].document.body.classList.contains('is-step-complete')).toBe(true));
       for (const previous of [refreshed, reopened]) {
         expect(previous('setup-form').hidden).toBe(true);
+        expect(previous('configuration').hidden).toBe(true);
         expect(previous('configure-continue').disabled).toBe(true);
         previous('configure-continue').click();
       }
