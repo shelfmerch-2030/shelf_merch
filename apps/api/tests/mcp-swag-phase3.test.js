@@ -130,8 +130,7 @@ async function mount(uri, toolResult, { failHandoff = false, alias = true, uploa
 async function stagedDraft(name = 'Phase three kit') {
   const setup = (await tool(SETUP, { name }))._meta.swag;
   const named = (await cardAction(setup, 'setName', { name }))._meta.swagResult;
-  const categories = (await tool(CATEGORIES, nextArgs(named)))._meta.swag;
-  const categorized = (await cardAction(categories, 'setCategories', { categories: [category] }))._meta.swagResult;
+  const categorized = (await cardAction(named, 'setCategories', { categories: [category] }))._meta.swagResult;
   const products = (await tool(PICKER, nextArgs(categorized)))._meta.swag;
   const prepared = (await cardAction(products, 'preparePicker'))._meta.swagResult;
   return (await cardAction(prepared, 'stageSelection', {
@@ -167,11 +166,11 @@ beforeEach(async () => {
 
 describe('conversational swag Phase 3 artwork and mockups', () => {
   it('allows approved image origins in current and previous mockup widget resources', async () => {
-    for (const [uri, title] of [[SWAG_CUSTOMIZE_URI, 'Customize products'], [PREVIOUS_SWAG_CUSTOMIZE_URI, 'Customize products'],
-      [SWAG_REVIEW_URI, 'Review mockups'], [PREVIOUS_SWAG_REVIEW_URI, 'Review mockups']]) {
+    for (const uri of [SWAG_CUSTOMIZE_URI, PREVIOUS_SWAG_CUSTOMIZE_URI, SWAG_REVIEW_URI, PREVIOUS_SWAG_REVIEW_URI]) {
       const resource = await resources.get(uri).read();
       const [content] = resource.contents;
-      expect(content.text).toContain(title);
+      expect(content.text).toContain('Upload artwork');
+      expect(content.text).toContain('Confirm mockups');
       expect(content._meta.ui.csp.resourceDomains).toEqual(uploadResourceDomains());
     }
   });
@@ -196,7 +195,7 @@ describe('conversational swag Phase 3 artwork and mockups', () => {
     expect(saved.card.summary).toMatchObject({ Status: 'Draft saved' });
     expect(await Collection.countDocuments({ tenantId: tenant._id, status: 'draft' })).toBe(1);
     const opened = await tool(ARTWORK, nextArgs(saved));
-    expect(opened.structuredContent.reply).toBe('Upload your artwork to customize the products in this collection.');
+    expect(opened.structuredContent.reply).toContain('Upload artwork');
     expect(opened._meta.swag.state.collectionId).toBe(saved.state.collectionId);
     expect((await tool(ARTWORK, nextArgs(saved))).isError).toBe(true);
     await expect(action(staged, 'confirmDraft', { ticketId: staged.state.pickerTicketId }))
@@ -212,6 +211,10 @@ describe('conversational swag Phase 3 artwork and mockups', () => {
     const image = dpi => ({ buffer: png(8, 8, [20, 40, 70, 255], dpi), originalname: file.fileName, mimetype: file.mimeType });
     const download = vi.spyOn(chatFileUpload, 'downloadChatFile')
       .mockResolvedValueOnce(image(72)).mockResolvedValueOnce(image(600));
+    const rendererReady = vi.spyOn(swagRenderer, 'rendererConfigured').mockReturnValue(true);
+    const render = vi.spyOn(swagRenderer, 'withSwagRenderer').mockImplementation(run => run({
+      version: 'test-renderer', evaluate: async () => ({ dataUrl: `data:image/png;base64,${png(8, 8, [20, 40, 70, 255]).toString('base64')}` }),
+    }));
     try {
       const widget = await mount(SWAG_ARTWORK_URI, opened, { failVerification: true, uploadBridge: {
         selectFiles: async () => [file],
@@ -230,23 +233,21 @@ describe('conversational swag Phase 3 artwork and mockups', () => {
       await waitFor(() => widget.by('status').textContent === 'Try verifying again.');
       expect(control('next').hidden).toBe(true);
       widget.by('retry').click();
-      await waitFor(() => widget.messages.length === 1);
-      expect(widget.messages).toEqual(['Continue to artwork customization.']);
-      expect(widget.by('panel').hidden).toBe(true);
+      await waitFor(() => widget.calls.some(call => call.args.action === 'applyArtwork'));
+      expect(widget.messages).toEqual([]);
       expect(widget.calls.filter(call => call.name === STORE)).toHaveLength(2);
       expect(download).toHaveBeenCalledTimes(2);
       const artworkTicketId = widget.calls.find(call => call.name === STORE).args.ticketId;
       const collectionId = saved.state.collectionId;
       expect(await McpShopAssetTicket.countDocuments({ tenantId: tenant._id, userId: user.user._id,
         draftCollectionId: collectionId, ticketId: artworkTicketId, status: 'ready' })).toBe(1);
-      const { reference, cardReference } = widget.contexts.at(-1);
-      const customize = await tool(CUSTOMIZE, { reference, cardReference });
-      expect(customize._meta.swag.state.artworkTicketId).toBe(artworkTicketId);
-      expect(widget.calls.some(call => call.args.action === 'applyArtwork')).toBe(false);
+      expect(widget.calls.some(call => call.args.action === 'applyArtwork')).toBe(true);
       const draft = await Collection.findOne({ tenantId: tenant._id, _id: collectionId });
       expect(draft).toMatchObject({ status: 'draft', shopId: null });
     } finally {
       download.mockRestore();
+      rendererReady.mockRestore();
+      render.mockRestore();
     }
   });
 
@@ -292,20 +293,16 @@ describe('conversational swag Phase 3 artwork and mockups', () => {
     }));
     try {
       const verified = await action(assigned, 'verifyArtwork', input);
-      expect(verified.nextCard.step).toBe('customize');
-      const openedCustomize = await tool(CUSTOMIZE, nextArgs(verified));
-      expect(openedCustomize.structuredContent.reply).toMatch(/artwork|mockup/i);
-      const customize = openedCustomize._meta.swag;
-      const designed = await action(customize, 'applyArtwork', input);
-      await expect(action(customize, 'applyArtwork', input)).rejects.toMatchObject({ code: 'STALE_CARD' });
+      expect(verified.card.step).toBe('artwork');
+      const designed = await action(verified, 'applyArtwork', input);
       expect(render).toHaveBeenCalledTimes(1);
       expect(designed.state.lastError).toBe('');
-      expect(designed.nextCard.step).toBe('review');
-      const openedReview = await tool(REVIEW, nextArgs(designed));
-      expect(openedReview.structuredContent.reply).toBe('Review the saved designs before continuing.');
+      expect(designed.card.step).toBe('artwork');
+      const openedReview = await tool(ARTWORK, { name: 'Artwork apply', reopen: true });
+      expect(openedReview.structuredContent.reply).toMatch(/mockup/i);
       const review = openedReview._meta.swag;
       expect(review.state.products[0].mockupStatus).toBe('completed');
-      const widget = await mount(SWAG_REVIEW_URI, openedReview);
+      const widget = await mount(SWAG_ARTWORK_URI, openedReview);
       const image = () => widget.by('products').querySelector('img');
       await waitFor(() => image() && !widget.by('panel').hidden);
       expect(widget.by('primary').disabled).toBe(true);
@@ -323,10 +320,13 @@ describe('conversational swag Phase 3 artwork and mockups', () => {
       expect(widget.by('primary').disabled).toBe(false);
       widget.by('primary').click();
       await waitFor(() => widget.by('panel').hidden);
+      expect(widget.win.document.body.classList.contains('is-step-complete')).toBe(true);
+      expect(widget.by('status').textContent).toBe('');
+      expect(widget.win.getComputedStyle(widget.win.document.querySelector('.sm-card')).display).toBe('none');
       expect(render).toHaveBeenCalledTimes(1);
       const confirmed = await readSwagConversation(ctx, { reference: review.reference, cardId: review.card.id });
       expect(confirmed.card.completed).toBe(true);
-      expect(confirmed.nextCard.step).toBe('store');
+      expect(confirmed.nextCard.step).toBe('publish');
       const draft = await Collection.findOne({ _id: collectionId, tenantId: tenant._id });
       expect(draft.status).toBe('draft');
       expect(draft.productRefs[0].mockupUrl).toBeTruthy();
@@ -346,14 +346,14 @@ describe('conversational swag Phase 3 artwork and mockups', () => {
     await McpShopAssetTicket.updateOne({ tenantId: tenant._id, ticketId }, {
       $set: { status: 'ready', assetUrl: 'https://example.test/test-artwork.png' },
     });
-    const customize = await claim(await action(assigned, 'verifyArtwork', { collectionId, artworkTicketId: ticketId }));
+    const verified = await action(assigned, 'verifyArtwork', { collectionId, artworkTicketId: ticketId });
     await McpShopAssetTicket.updateOne({ tenantId: tenant._id, ticketId }, { $set: { expiresAt: new Date(0) } });
-    expect((await readSwagConversation(ctx, customize)).state.artwork.status).toBe('expired');
-    const recovery = await action(customize, 'recoverArtwork', { collectionId, artworkTicketId: ticketId });
+    expect((await readSwagConversation(ctx, verified)).state.artwork.status).toBe('expired');
+    const recovery = await action(verified, 'recoverArtwork', { collectionId, artworkTicketId: ticketId });
     expect(recovery.state).toMatchObject({ collectionId, artworkTicketId: '' });
-    expect(recovery.nextCard.step).toBe('artwork');
+    expect(recovery.card.step).toBe('artwork');
     expect(await Collection.countDocuments({ tenantId: tenant._id, _id: collectionId })).toBe(1);
-    await expect(action(customize, 'recoverArtwork', { collectionId, artworkTicketId: ticketId }))
+    await expect(action(verified, 'recoverArtwork', { collectionId, artworkTicketId: ticketId }))
       .rejects.toMatchObject({ code: 'STALE_CARD' });
   });
 

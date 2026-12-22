@@ -621,7 +621,7 @@ describe('MCP organization wallet setup', () => {
     const tools = await mcpRequest(writeToken, 'tools/list');
     expect(tools.status, tools.text).toBe(200);
     const descriptors = rpcBody(tools).result.tools;
-    const walletCardUri = 'ui://shelfmerch/workspace-result-v6.html';
+    const walletCardUri = 'ui://shelfmerch/workspace-result-v7.html';
     expect(descriptors.find(tool => tool.name === 'wallet_list_balances')?._meta?.ui?.resourceUri).toBe(walletCardUri);
     const walletCard = await mcpRequest(readToken, 'resources/read', { uri: walletCardUri });
     expect(rpcBody(walletCard).result.contents[0].text).toContain('sm-card result-card');
@@ -629,7 +629,7 @@ describe('MCP organization wallet setup', () => {
     expect(rpcBody(balances).result._meta.workspaceResultCard.title).toBe('Organisation Budget Overview');
     for (const [name, uri, aliases, hint] of [
       ['products_prepare_artwork_upload', 'ui://shelfmerch/upload-artwork-v7.html', CHAT_UPLOADS.artwork.legacyUris, CHAT_UPLOADS.artwork.hint],
-      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v21.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
+      ['wallets_prepare_document_upload', 'ui://shelfmerch/upload-wallet-document-v22.html', CHAT_UPLOADS.document.legacyUris, CHAT_UPLOADS.document.hint],
       ['collections_prepare_product_picker', 'ui://shelfmerch/collection-product-picker-v10.html', [], CHAT_UPLOADS.artwork.hint],
     ]) {
       const descriptor = descriptors.find(tool => tool.name === name);

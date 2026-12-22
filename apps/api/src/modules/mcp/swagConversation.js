@@ -4,18 +4,38 @@ import { McpSwagWorkflow } from './mcpSwagWorkflow.model.js';
 
 const HANDOFF_MS = 10 * 60 * 1000;
 const WORKFLOW_MS = 24 * 60 * 60 * 1000;
+const SWAG_CARD_ALIASES = Object.freeze({
+  name: 'setup',
+  categories: 'setup',
+  customize: 'artwork',
+  review: 'artwork',
+  store: 'publish',
+  confirmPublish: 'publish',
+});
 export const swagCardActions = Object.freeze({
-  name: ['setName'],
-  categories: ['setCategories'],
+  setup: ['setName', 'setCategories'],
   products: ['preparePicker', 'listProducts', 'stageSelection', 'confirmDraft'],
-  artwork: ['prepareArtwork', 'verifyArtwork'],
-  customize: ['applyArtwork', 'recoverArtwork'],
-  review: ['reviewMockups'],
-  store: ['selectStore'],
-  publish: ['selectStore', 'reviewPublish'],
-  confirmPublish: ['confirmPublish', 'cancelPublish'],
+  artwork: ['prepareArtwork', 'verifyArtwork', 'applyArtwork', 'recoverArtwork', 'reviewMockups'],
+  publish: ['selectStore', 'reviewPublish', 'confirmPublish', 'cancelPublish'],
   published: ['verifyPublish'],
 });
+
+export function normalizeSwagCardStep(step) {
+  return SWAG_CARD_ALIASES[step] || step;
+}
+
+export function swagCardStepMatches(actual, expected) {
+  return !expected || normalizeSwagCardStep(actual) === normalizeSwagCardStep(expected);
+}
+
+export function migrateActiveSwagCard(row) {
+  const card = row?.conversation?.cards?.at(-1);
+  if (!card) return false;
+  const step = normalizeSwagCardStep(card.step);
+  if (step === card.step) return false;
+  card.step = step;
+  return true;
+}
 
 function newCard(step, revision, opened = false) {
   return {
@@ -35,7 +55,7 @@ export function newSwagConversation(draftId) {
     draftId,
     reference: 'sw_' + randomBytes(24).toString('hex'),
     expiresAt: new Date(Date.now() + WORKFLOW_MS),
-    cards: [newCard('name', 1, true)],
+    cards: [newCard('setup', 1, true)],
   };
 }
 
@@ -48,27 +68,31 @@ function staleCard() {
 }
 
 export function swagCardStatus(row, cardId = activeSwagCard(row).id) {
+  migrateActiveSwagCard(row);
   const index = row.conversation.cards.findIndex(item => item.id === cardId);
   const card = row.conversation.cards[index];
   if (!card) throw new ApiError(404, 'This Swag Collection card is unavailable.', 'CARD_NOT_FOUND');
+  const step = normalizeSwagCardStep(card.step);
   const completed = card.id !== activeSwagCard(row).id;
   const processing = !completed && Boolean(row.conversation.operation);
   return {
     id: card.id,
-    step: card.step,
+    step,
     revision: card.revision,
     completed,
-    ...(row.conversation.cards[index + 1]?.step === card.step && { superseded: true }),
+    ...(normalizeSwagCardStep(row.conversation.cards[index + 1]?.step) === step && { superseded: true }),
     opened: card.opened,
     processing,
     summary: Object.fromEntries(card.summary || []),
-    allowedActions: !completed && card.opened && !processing ? [...(swagCardActions[card.step] || [])] : [],
+    allowedActions: !completed && card.opened && !processing ? [...(swagCardActions[step] || [])] : [],
   };
 }
 
 export function requireSwagCard(row, { cardId, revision }, action) {
+  migrateActiveSwagCard(row);
   const card = activeSwagCard(row);
-  if (card.id !== cardId || card.revision !== revision || !card.opened || !swagCardActions[card.step]?.includes(action)) {
+  const step = normalizeSwagCardStep(card.step);
+  if (card.id !== cardId || card.revision !== revision || !card.opened || !swagCardActions[step]?.includes(action)) {
     throw staleCard();
   }
   return card;
@@ -77,14 +101,15 @@ export function requireSwagCard(row, { cardId, revision }, action) {
 export function advanceSwagCard(row, step, summary) {
   const prior = activeSwagCard(row);
   prior.summary = summary;
-  row.conversation.cards.push(newCard(step, prior.revision + 1));
+  row.conversation.cards.push(newCard(normalizeSwagCardStep(step), prior.revision + 1));
 }
 
 export function refreshSwagHandoff(row, completedCardId) {
+  migrateActiveSwagCard(row);
   const previous = row.conversation.cards.at(-2);
   const current = activeSwagCard(row);
   if (previous?.id !== completedCardId || current.opened
-    || !['categories', 'products', 'artwork', 'customize', 'review', 'store', 'publish', 'confirmPublish', 'published'].includes(current.step)) return false;
+    || !['products', 'artwork', 'publish', 'published'].includes(normalizeSwagCardStep(current.step))) return false;
   if (current.referenceExpiresAt > new Date()) return false;
   current.reference = 'sc_' + randomBytes(24).toString('hex');
   current.referenceExpiresAt = new Date(Date.now() + HANDOFF_MS);
@@ -92,6 +117,7 @@ export function refreshSwagHandoff(row, completedCardId) {
 }
 
 export function resumeSwagCard(row, { renewWorkflow = true } = {}) {
+  migrateActiveSwagCard(row);
   const card = activeSwagCard(row);
   if (row.conversation.operation && row.conversation.operation.retryAfter > new Date()) {
     throw new ApiError(409, 'This step is still processing.', 'CARD_BUSY');
@@ -102,7 +128,7 @@ export function resumeSwagCard(row, { renewWorkflow = true } = {}) {
   }
   if (card.opened) {
     card.summary = { Status: 'Resumed in a newer card' };
-    row.conversation.cards.push(newCard(card.step, card.revision + 1, true));
+    row.conversation.cards.push(newCard(normalizeSwagCardStep(card.step), card.revision + 1, true));
   } else {
     card.opened = true;
     card.reference = undefined;
@@ -111,12 +137,13 @@ export function resumeSwagCard(row, { renewWorkflow = true } = {}) {
 }
 
 export function claimSwagCard(row, { cardReference, cardId, revision, reopen }) {
+  migrateActiveSwagCard(row);
   const card = activeSwagCard(row);
   if (reopen) {
     if (card.id !== cardId || card.revision !== revision || cardReference) throw staleCard();
     if (row.conversation.operation) throw new ApiError(409, 'This step is still processing.', 'CARD_BUSY');
     card.summary = { Status: 'Continued in a newer card' };
-    row.conversation.cards.push(newCard(card.step, card.revision + 1, true));
+    row.conversation.cards.push(newCard(normalizeSwagCardStep(card.step), card.revision + 1, true));
     return;
   }
   if (!cardReference || card.reference !== cardReference || card.referenceExpiresAt <= new Date()) {

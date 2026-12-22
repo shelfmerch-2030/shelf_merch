@@ -209,7 +209,7 @@ describe('MCP staging vs production manifest & routing parity', () => {
     const byName = new Map(tools.map((t) => [t.name, t]));
 
     // Guided public entry tools
-    expect(byName.get('shops_open_create_setup')?._meta?.ui?.resourceUri).toBe('ui://shelfmerch/store-create-v2.html');
+    expect(byName.get('shops_open_create_setup')?._meta?.ui?.resourceUri).toBe('ui://shelfmerch/store-create-v3.html');
     expect(byName.get('shops_open_create_setup')?._meta?.['openai/visibility']).toBeUndefined();
     expect(byName.get('collections_open_swag_setup')?._meta?.['openai/visibility']).toBeUndefined();
     expect(byName.get('wallets_open_topup')?._meta?.['openai/visibility']).toBeUndefined();
@@ -528,19 +528,21 @@ describe('Swag Collection universal widget RPC & handoff recovery', () => {
       arguments: { name: 'Parity Swag' },
     })).result._meta.swag;
 
-    // Save name -> categories
-    await mcpCall(token, 'tools/call', {
+    // Save name on the same setup card
+    const named = rpcBody(await mcpCall(token, 'tools/call', {
       name: 'collections_swag_card_action',
       arguments: { reference: setup.reference, cardId: setup.card.id, revision: setup.card.revision, action: 'setName', input: { name: 'Parity Swag' } },
-    });
+    })).result._meta.swagResult;
 
-    // Recover categories without reference/cardReference
+    // Recover setup without reference/cardReference
     const catOpened = rpcBody(await mcpCall(token, 'tools/call', {
       name: 'collections_open_swag_step',
-      arguments: { name: 'Parity Swag' },
+      arguments: { name: 'Parity Swag', reopen: true },
     })).result;
     expect(catOpened.isError).not.toBe(true);
     const catCard = catOpened._meta.swag;
+    expect(catCard.card.step).toBe('setup');
+    expect(named.card.step).toBe('setup');
 
     // Save categories -> products
     await mcpCall(token, 'tools/call', {

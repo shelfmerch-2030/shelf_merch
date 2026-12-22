@@ -265,6 +265,14 @@ describe('organisation budget setup guided card routing', () => {
     expect(previewCall.result?._meta?.walletSetupResult?.preview?.name).toBe(COMPLETE_FORM.name);
     expect(await McpWriteConfirmation.countDocuments({ tenantId: tenant._id })).toBe(1);
     expect(await Wallet.countDocuments({ tenantId: tenant._id })).toBe(0);
+
+    by('review-confirm').click();
+    for (let i = 0; i < 40 && by('step-done').hidden; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(by('step-done').hidden).toBe(false);
+    expect(by('done-rows').textContent).toContain(COMPLETE_FORM.name);
+    expect(await Wallet.countDocuments({ tenantId: tenant._id })).toBe(1);
   });
 
   it('does not restart first-time setup when a wallet already exists', async () => {

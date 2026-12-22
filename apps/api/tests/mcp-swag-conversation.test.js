@@ -48,8 +48,8 @@ function claim(state) {
 
 async function products(name) {
   const setup = await startSwagConversation(ctx);
-  const categories = await claim(await action(setup, 'setName', { name }));
-  return claim(await action(categories, 'setCategories', { categories: [category] }));
+  const named = await action(setup, 'setName', { name });
+  return claim(await action(named, 'setCategories', { categories: [category] }));
 }
 
 async function stagedDraft(name) {
@@ -71,8 +71,10 @@ beforeEach(async () => {
 describe('Swag Collection conversational backend', () => {
   it('routes two workflows on the same account exactly and leaves legacy discovery intact', async () => {
     await continueSwagWorkflowForCaller(ctx, { name: 'Legacy collection' });
-    const first = await action(await startSwagConversation(ctx), 'setName', { name: 'First collection' });
-    const second = await action(await startSwagConversation(ctx), 'setName', { name: 'Second collection' });
+    const firstNamed = await action(await startSwagConversation(ctx), 'setName', { name: 'First collection' });
+    const secondNamed = await action(await startSwagConversation(ctx), 'setName', { name: 'Second collection' });
+    const first = await action(firstNamed, 'setCategories', { categories: [category] });
+    const second = await action(secondNamed, 'setCategories', { categories: [category] });
     expect((await readSwagConversation(ctx, first)).state.name).toBe('First collection');
     expect((await readSwagConversation(ctx, second)).state.name).toBe('Second collection');
     await expect(openSwagConversationCard(ctx, { reference: first.reference, cardReference: second.nextCard.reference }))
@@ -95,7 +97,8 @@ describe('Swag Collection conversational backend', () => {
   });
 
   it('rejects an invalid or expired workflow reference and permits explicit reopen after handoff expiry', async () => {
-    const state = await action(await startSwagConversation(ctx), 'setName', { name: 'Expiring collection' });
+    const named = await action(await startSwagConversation(ctx), 'setName', { name: 'Expiring collection' });
+    const state = await action(named, 'setCategories', { categories: [category] });
     await expect(readSwagConversation(ctx, { reference: 'sw_invalid' })).rejects.toMatchObject({ code: 'WORKFLOW_UNAVAILABLE' });
     await McpSwagWorkflow.updateOne({ tenantId: tenant._id, 'conversation.reference': state.reference }, {
       $set: { 'conversation.cards.1.referenceExpiresAt': new Date(0) },
@@ -105,7 +108,7 @@ describe('Swag Collection conversational backend', () => {
     expect(refreshed.nextCard.reference).toBeUndefined();
     expect((await openSwagConversationCard(ctx, {
       reference: state.reference, cardId: refreshed.card.id, revision: refreshed.card.revision, reopen: true,
-    })).card.step).toBe('categories');
+    })).card.step).toBe('products');
     await McpSwagWorkflow.updateOne({ tenantId: tenant._id, 'conversation.reference': state.reference }, {
       $set: { 'conversation.expiresAt': new Date(0) },
     });
@@ -114,7 +117,8 @@ describe('Swag Collection conversational backend', () => {
 
   it('claims a handoff once, restores completed summaries, and locks a replaced card', async () => {
     const setup = await startSwagConversation(ctx);
-    const next = await action(setup, 'setName', { name: 'Locked setup' });
+    const named = await action(setup, 'setName', { name: 'Locked setup' });
+    const next = await action(named, 'setCategories', { categories: [category] });
     const claims = await Promise.allSettled([claim(next), claim(next)]);
     const opened = claims.find(item => item.status === 'fulfilled').value;
     expect(claims.filter(item => item.status === 'fulfilled')).toHaveLength(1);
@@ -125,7 +129,7 @@ describe('Swag Collection conversational backend', () => {
     const reopened = await openSwagConversationCard(ctx, { reference: opened.reference, cardId: opened.card.id,
       revision: opened.card.revision, reopen: true });
     expect(reopened.card.id).not.toBe(opened.card.id);
-    await expect(action(opened, 'setCategories', { categories: [category] })).rejects.toMatchObject({ code: 'STALE_CARD' });
+    await expect(action(opened, 'preparePicker')).rejects.toMatchObject({ code: 'STALE_CARD' });
   });
 
   it('allows only one concurrent transition and rejects older revisions of the active card', async () => {
@@ -248,19 +252,19 @@ describe('Swag Collection conversational backend', () => {
       version: 'test-renderer', evaluate: async () => ({ dataUrl: `data:image/png;base64,${buffer.toString('base64')}` }),
     }));
     try {
-      const customize = await claim(await action(assigned, 'verifyArtwork', input));
-      const designed = await action(customize, 'applyArtwork', input);
+      const verified = await action(assigned, 'verifyArtwork', input);
+      expect(verified.card.step).toBe('artwork');
+      const designed = await action(verified, 'applyArtwork', input);
       expect(designed.state.lastError).toBe('');
-      const review = await claim(designed);
-      const store = await claim(await action(review, 'reviewMockups', { collectionId }));
+      const publish = await claim(await action(designed, 'reviewMockups', { collectionId }));
       const otherTenant = await makeTenant({ slug: 'swag-store-other-tenant' });
       const foreign = await Shop.create({ tenantId: otherTenant._id, name: 'Foreign', slug: 'foreign', status: 'live' });
       const destination = await Shop.create({ tenantId: tenant._id, name: 'Destination', slug: 'destination', status: 'live' });
-      await expect(action(store, 'selectStore', { collectionId, shopId: String(foreign._id) })).rejects.toMatchObject({ status: 404 });
-      const ready = await claim(await action(store, 'selectStore', { collectionId, shopId: String(destination._id) }));
+      await expect(action(publish, 'selectStore', { collectionId, shopId: String(foreign._id) })).rejects.toMatchObject({ status: 404 });
+      const ready = await action(publish, 'selectStore', { collectionId, shopId: String(destination._id) });
       expect(ready.card.step).toBe('publish');
       expect(ready.state.shopId).toBe(String(destination._id));
-      await expect(action(ready, 'confirmPublish', { collectionId, shopId: ready.state.shopId })).rejects.toMatchObject({ code: 'STALE_CARD' });
+      await expect(action(ready, 'confirmPublish', { collectionId, shopId: ready.state.shopId })).rejects.toMatchObject({ code: 'CONFIRMATION_STALE' });
       const draft = await Collection.findOne({ tenantId: tenant._id, _id: collectionId });
       expect(draft.status).toBe('draft');
       expect(draft.productRefs[0].mockupUrl).toBeTruthy();
@@ -279,15 +283,14 @@ describe('Swag Collection conversational backend', () => {
     const ticketId = assigned.state.artworkTicketId;
     const ticket = { tenantId: tenant._id, ticketId };
     await McpShopAssetTicket.updateOne(ticket, { $set: { status: 'ready', assetUrl: 'https://example.test/test-artwork.png' } });
-    const customize = await claim(await action(assigned, 'verifyArtwork', { collectionId, artworkTicketId: ticketId }));
+    const verified = await action(assigned, 'verifyArtwork', { collectionId, artworkTicketId: ticketId });
     await McpShopAssetTicket.updateOne(ticket, { $set: { expiresAt: new Date(0) } });
-    expect((await readSwagConversation(ctx, customize)).state.artwork.status).toBe('expired');
-    await expect(action(customize, 'applyArtwork', { collectionId, artworkTicketId: ticketId }))
+    expect((await readSwagConversation(ctx, verified)).state.artwork.status).toBe('expired');
+    await expect(action(verified, 'applyArtwork', { collectionId, artworkTicketId: ticketId }))
       .rejects.toMatchObject({ code: 'ASSET_REQUIRED' });
-    const recovery = await action(customize, 'recoverArtwork', { collectionId, artworkTicketId: ticketId });
+    const recovery = await action(verified, 'recoverArtwork', { collectionId, artworkTicketId: ticketId });
     expect(recovery.state).toMatchObject({ collectionId, artworkTicketId: '' });
-    expect(recovery.nextCard.step).toBe('artwork');
-    await expect(action(customize, 'recoverArtwork', { collectionId, artworkTicketId: ticketId }))
-      .rejects.toMatchObject({ code: 'STALE_CARD' });
+    expect(recovery.card.step).toBe('artwork');
+    expect(recovery.card.completed).toBe(false);
   });
 });

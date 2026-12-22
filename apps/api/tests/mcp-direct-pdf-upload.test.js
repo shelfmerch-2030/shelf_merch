@@ -346,12 +346,9 @@ it('continues Verify after Direct S3 ready when status poll fails', async () => 
       _meta: { directPdf: { ticketId, status: 'ready', transferMethod: 'direct_s3', docType: 'Purchase Order' } },
     });
     await vi.waitFor(() => expect(by('summary').hidden).toBe(false));
-    expect(by('next').textContent).toBe('Verify upload and continue');
-    expect(by('next').hidden).toBe(false);
-    by('next').click();
-    by('next').dispatchEvent(new window.Event('click'));
     await vi.waitFor(() => expect(callTool.mock.calls.some(([name]) => name === CHAT_UPLOADS.document.statusTool)).toBe(true));
     await vi.waitFor(() => expect(by('summary-title').textContent).toBe('Document verified'));
+    expect(by('next').hidden).toBe(true);
     expect(by('document-details').hidden).toBe(false);
     expect(by('status').textContent).not.toContain('Couldn’t verify the document');
   } finally {

@@ -5,12 +5,12 @@ import {
 } from './chatFileUploadApp.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const SWAG_ARTWORK_URI = 'ui://shelfmerch/swag-artwork-v2.html';
-export const PREVIOUS_SWAG_ARTWORK_URI = 'ui://shelfmerch/swag-artwork-v1.html';
-export const SWAG_CUSTOMIZE_URI = 'ui://shelfmerch/swag-customize-v2.html';
-export const PREVIOUS_SWAG_CUSTOMIZE_URI = 'ui://shelfmerch/swag-customize-v1.html';
-export const SWAG_REVIEW_URI = 'ui://shelfmerch/swag-review-v2.html';
-export const PREVIOUS_SWAG_REVIEW_URI = 'ui://shelfmerch/swag-review-v1.html';
+export const SWAG_ARTWORK_URI = 'ui://shelfmerch/swag-artwork-v4.html';
+export const PREVIOUS_SWAG_ARTWORK_URI = 'ui://shelfmerch/swag-artwork-v3.html';
+export const SWAG_CUSTOMIZE_URI = 'ui://shelfmerch/swag-customize-v4.html';
+export const PREVIOUS_SWAG_CUSTOMIZE_URI = 'ui://shelfmerch/swag-customize-v3.html';
+export const SWAG_REVIEW_URI = 'ui://shelfmerch/swag-review-v4.html';
+export const PREVIOUS_SWAG_REVIEW_URI = 'ui://shelfmerch/swag-review-v3.html';
 
 const STORE_TOOL = 'collections_swag_store_artwork';
 
@@ -24,6 +24,7 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
   let busy = false;
   let uncertain = false;
   let sentReference;
+  let handoffFailed = false;
   let uploadStarted = false;
 
   function notify(method, params) {
@@ -156,47 +157,73 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
     loadPreview();
   }
 
+  function reportWidgetHeight() {
+    const collapsed = document.body.classList.contains('is-step-complete') && !status.textContent;
+    const measured = Math.ceil(Math.max(
+      document.body.getBoundingClientRect().height,
+      document.body.scrollHeight || 0,
+      document.documentElement.scrollHeight || 0,
+    ));
+    const height = collapsed ? Math.min(measured || 0, 1) : measured;
+    window.openai?.notifyIntrinsicHeight?.(height);
+    notify('ui/notifications/size-changed', { height, width: document.documentElement.clientWidth });
+  }
+
+  function showFlowCompletion() {
+    by('panel').hidden = true;
+    by('summary').hidden = true;
+    document.body.classList.add('is-step-complete');
+    reportWidgetHeight();
+  }
+
+  function closeCompletedWidget() {
+    if (!document.body.classList.contains('is-step-complete') || status.textContent) return;
+    reportWidgetHeight();
+    try { void window.openai?.requestClose?.(); } catch { /* Host may keep the collapsed iframe. */ }
+  }
+
+  function showRecovery(message) {
+    document.body.classList.remove('is-step-complete');
+    by('panel').hidden = true;
+    by('summary').hidden = true;
+    status.textContent = message;
+    retry.hidden = false;
+    reportWidgetHeight();
+  }
+
+  function mockupsReady() {
+    return productCount() > 0 && designedCount() === productCount() &&
+      by('products').querySelectorAll('.badge[data-state="completed"]').length === productCount();
+  }
+
   function renderControls() {
     const complete = Boolean(current?.card.completed);
-    by('panel').hidden = !current || complete;
-    renderSummary(complete);
+    by('panel').hidden = !current || complete || handoffFailed || document.body.classList.contains('is-step-complete');
+    renderSummary(false);
     const next = current?.nextCard;
-    retry.hidden = !uncertain && (!complete || (step === 'review' ? false : !next));
-    if (step === 'review' && complete) {
-      retry.hidden = true;
-    } else {
-      retry.textContent = uncertain ? 'Check status' : sentReference && next?.reference === sentReference ? 'Check next step' : 'Open next step';
-    }
+    retry.hidden = !uncertain && !handoffFailed && !(complete && next);
+    retry.textContent = uncertain ? 'Check status' : sentReference && next?.reference === sentReference ? 'Check next step' : 'Open next step';
     retry.disabled = busy;
+    if (complete && !uncertain && !handoffFailed) retry.hidden = true;
     const primary = by('primary');
     if (!primary) return;
-    if (step === 'artwork') {
-      primary.hidden = true;
-    } else if (step === 'customize') {
-      primary.hidden = complete;
+    const missing = productCount() - designedCount();
+    primary.hidden = complete || !designedCount() && missing === productCount() && current?.state?.artwork?.status !== 'ready';
+    if (missing > 0) {
       primary.disabled = busy || uncertain || !current?.card.allowedActions?.includes('applyArtwork');
       primary.textContent = designedCount() ? 'Retry missing mockups' : 'Apply artwork';
     } else {
-      primary.hidden = complete;
-      const ready = productCount() > 0 && designedCount() === productCount() &&
-        by('products').querySelectorAll('.badge[data-state="completed"]').length === productCount();
-      primary.disabled = busy || uncertain || !ready || !current?.card.allowedActions?.includes('reviewMockups');
+      primary.disabled = busy || uncertain || !mockupsReady() || !current?.card.allowedActions?.includes('reviewMockups');
       primary.textContent = 'Confirm mockups';
     }
+    reportWidgetHeight();
   }
 
   async function followUp() {
     const next = current.nextCard;
-    const allowed = step === 'artwork' ? ['customize']
-      : step === 'customize' ? ['review', 'artwork']
-      : ['store'];
-    if (!next || !allowed.includes(next.step) || (next.reference === sentReference && sentReference)) return;
+    if (!next || next.step !== 'publish' || (next.reference === sentReference && sentReference)) return;
     if (!next.reference) throw new Error('The next step needs a fresh link. Select Open next step.');
-    const prompt = next.step === 'customize' ? 'Continue to artwork customization.'
-      : next.step === 'review' ? 'Review my saved product mockups.'
-      : next.step === 'store' ? 'Continue to store selection.'
-      : next.step === 'artwork' ? 'Continue to artwork upload.'
-      : 'Continue my swag collection.';
+    const prompt = 'Continue to publish this collection.';
     await rpc('ui/update-model-context', { structuredContent: { swagCollection: {
       reference: current.reference, cardReference: next.reference, step: next.step,
       collectionName: current.state?.name,
@@ -208,29 +235,56 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
     if (result?.isError) throw new Error('ChatGPT could not open the next step.');
     sentReference = next.reference;
     try { bridge?.setWidgetState?.({ ...bridge.widgetState, swagHandoff: { cardId: current.card.id, reference: sentReference } }); } catch { /* Server claims each next card once. */ }
-    status.textContent = 'Next step requested.';
+    status.textContent = '';
   }
 
   async function handoff() {
-    try { await followUp(); }
-    catch { status.textContent = 'This step is saved. Select Open next step to try again.'; }
+    showFlowCompletion();
+    try {
+      await followUp();
+      closeCompletedWidget();
+    } catch {
+      handoffFailed = true;
+      showRecovery('This step is saved. Select Open next step to try again.');
+    }
   }
 
   function show(state, initialize = false) {
     current = state;
-    by('title').textContent = state.card.completed
-      ? (step === 'artwork' ? 'Artwork uploaded' : step === 'customize' ? 'Mockups saved' : 'Mockups reviewed')
-      : (step === 'artwork' ? 'Upload artwork' : step === 'customize' ? 'Customize products' : 'Review mockups');
+    if (state.card.completed) {
+      showFlowCompletion();
+      renderControls();
+      return;
+    }
+    by('title').textContent = designedCount() ? 'Review mockups' : 'Upload artwork';
     if (by('collection')) by('collection').textContent = state.state.name || '';
     if (by('products')) renderProducts();
-    if (step === 'customize' || step === 'review') {
-      const missing = productCount() - designedCount();
-      if (!state.card.completed && state.state.lastError) status.textContent = state.state.lastError;
-      else if (!state.card.completed && missing > 0) {
-        status.textContent = missing + (missing === 1 ? ' product still needs a mockup.' : ' products still need mockups.');
-      } else if (!initialize) status.textContent = status.textContent || '';
-    }
+    const missing = productCount() - designedCount();
+    if (state.state.lastError) status.textContent = state.state.lastError;
+    else if (designedCount() && missing > 0) {
+      status.textContent = missing + (missing === 1 ? ' product still needs a mockup.' : ' products still need mockups.');
+    } else if (!initialize) status.textContent = status.textContent || '';
     renderControls();
+  }
+
+  async function applyMockups() {
+    if (!current || current.card.completed) return current;
+    if (current.state.artwork?.status === 'expired') {
+      const recovered = await action('recoverArtwork', {
+        collectionId: current.state.collectionId, artworkTicketId: current.state.artworkTicketId,
+      });
+      show(recovered);
+      uploadStarted = false;
+      await ensureArtworkUpload();
+      return recovered;
+    }
+    status.textContent = 'Creating mockups…';
+    const designed = await action('applyArtwork', {
+      collectionId: current.state.collectionId, artworkTicketId: current.state.artworkTicketId,
+    });
+    show(designed);
+    status.textContent = designed.state.lastError || status.textContent;
+    return designed;
   }
 
   async function ensureArtworkUpload() {
@@ -248,7 +302,7 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
         });
         show(verified);
         status.textContent = '';
-        if (verified.card.completed) await handoff();
+        if (!verified.card.completed) await applyMockups();
         return;
       }
       const root = by('upload');
@@ -286,7 +340,7 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
       });
       show(verified);
       status.textContent = '';
-      if (verified.card.completed) await handoff();
+      if (!verified.card.completed) await applyMockups();
     } catch (error) {
       uncertain = true;
       status.textContent = error.message;
@@ -300,21 +354,14 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
     if (busy || uncertain || !current || current.card.completed || by('primary').disabled) return;
     busy = true;
     renderControls();
-    status.textContent = step === 'customize' ? 'Creating mockups…' : 'Saving…';
+    status.textContent = mockupsReady() ? 'Saving…' : 'Creating mockups…';
     try {
-      const collectionId = current.state.collectionId;
-      const artworkTicketId = current.state.artworkTicketId;
-      const saved = step === 'customize'
-        ? await action(current.state.artwork?.status === 'expired' ? 'recoverArtwork' : 'applyArtwork',
-          { collectionId, artworkTicketId })
-        : await action('reviewMockups', { collectionId });
-      show(saved);
-      status.textContent = saved.state.lastError || '';
-      if (saved.card.completed) await handoff();
-      else if (step === 'customize' && saved.nextCard?.step === 'artwork') {
-        status.textContent = 'Artwork expired. Open the next upload card to continue.';
-        await handoff();
-      }
+      const saved = mockupsReady()
+        ? await action('reviewMockups', { collectionId: current.state.collectionId })
+        : await applyMockups();
+      if (saved) show(saved);
+      status.textContent = saved?.state?.lastError || '';
+      if (saved?.card.completed) await handoff();
     } catch (error) {
       try {
         show(await action('status'));
@@ -338,34 +385,43 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
       const checkingSent = !uncertain && sentReference && current.nextCard?.reference === sentReference;
       const saved = await action(uncertain || checkingSent ? 'status' : 'renewHandoff');
       uncertain = false;
+      handoffFailed = false;
       show(saved, true);
       status.textContent = '';
       if (checkingSent && saved.nextCard) {
         sentReference = undefined;
-        status.textContent = 'ChatGPT has not opened the next card yet. You can request it again.';
-      } else if (saved.card.completed && saved.nextCard && step !== 'review') await handoff();
-      else if (saved.card.completed) status.textContent = step === 'review'
-        ? 'Mockups confirmed. You can stop here with this unpublished draft.'
-        : 'Use the next card in this conversation.';
-      else if (step === 'artwork') {
+        handoffFailed = true;
+        showRecovery('ChatGPT has not opened the next card yet. You can request it again.');
+      } else if (saved.card.completed && saved.nextCard) await handoff();
+      else if (saved.card.completed) {
+        handoffFailed = true;
+        showRecovery('If the publish card is missing, ask ChatGPT to reopen it.');
+      }
+      else {
         uploadStarted = false;
         await ensureArtworkUpload();
       }
-    } catch { status.textContent = 'ShelfMerch could not check the saved step. Try again.'; }
+    } catch {
+      handoffFailed = true;
+      showRecovery('ShelfMerch could not check the saved step. Try again.');
+    }
     finally { busy = false; renderControls(); }
   });
 
   async function boot(result) {
     const data = unwrap(result);
     const swag = data?._meta?.swag || data?.swag;
-    if (!swag || swag.card.step !== step || current) return;
+    if (!swag || !['artwork', 'customize', 'review'].includes(swag.card.step) || current) return;
     current = swag;
     busy = true;
     const cached = window.openai?.widgetState?.swagHandoff;
     if (cached?.cardId === current.card.id) sentReference = cached.reference;
     try {
       show(await action('status'), true);
-      if (!current.card.completed && step === 'artwork') await ensureArtworkUpload();
+      if (!current.card.completed) {
+        if (current.state.artwork?.status === 'ready' && designedCount() < productCount()) await applyMockups();
+        else if (designedCount() < productCount()) await ensureArtworkUpload();
+      }
     } catch {
       uncertain = true;
       status.textContent = 'Check the saved step before continuing.';
@@ -390,31 +446,24 @@ function startSwagPhase3Card(step, uploadConfig, mountUpload) {
   window.addEventListener('openai:set_globals', event => void boot(event.detail?.globals?.toolResponseMetadata));
   rpc('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'shelfmerch-swag-' + step, version: '1.0.0' }, appCapabilities: {} })
     .then(result => { theme(result?.hostContext); notify('ui/notifications/initialized'); }).catch(() => {});
-  if (typeof ResizeObserver === 'function') new ResizeObserver(() => notify('ui/notifications/size-changed', {
-    height: Math.ceil(document.body.getBoundingClientRect().height), width: document.documentElement.clientWidth,
-  })).observe(document.body);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => reportWidgetHeight()).observe(document.body);
   theme();
   void boot(window.openai?.toolResponseMetadata);
 }
 
-export function swagPhase3AppHtml(step) {
-  const titles = {
-    artwork: 'Upload artwork',
-    customize: 'Customize products',
-    review: 'Review mockups',
-  };
-  const upload = step === 'artwork'
-    ? `<section id="upload" class="upload-card" hidden aria-labelledby="upload-title">
+export function swagPhase3AppHtml() {
+  const upload = `<section id="upload" class="upload-card" hidden aria-labelledby="upload-title">
   ${uploadWidgetHeader(CHAT_UPLOADS.artwork, 'h2', 'upload-title')}
   ${uploadWidgetControls({ ...CHAT_UPLOADS.artwork, successTitle: 'Artwork uploaded' }, 'data-upload')}
-</section>`
-    : '';
-  const uploadArgs = step === 'artwork' ? `, ${JSON.stringify(uploadWidgetConfig({
+</section>`;
+  const uploadArgs = `, ${JSON.stringify(uploadWidgetConfig({
     ...CHAT_UPLOADS.artwork, tool: STORE_TOOL, statusTool: 'products_get_artwork_upload',
-  }))}, (${startUpload.toString()})` : '';
+  }))}, (${startUpload.toString()})`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${mcpCardStyles}
 ${uploadCardStyles}
+body.sm-widget.is-step-complete{padding:0;margin:0;min-height:0;height:auto}
+body.sm-widget.is-step-complete .sm-card{display:none}
 .sm-card{display:grid;gap:14px} [hidden]{display:none!important} p{margin:0}
 #panel{display:grid;gap:12px} #products{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
 .product{display:grid;gap:8px;padding:10px;border:1px solid var(--sm-border);border-radius:12px;background:var(--sm-field)}
@@ -423,30 +472,28 @@ ${uploadCardStyles}
 .retry-preview{justify-self:start;border:1px solid var(--sm-border);background:var(--sm-field);color:var(--sm-text);border-radius:999px;padding:5px 12px}
 #status:empty{display:none} #retry{justify-self:start;border:1px solid var(--sm-border);background:var(--sm-field);color:var(--sm-text);border-radius:999px;padding:5px 12px}
 </style></head><body class="sm-widget"><main class="sm-card">
-<h1 id="title" class="sm-title">${titles[step]}</h1>
+<h1 id="title" class="sm-title">Upload artwork</h1>
 <p id="collection" class="sm-muted"></p>
 <div id="panel" hidden>${upload}<div id="products"></div>
-${step === 'artwork' ? '' : '<button id="primary" class="sm-primary" type="button" disabled>Continue</button>'}
+<button id="primary" class="sm-primary" type="button" disabled>Confirm mockups</button>
 </div>
 <dl id="summary" class="sm-rows sm-section" hidden></dl>
 <p id="status" class="sm-muted" role="status"></p>
 <button id="retry" type="button" hidden>Open next step</button>
-</main><script>${mcpCardTypographyScript}(${startSwagPhase3Card.toString()})(${JSON.stringify(step)}${uploadArgs});</script></body></html>`;
+</main><script>${mcpCardTypographyScript}(${startSwagPhase3Card.toString()})('artwork'${uploadArgs});</script></body></html>`;
 }
 
 export function readSwagPhase3App(uri = SWAG_ARTWORK_URI) {
-  const step = [SWAG_CUSTOMIZE_URI, PREVIOUS_SWAG_CUSTOMIZE_URI].includes(uri) ? 'customize'
-    : [SWAG_REVIEW_URI, PREVIOUS_SWAG_REVIEW_URI].includes(uri) ? 'review' : 'artwork';
   return {
     contents: [{
       uri,
       mimeType: CATALOG_PRODUCT_CARD_MIME,
-      text: swagPhase3AppHtml(step),
+      text: swagPhase3AppHtml(),
       _meta: {
         ui: { prefersBorder: false, csp: { resourceDomains: uploadResourceDomains() } },
         'openai/ui': { availableDisplayModes: ['inline'], preferredDisplayMode: 'inline' },
-        ...(step === 'artwork' && { 'openai/widgetDescription':
-          'The artwork upload card is already shown above. Reply with one short sentence matching the tool result reply. Do not invent upload progress or mockups.' }),
+        'openai/widgetDescription':
+          'The artwork card is already shown above. Reply with one short sentence matching the tool result reply. Do not invent upload progress or mockups.',
       },
     }],
   };

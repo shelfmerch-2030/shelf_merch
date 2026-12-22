@@ -224,22 +224,16 @@ describe('Guided Create Store logo upload state machine', () => {
     expect(by('step-review').hidden).toBe(true);
     expect(by('step-done').hidden).toBe(true);
 
-    // Fill store name and currency -> go to logo step
+    // Fill store name and currency -> logo choice appears on the same card
     by('store-name').value = 'Logo Guard Store';
     by('store-name').dispatchEvent(new win.Event('input', { bubbles: true }));
     const pointsRadio = win.document.querySelector('input[name="currencyMode"][value="points"]');
     pointsRadio.checked = true;
     pointsRadio.dispatchEvent(new win.Event('change', { bubbles: true }));
-    by('step-details').dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
 
-    expect(by('step-details').hidden).toBe(true);
+    expect(by('step-details').hidden).toBe(false);
     expect(by('step-logo').hidden).toBe(false);
-    expect(by('logo-upload-host').hidden).toBe(true);
-    expect(by('logo-upload-btn').hidden).toBe(false);
     expect(by('logo-skip-btn').hidden).toBe(false);
-
-    // Click "Upload logo" WITHOUT selecting any file
-    by('logo-upload-btn').click();
     await waitFor(() => !by('logo-upload-host').hidden && by('step-logo').dataset.logoState === 'awaiting_file');
 
     // Critical regression assertions:
@@ -249,7 +243,7 @@ describe('Guided Create Store logo upload state machine', () => {
     expect(byUpload('summary').hidden).toBe(true);
     expect(by('logo-upload-host').classList.contains('has-upload')).toBe(false);
 
-    // 2. Choose PNG is visible, submit is disabled until a file is chosen, and initial Upload logo choice button is hidden
+    // 2. Choose PNG is visible, submit is disabled until a file is chosen, and the retry Upload logo button stays hidden
     expect(byUpload('choose').hidden).toBe(false);
     expect(byUpload('submit').hidden).toBe(false);
     expect(byUpload('submit').disabled).toBe(true);
@@ -383,7 +377,7 @@ describe('Guided Create Store logo upload state machine', () => {
     const admin = await loginAdmin(tenant);
     const token = await issueOauth(tenant, admin, 'catalog:read shops:write');
 
-    // Legacy v1 URI must serve the same fixed upload-card + data-upload markup
+    // Legacy URIs must serve the same fixed upload-card + data-upload markup
     const legacyRes = await mcpCall(token, 'resources/read', { uri: 'ui://shelfmerch/store-create-v1.html' });
     expect(legacyRes.status).toBe(200);
     const legacyHtml = rpcBody(legacyRes).result.contents[0].text;
@@ -407,16 +401,11 @@ describe('Guided Create Store logo upload state machine', () => {
       },
     });
 
-    // Step 1 -> Step 2
     by('store-name').value = 'Verified Widget Store';
     by('store-name').dispatchEvent(new win.Event('input', { bubbles: true }));
     const inrRadio = win.document.querySelector('input[name="currencyMode"][value="inr"]');
     inrRadio.checked = true;
     inrRadio.dispatchEvent(new win.Event('change', { bubbles: true }));
-    by('step-details').dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
-
-    // Intercept prepareLogo fallbackUrl via a second check after clicking Upload logo
-    by('logo-upload-btn').click();
     await waitFor(() => by('step-logo').dataset.logoState === 'awaiting_file');
     const prepareCall = toolCalls.find((c) => c.args?.action === 'prepareLogo');
     expect(prepareCall).toBeTruthy();
