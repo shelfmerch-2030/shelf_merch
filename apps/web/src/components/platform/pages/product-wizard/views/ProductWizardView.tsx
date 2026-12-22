@@ -62,6 +62,7 @@ export function ProductWizardView({
   onToggleVariantEnabled,
   onSetMarketingIndex,
   onUploadActiveMask,
+  onSelectActiveMask,
   onUploadActiveBase,
   onSaveAreas,
   onContinueFromVariants,
@@ -412,8 +413,9 @@ export function ProductWizardView({
             <h3 style={{ marginBottom: 4 }}>Product images</h3>
             <p className="muted" style={{ fontSize: 13, marginBottom: 14 }}>
               Marketing and production imagery are kept separate. Browse every imported Shopify photo
-              below, then upload a visible product stage image and transparent production mask for
-              each view you need. If you skip the front mask, the selected Shopify image is used.
+              below, then upload a product stage image and choose a Shopify photo or upload a
+              production mask for each view you need. If you skip the front mask, the selected Shopify
+              image is used.
             </p>
 
             <MarketingImageGallery
@@ -424,7 +426,7 @@ export function ProductWizardView({
 
             <h3 style={{ marginBottom: 4 }}>Production imagery</h3>
             <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
-              Front, back, left, and right stage/mask uploads used for artwork, print areas, and
+              Front, back, left, and right stage/mask images used for artwork, print areas, and
               previews.
             </p>
 
@@ -460,13 +462,15 @@ export function ProductWizardView({
                 hint={
                   activeMaskIsShopifyFallback
                     ? "Using selected Shopify image · upload a transparent image to override"
-                    : "Transparent image · used for artwork, print areas and production · optional if a Shopify image exists"
+                    : "Upload a transparent image or choose a Shopify photo below · used for artwork, print areas and production"
                 }
                 accept="image/*"
                 imageUrl={activeMaskUrl ? resolveMediaUrl(activeMaskUrl) : undefined}
                 tintHex={activeMaskCanTint ? firstHex : undefined}
                 disabled={busy || !id}
                 onFile={onUploadActiveMask}
+                marketingImageUrls={marketingImageUrls}
+                onSelectMarketingImage={onSelectActiveMask}
               />
             </div>
 

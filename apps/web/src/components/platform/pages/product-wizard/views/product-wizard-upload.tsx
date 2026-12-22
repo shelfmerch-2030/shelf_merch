@@ -27,6 +27,8 @@ export function MasterImageUpload({
   tintHex,
   disabled,
   onFile,
+  marketingImageUrls = [],
+  onSelectMarketingImage,
 }: {
   label: string;
   hint: string;
@@ -35,6 +37,8 @@ export function MasterImageUpload({
   tintHex?: string;
   disabled?: boolean;
   onFile: (file: File | undefined) => void;
+  marketingImageUrls?: string[];
+  onSelectMarketingImage?: (url: string) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -154,11 +158,46 @@ export function MasterImageUpload({
           )}
         </div>
       </button>
+      {marketingImageUrls.length > 0 && onSelectMarketingImage && (
+        <div role="group" aria-label={`Shopify images for ${label}`} style={{ marginTop: 12 }}>
+          <div style={{ fontSize: 12, fontWeight: "var(--font-weight-semibold)", color: "var(--ink-2)", marginBottom: 8 }}>
+            Choose from Shopify marketing images
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6 }}>
+            {marketingImageUrls.map((url, index) => (
+              <button
+                type="button"
+                key={url}
+                disabled={disabled}
+                aria-label={`Use Shopify image ${index + 1} for ${label}`}
+                aria-pressed={url === imageUrl}
+                title={`Use Shopify image ${index + 1}`}
+                onClick={() => {
+                  setFileName("");
+                  onSelectMarketingImage(url);
+                }}
+                style={{
+                  aspectRatio: "1",
+                  padding: 0,
+                  borderRadius: 8,
+                  overflow: "hidden",
+                  cursor: disabled ? "not-allowed" : "pointer",
+                  background: "var(--surface-2)",
+                  border: url === imageUrl ? "2px solid var(--brand)" : "1px solid var(--line)",
+                  opacity: disabled ? 0.6 : 1,
+                }}
+              >
+                <img src={url} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }} />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-/** Read-only gallery of all imported Shopify / marketing product images. */
+/** Preview gallery of all imported Shopify / marketing product images. */
 export function MarketingImageGallery({
   imageUrls,
   selectedIndex,
@@ -174,8 +213,8 @@ export function MarketingImageGallery({
     <div style={{ width: "100%", marginBottom: 22 }}>
       <label className="lbl">Shopify marketing images</label>
       <p className="muted" style={{ fontSize: 12, margin: "0 0 10px" }}>
-        All imported product photos · read-only · selected image is used as the mask fallback if a
-        transparent mask image is not uploaded for the front view
+        Browse imported product photos. Choose a photo under Design &amp; production mask to save it
+        for that view. The selected preview is used as the front fallback until a mask is saved.
       </p>
       {!imageUrls.length ? (
         <p className="muted" style={{ fontSize: 13 }}>

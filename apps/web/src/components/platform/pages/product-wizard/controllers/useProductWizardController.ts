@@ -334,22 +334,28 @@ export function useProductWizardController(mode: "create" | "edit", productId?: 
   const activeMaskIsShopifyFallback = imageView === "front" && frontMaskIsShopifyFallback;
   const singleCatalogColor = hasSingleCatalogColor(product);
   const maskCanTintByView = useMemo(
-    () => ({
-      front: Boolean(!singleCatalogColor && maskByView.front && (maskTintableByView.front ?? urlLooksLikePng(maskByView.front))),
-      back: Boolean(!singleCatalogColor && maskByView.back && (maskTintableByView.back ?? urlLooksLikePng(maskByView.back))),
-      left: Boolean(!singleCatalogColor && maskByView.left && (maskTintableByView.left ?? urlLooksLikePng(maskByView.left))),
-      right: Boolean(!singleCatalogColor && maskByView.right && (maskTintableByView.right ?? urlLooksLikePng(maskByView.right))),
-    }),
+    () => {
+      const canTint = (view: ProductImageView) => {
+        const url = maskByView[view];
+        return Boolean(
+          !singleCatalogColor &&
+          url &&
+          !marketingImageUrls.includes(resolveMediaUrl(url)) &&
+          (maskTintableByView[view] ?? urlLooksLikePng(url)),
+        );
+      };
+      return {
+        front: canTint("front"),
+        back: canTint("back"),
+        left: canTint("left"),
+        right: canTint("right"),
+      };
+    },
     [
       singleCatalogColor,
-      maskByView.front,
-      maskByView.back,
-      maskByView.left,
-      maskByView.right,
-      maskTintableByView.front,
-      maskTintableByView.back,
-      maskTintableByView.left,
-      maskTintableByView.right,
+      marketingImageUrls,
+      maskByView,
+      maskTintableByView,
     ],
   );
   const activeMaskCanTint = Boolean(activeMaskUrl && !activeMaskIsShopifyFallback && maskCanTintByView[imageView]);
@@ -478,6 +484,21 @@ export function useProductWizardController(mode: "create" | "edit", productId?: 
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function selectActiveMask(url: string) {
+    if (!id || busy || !marketingImageUrls.includes(url)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await setProductRoleImageByUrl(id, VIEW_ROLES[imageView].mask, url);
+      setMaskTintableByView((current) => ({ ...current, [imageView]: false }));
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to select Shopify image");
     } finally {
       setBusy(false);
     }
@@ -648,6 +669,7 @@ export function useProductWizardController(mode: "create" | "edit", productId?: 
     onToggleVariantEnabled: toggleVariantEnabled,
     onSetMarketingIndex: setMarketingIndex,
     onUploadActiveMask: uploadActiveMask,
+    onSelectActiveMask: selectActiveMask,
     onUploadActiveBase: uploadActiveBase,
     onSaveAreas: saveAreas,
     onContinueFromVariants: continueFromVariants,
