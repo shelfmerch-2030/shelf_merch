@@ -125,10 +125,10 @@ afterEach(() => {
 
 describe('Wallet top-up short flow', () => {
   it('publishes a new wallet document URI and keeps the previous URI readable', () => {
-    expect(CHAT_UPLOADS.document.uri).toBe('ui://shelfmerch/upload-wallet-document-v22.html');
-    expect(CHAT_UPLOADS.document.legacyUris).toContain('ui://shelfmerch/upload-wallet-document-v21.html');
+    expect(CHAT_UPLOADS.document.uri).toBe('ui://shelfmerch/upload-wallet-document-v23.html');
+    expect(CHAT_UPLOADS.document.legacyUris).toContain('ui://shelfmerch/upload-wallet-document-v22.html');
     const current = readChatUploadApp(CHAT_UPLOADS.document).contents[0].text;
-    const legacy = readChatUploadApp({ ...CHAT_UPLOADS.document, uri: 'ui://shelfmerch/upload-wallet-document-v21.html' }).contents[0].text;
+    const legacy = readChatUploadApp({ ...CHAT_UPLOADS.document, uri: 'ui://shelfmerch/upload-wallet-document-v22.html' }).contents[0].text;
     expect(current).toContain('Confirm top-up request');
     expect(legacy).toBe(current);
   });
