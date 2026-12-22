@@ -17,12 +17,13 @@ describe("consent banner", () => {
     const user = userEvent.setup();
     const previousOverflow = document.body.style.overflow;
     const { container } = render(<ConsentBanner />);
-    const dialog = screen.getByRole("dialog", { name: "Your privacy choices" });
+    const dialog = screen.getByRole("dialog", { name: "Your Privacy Choices" });
     expect(document.activeElement).toBe(dialog);
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(container.inert).toBe(true);
     expect(document.body.style.overflow).toBe("hidden");
-    screen.getByRole("link", { name: "Privacy policy" }).focus();
+    expect(screen.getByRole("link", { name: "Privacy Policy" }).getAttribute("href")).toBe("/privacy#cookie-preferences");
+    screen.getByRole("button", { name: "Cookie Settings" }).focus();
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close cookie preferences" }));
     await user.keyboard("{Escape}");
@@ -36,10 +37,9 @@ describe("consent banner", () => {
     const user = userEvent.setup();
     render(<ConsentBanner />);
 
-    expect(screen.getByRole("dialog", { name: "Your privacy choices" })).toBeTruthy();
-    expect(screen.getByText(/hashes recognizable form details/)).toBeTruthy();
-    expect(screen.getByText(/does not provide a supported way to turn that hashing off/)).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Reject optional" }));
+    expect(screen.getByRole("dialog", { name: "Your Privacy Choices" })).toBeTruthy();
+    expect(screen.getByText(/With your permission/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Reject All" }));
     expect(JSON.parse(localStorage.getItem(CONSENT_STORAGE_KEY) ?? "")).toMatchObject({
       analytics: false,
       advertising: false,
@@ -50,7 +50,8 @@ describe("consent banner", () => {
   it("saves an analytics-only preference from manage preferences", async () => {
     const user = userEvent.setup();
     render(<ConsentBanner />);
-    await user.click(screen.getByRole("button", { name: "Manage preferences" }));
+    await user.click(screen.getByRole("button", { name: "Cookie Settings" }));
+    expect(screen.getByText(/does not provide a supported way to turn that hashing off/)).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: /hashes recognizable form details/ })).toBeTruthy();
     await user.click(screen.getByRole("checkbox", { name: /Analytics/ }));
     await user.click(screen.getByRole("button", { name: "Save preferences" }));

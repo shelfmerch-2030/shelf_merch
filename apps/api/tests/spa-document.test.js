@@ -4,6 +4,15 @@ import { applySpaSeo, resolveSpaSeo } from '../src/modules/seo/resolvePublicSeo.
 import { loadPublicSeoCatalog, renderSpaDocument, spaDocumentHeaders, documentKind, publicRedirectTarget } from '../src/modules/seo/spaDocument.js';
 
 const catalog = loadPublicSeoCatalog();
+
+it('serves direct lookbook links as a public page', () => {
+  for (const path of ['/swag-catalogs', '/swag-catalogs/']) {
+    expect(resolveSpaSeo(catalog, path)).toMatchObject({
+      mode: 'public',
+      canonical: 'https://shelfmerch.io/swag-catalogs',
+    });
+  }
+});
 const shell = readFileSync(new URL('../../web/index.html', import.meta.url), 'utf8');
 
 describe('SPA document SEO', () => {

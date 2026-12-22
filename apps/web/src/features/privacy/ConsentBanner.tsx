@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Cookie, X } from "lucide-react";
+import { X } from "lucide-react";
 import { readConsentChoice, subscribeConsentChoice } from "@/lib/consentChoice";
 import { useConsentDraft } from "./useConsentDraft";
 import "./measurement-consent.css";
@@ -85,6 +85,12 @@ export function ConsentBanner() {
     return () => window.removeEventListener("shelfmerch:open-consent", open);
   }, []);
 
+  useEffect(() => {
+    if (visible && managing) {
+      panelRef.current?.querySelector("fieldset")?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [visible, managing]);
+
   if (!visible) return null;
 
   function closeAfterChoice(save: () => void) {
@@ -117,26 +123,22 @@ export function ConsentBanner() {
         </button>
         <div className="consent-banner__inner">
           <div className="consent-banner__copy">
-            <span className="consent-banner__icon" aria-hidden="true">
-              <Cookie size={26} strokeWidth={1.6} />
-            </span>
-            <h2 id="consent-banner-title">Your privacy choices</h2>
+            <h2 id="consent-banner-title">Your Privacy Choices</h2>
             <p id="consent-banner-copy">
-              We use essential cookies to keep Shelfmerch working. With your permission, we also use
-              cookies for analytics and advertising. If you allow advertising and Shelf Merch
-              enables the OpenAI pixel, OpenAI automatic advanced matching hashes recognizable form
-              details in your browser, such as a name, email address, or phone number. OpenAI does
-              not provide a supported way to turn that hashing off. The events Shelf Merch sends
-              contain only an event name and an event id.
+              ShelfMerch uses essential cookies to keep this website working. With your permission,
+              we also use cookies to improve your experience, measure site performance and analyze
+              traffic. We may share information about how you use our site with our social media,
+              advertising and analytics partners based on your choices.{" "}
+              <a href="/privacy#cookie-preferences">Privacy Policy</a>
             </p>
           </div>
           <div className="consent-banner__controls">
             <div className="consent-banner__actions">
               <button type="button" onClick={() => closeAfterChoice(acceptAll)}>
-                Accept all
+                Accept Cookies
               </button>
               <button type="button" onClick={() => closeAfterChoice(rejectOptional)}>
-                Reject optional
+                Reject All
               </button>
             </div>
             <div className="consent-banner__links">
@@ -145,9 +147,8 @@ export function ConsentBanner() {
                 onClick={() => setManaging((open) => !open)}
                 aria-expanded={managing}
               >
-                Manage preferences
+                Cookie Settings
               </button>
-              <a href="/privacy#cookie-preferences">Privacy policy</a>
             </div>
           </div>
           {managing ? (
@@ -174,14 +175,19 @@ export function ConsentBanner() {
                     setDraft((current) => ({ ...current, advertising: event.target.checked }))
                   }
                 />
-                Advertising. Meta, and OpenAI if enabled. OpenAI hashes recognizable form details
-                and that hashing cannot be switched off.
+                Advertising with Meta and, if enabled, OpenAI. The OpenAI pixel hashes recognizable
+                form details like names, emails and phone numbers in your browser. OpenAI does not
+                provide a supported way to turn that hashing off.
               </label>
               <button type="button" onClick={() => closeAfterChoice(saveDraft)}>
                 Save preferences
               </button>
             </fieldset>
           ) : null}
+          <div className="consent-banner__brand">
+            Powered by{" "}
+            <img src="/images/logo/shelfmerch-wordmark.png" alt="ShelfMerch" width="86" />
+          </div>
         </div>
       </div>
     </div>,

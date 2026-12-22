@@ -18,6 +18,17 @@ afterAll(disconnectTestDb);
 const auth = (token) => ({ Authorization: `Bearer ${token}` });
 
 describe('demo leads', () => {
+  it('returns a private PDF only after a valid catalog enquiry', async () => {
+    const path = '/api/v1/demo-leads/catalog/';
+    const lead = { fullName: 'Test Reader', companyName: 'Example', workEmail: 'test@example.com', mobileNumber: '9876543210' };
+    await request(app).post(path + 'team').send({}).expect(400);
+    await request(app).post(path + 'unknown').send(lead).expect(400);
+    expect(await DemoLead.countDocuments()).toBe(0);
+    const result = await request(app).post(path + 'team').send(lead).expect(200);
+    expect(result.headers['content-disposition']).toContain('ShelfMerch-team.pdf');
+    expect(result.body.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(await DemoLead.countDocuments({ source: 'catalog:team' })).toBe(1);
+  });
   it('stores an interested client lead without authentication', async () => {
     const payload = {
       fullName: 'Asha Sharma',

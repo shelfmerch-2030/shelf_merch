@@ -65,6 +65,29 @@ async function fillRequiredFields() {
   return user;
 }
 
+it("downloads the selected guide only after the catalog lead succeeds", async () => {
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const url = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:guide");
+  try {
+    render(<MemoryRouter><RequestDemoForm catalogId="team" submitLabel="Download PDF" /></MemoryRouter>);
+    publicFetch.mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(new Blob(["%PDF-"], { type: "application/pdf" }));
+    const user = await fillRequiredFields();
+    const button = screen.getByRole("button", { name: "Download PDF" });
+    await user.click(button);
+    await screen.findByRole("alert");
+    expect(click).not.toHaveBeenCalled();
+    await user.click(button);
+    const retry = await screen.findByRole("link", { name: "Download again" });
+    expect(retry.getAttribute("download")).toBe("ShelfMerch-team.pdf");
+    expect(publicFetch).toHaveBeenCalledWith("/demo-leads/catalog/team", expect.objectContaining({ responseType: "blob" }));
+    expect(click).toHaveBeenCalledTimes(1);
+  } finally {
+    click.mockRestore();
+    url.mockRestore();
+  }
+});
+
 describe("RequestDemoForm OpenAI lead measurement", () => {
   it("tracks lead_created only after the demo request is saved", async () => {
     publicFetch.mockResolvedValue(savedLead("lead-1"));

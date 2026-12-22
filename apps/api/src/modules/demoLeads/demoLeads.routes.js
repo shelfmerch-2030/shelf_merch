@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/auth.middleware.js';
 import { platformArea } from '../../middleware/platformAccess.middleware.js';
@@ -86,6 +87,28 @@ async function sendConfirmationOnce(lead) {
 
   return result;
 }
+
+router.post(
+  '/catalog/:catalogId',
+  validate({
+    body: createDemoLeadSchema.extend({
+      mobileNumber: createDemoLeadSchema.shape.mobileNumber.refine(
+        value => value.replace(/\D/g, '').length >= 7, 'Enter a valid mobile number',
+      ),
+    }),
+    params: z.object({
+      catalogId: z.enum(['team', 'winter-lounge', 'welcome-aboard', 'sustainable-cover',
+        'event', 'small', 'conference', 'packs', 'legal', 'print', 'summer']),
+    }),
+  }),
+  asyncHandler(async (req, res) => {
+    const { catalogId } = req.params;
+    const pdf = await readFile(new URL(`./lookbooks/${catalogId}.pdf`, import.meta.url));
+    await DemoLead.create({ ...req.body, source: `catalog:${catalogId}` });
+    res.set('Cache-Control', 'private, no-store')
+      .attachment(`ShelfMerch-${catalogId}.pdf`).send(pdf);
+  }),
+);
 
 router.post(
   '/',
