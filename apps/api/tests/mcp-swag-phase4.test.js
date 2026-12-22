@@ -11,7 +11,7 @@ import { McpWriteConfirmation } from '../src/modules/mcp/mcpWriteConfirmation.mo
 import { uploadResourceDomains } from '../src/modules/mcp/chatFileUploadApp.js';
 import { registerSwagConversationTools } from '../src/modules/mcp/swagConversationTools.js';
 import {
-  PREVIOUS_SWAG_PUBLISH_REVIEW_URI, SWAG_PUBLISHED_URI, SWAG_PUBLISH_CONFIRM_URI,
+  PREVIOUS_SWAG_PUBLISH_REVIEW_URI, PREVIOUS_SWAG_PUBLISHED_URI, SWAG_PUBLISHED_LEGACY_URIS, SWAG_PUBLISHED_URI, SWAG_PUBLISH_CONFIRM_URI,
   SWAG_PUBLISH_REVIEW_URI, SWAG_STORE_URI,
 } from '../src/modules/mcp/swagPhase4App.js';
 import { executeCollectionPublish, prepareCollectionPublish } from '../src/modules/mcp/shopsCollectionWrite.js';
@@ -177,7 +177,38 @@ describe('conversational swag Phase 4 store selection, review, publish, and resu
     expect(tools.get(PUBLISH_REVIEW).spec._meta.ui.resourceUri).toBe(SWAG_PUBLISH_REVIEW_URI);
     expect(tools.get(PUBLISH_CONFIRM).spec._meta.ui.resourceUri).toBe(SWAG_PUBLISH_CONFIRM_URI);
     expect(tools.get(PUBLISHED).spec._meta.ui.resourceUri).toBe(SWAG_PUBLISHED_URI);
+    expect(SWAG_PUBLISHED_URI).toBe('ui://shelfmerch/swag-published-v4.html');
+    expect(resources.has(PREVIOUS_SWAG_PUBLISHED_URI)).toBe(true);
+    expect(SWAG_PUBLISHED_LEGACY_URIS.every(uri => resources.has(uri))).toBe(true);
     expect(tools.has(RESUME)).toBe(true);
+  });
+
+  it('renders the published receipt as a ChatGPT success card and keeps legacy published URIs readable', async () => {
+    const html = (await resources.get(SWAG_PUBLISHED_URI).read()).contents[0].text;
+    expect(html).toContain('card-heading');
+    expect(html).toContain('published-card');
+    expect(html).toContain('html,body{height:auto;min-height:0}');
+    expect(html).toContain('Published successfully');
+    expect((await resources.get(PREVIOUS_SWAG_PUBLISHED_URI).read()).contents[0].text).toContain('published-card');
+    expect((await resources.get(SWAG_PUBLISHED_LEGACY_URIS[0]).read()).contents[0].text).toContain('Collection published');
+
+    const { reviewed, collectionId } = await reviewedDraft('Receipt Design Collection');
+    const storeCard = (await tool(STORE, nextArgs(reviewed)))._meta.swag;
+    const selected = await action(storeCard, 'selectStore', { collectionId, shopId: String(shop._id) });
+    const prepared = await action(selected, 'reviewPublish', { collectionId, shopId: String(shop._id) });
+    const confirmed = await action(prepared, 'confirmPublish', {
+      collectionId, shopId: String(shop._id), manifestHash: prepared.state.publishReview.manifestHash,
+    });
+    const openedPublished = await tool(PUBLISHED, nextArgs(confirmed));
+    const { win } = await mountReview(SWAG_PUBLISHED_URI, openedPublished);
+    await waitFor(() => win.document.getElementById('subtitle')?.textContent === 'Published successfully');
+    expect(win.document.getElementById('title').textContent).toBe('Collection published');
+    expect(win.document.getElementById('heading').classList.contains('is-success')).toBe(true);
+    expect(win.document.getElementById('details').textContent).toContain('Receipt Design Collection');
+    expect(win.document.getElementById('details').textContent).toContain('Christmas Store');
+    expect(win.document.querySelector('#details .sm-status')?.textContent).toBe('Published');
+    expect(win.document.querySelector('#details a')?.href).toMatch(/^https?:\/\//);
+    expect(win.document.getElementById('primary').hidden).toBe(true);
   });
 
   it('completes mockup review -> store -> final review -> explicit confirm -> verified published receipt', async () => {

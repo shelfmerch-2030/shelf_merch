@@ -13,7 +13,7 @@ import {
 } from './swagPhase3App.js';
 import {
   PREVIOUS_SWAG_PUBLISH_CONFIRM_URI, PREVIOUS_SWAG_PUBLISH_REVIEW_URI, PREVIOUS_SWAG_PUBLISHED_URI,
-  PREVIOUS_SWAG_STORE_URI, readSwagPhase4App, SWAG_PUBLISHED_URI,
+  PREVIOUS_SWAG_STORE_URI, readSwagPhase4App, SWAG_PUBLISHED_LEGACY_URIS, SWAG_PUBLISHED_URI,
   SWAG_PUBLISH_CONFIRM_URI, SWAG_PUBLISH_REVIEW_URI, SWAG_STORE_URI,
 } from './swagPhase4App.js';
 import { uploadAppResourceMeta } from './chatFileUploadApp.js';
@@ -152,7 +152,7 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
     { tool: 'collections_open_swag_publish_confirm', uri: SWAG_PUBLISH_CONFIRM_URI, previousUri: PREVIOUS_SWAG_PUBLISH_CONFIRM_URI, title: 'Confirm collection publication', inputSchema: recoverableOpenSchema,
       description: 'Recover the publish card for explicit Confirm & Publish. Opening this card never publishes. ' + recoveryGuidance,
       open: (ctx, args) => openRecoverableSwagCard(ctx, args, 'publish', 'publish card'), read: readSwagPhase4App, scopes: scope },
-    { tool: 'collections_open_swag_published', uri: SWAG_PUBLISHED_URI, previousUri: PREVIOUS_SWAG_PUBLISHED_URI, title: 'Published collection summary', inputSchema: recoverableOpenSchema,
+    { tool: 'collections_open_swag_published', uri: SWAG_PUBLISHED_URI, previousUri: PREVIOUS_SWAG_PUBLISHED_URI, previousUris: SWAG_PUBLISHED_LEGACY_URIS, title: 'Published collection summary', inputSchema: recoverableOpenSchema,
       description: 'Open the verified published collection card after publication completed and swagCollection.step is published. ' + recoveryGuidance,
       open: (ctx, args) => openRecoverableSwagCard(ctx, args, 'published', 'published summary card'), read: readSwagPhase4App, scopes: scope },
   ]) {

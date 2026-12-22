@@ -8,8 +8,10 @@ export const SWAG_PUBLISH_REVIEW_URI = 'ui://shelfmerch/swag-publish-review-v4.h
 export const PREVIOUS_SWAG_PUBLISH_REVIEW_URI = 'ui://shelfmerch/swag-publish-review-v3.html';
 export const SWAG_PUBLISH_CONFIRM_URI = 'ui://shelfmerch/swag-publish-confirm-v3.html';
 export const PREVIOUS_SWAG_PUBLISH_CONFIRM_URI = 'ui://shelfmerch/swag-publish-confirm-v2.html';
-export const SWAG_PUBLISHED_URI = 'ui://shelfmerch/swag-published-v3.html';
-export const PREVIOUS_SWAG_PUBLISHED_URI = 'ui://shelfmerch/swag-published-v2.html';
+export const SWAG_PUBLISHED_URI = 'ui://shelfmerch/swag-published-v4.html';
+export const PREVIOUS_SWAG_PUBLISHED_URI = 'ui://shelfmerch/swag-published-v3.html';
+export const SWAG_PUBLISHED_LEGACY_URIS = ['ui://shelfmerch/swag-published-v2.html'];
+const PUBLISHED_URIS = new Set([SWAG_PUBLISHED_URI, PREVIOUS_SWAG_PUBLISHED_URI, ...SWAG_PUBLISHED_LEGACY_URIS]);
 
 function startSwagPhase4Card(step) {
   const by = id => document.getElementById(id);
@@ -72,6 +74,7 @@ function startSwagPhase4Card(step) {
 
   function renderSummary(summary) {
     const box = by('summary');
+    if (!box) return;
     box.replaceChildren();
     const rows = Object.entries(summary || {});
     box.hidden = !rows.length;
@@ -238,6 +241,18 @@ function startSwagPhase4Card(step) {
     }
   }
 
+  function safeStoreUrl(raw) {
+    if (!raw) return '';
+    try {
+      const parsed = new URL(raw);
+      if (parsed.username || parsed.password) return '';
+      if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname))) {
+        return parsed.href;
+      }
+    } catch { /* Ignore an unusable store link. */ }
+    return '';
+  }
+
   function renderDetails() {
     const details = by('details');
     if (!details) return;
@@ -254,25 +269,40 @@ function startSwagPhase4Card(step) {
         ['Destination store', receipt.shopName || ''],
         ['Published products', String(receipt.publishedProductCount ?? 0)],
         ['Status', receipt.verified ? 'Published' : 'Verification needed']);
-      if (receipt.storeUrl && receipt.verified) rows.push(['Store link', receipt.storeUrl]);
+      const storeUrl = receipt.verified ? safeStoreUrl(receipt.storeUrl) : '';
+      if (storeUrl) rows.push(['Store link', storeUrl, 'link']);
     }
     details.hidden = !rows.length;
-    for (const [label, value] of rows) {
+    for (const [label, value, kind] of rows) {
       const term = document.createElement('dt');
       const desc = document.createElement('dd');
       term.textContent = label;
-      desc.textContent = value;
+      if (kind === 'link') {
+        const link = document.createElement('a');
+        link.href = value;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = value;
+        desc.append(link);
+      } else if (step === 'published' && label === 'Status') {
+        const badge = document.createElement('span');
+        badge.className = 'sm-status';
+        badge.dataset.tone = value === 'Published' ? 'approved' : 'pending';
+        badge.textContent = value;
+        desc.append(badge);
+      } else {
+        desc.textContent = value;
+      }
       details.append(term, desc);
     }
   }
 
   function reportWidgetHeight() {
     const collapsed = document.body.classList.contains('is-step-complete') && !status.textContent;
-    const measured = Math.ceil(Math.max(
-      document.body.getBoundingClientRect().height,
-      document.body.scrollHeight || 0,
-      document.documentElement.scrollHeight || 0,
-    ));
+    const card = document.querySelector('main.sm-card');
+    const measured = Math.ceil(collapsed
+      ? Math.min(document.body.getBoundingClientRect().height || 0, 1)
+      : Math.max(card?.getBoundingClientRect().height || 0, card?.scrollHeight || 0));
     const height = collapsed ? Math.min(measured || 0, 1) : measured;
     window.openai?.notifyIntrinsicHeight?.(height);
     notify('ui/notifications/size-changed', { height, width: document.documentElement.clientWidth });
@@ -281,7 +311,8 @@ function startSwagPhase4Card(step) {
   function showFlowCompletion() {
     const panel = by('panel');
     if (panel) panel.hidden = true;
-    by('summary').hidden = true;
+    const summary = by('summary');
+    if (summary) summary.hidden = true;
     document.body.classList.add('is-step-complete');
     reportWidgetHeight();
   }
@@ -296,7 +327,8 @@ function startSwagPhase4Card(step) {
     document.body.classList.remove('is-step-complete');
     const panel = by('panel');
     if (panel) panel.hidden = true;
-    by('summary').hidden = true;
+    const summary = by('summary');
+    if (summary) summary.hidden = true;
     status.textContent = message;
     retry.hidden = false;
     reportWidgetHeight();
@@ -396,9 +428,23 @@ function startSwagPhase4Card(step) {
     } else if (step === 'publish') {
       by('title').textContent = 'Publish collection';
     } else if (step === 'published') {
-      by('title').textContent = receipt?.verified ? 'Collection published' : 'Publication verification needed';
+      const verified = Boolean(receipt?.verified);
+      by('title').textContent = verified ? 'Collection published' : 'Publication verification needed';
+      by('heading')?.classList.toggle('is-success', verified);
+      const icon = by('heading-icon');
+      if (icon) {
+        icon.innerHTML = verified
+          ? '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>'
+          : '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg>';
+      }
+      const subtitle = by('subtitle');
+      if (subtitle) {
+        subtitle.textContent = verified ? 'Published successfully' : 'Verify this publication before treating the collection as live.';
+        subtitle.classList.toggle('positive', verified);
+      }
     }
-    by('collection').textContent = state.state?.name ? `Collection: ${state.state.name}` : '';
+    const collection = by('collection');
+    if (collection) collection.textContent = state.state?.name ? `Collection: ${state.state.name}` : '';
     renderStores();
     renderProducts();
     renderDetails();
@@ -520,14 +566,19 @@ export function swagPhase4AppHtml(step) {
     publish: 'Publish collection',
     published: 'Collection published',
   };
-  const body = step === 'publish'
-    ? '<div id="stores" class="stores"></div><dl id="details" class="sm-rows sm-section" hidden></dl><div id="products"></div>'
-    : '<dl id="details" class="sm-rows sm-section" hidden></dl>';
-  const actions = step === 'publish'
-    ? '<button id="primary" class="sm-primary" type="button" disabled>Confirm &amp; Publish</button>'
-    : '<button id="primary" class="sm-primary" type="button" disabled>Verify publication</button>';
+  const published = step === 'published';
+  const body = published
+    ? '<dl id="details" class="sm-rows" hidden></dl>'
+    : '<div id="stores" class="stores"></div><dl id="details" class="sm-rows sm-section" hidden></dl><div id="products"></div>';
+  const actions = published
+    ? '<button id="primary" class="sm-primary" type="button" disabled>Verify publication</button>'
+    : '<button id="primary" class="sm-primary" type="button" disabled>Confirm &amp; Publish</button>';
+  const heading = published
+    ? `<header id="heading" class="card-heading"><span id="heading-icon" class="heading-icon" aria-hidden="true"></span><div class="heading-copy"><h1 id="title" class="sm-title">${titles.published}</h1><p id="subtitle" class="heading-sub"></p></div></header>`
+    : `<h1 id="title" class="sm-title">${titles.publish}</h1><p id="collection" class="sm-muted"></p>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${mcpCardStyles}
+html,body{height:auto;min-height:0}
 body.sm-widget.is-step-complete{padding:0;margin:0;min-height:0;height:auto}
 body.sm-widget.is-step-complete .sm-card{display:none}
 .sm-card{display:grid;gap:14px} [hidden]{display:none!important} p{margin:0}
@@ -544,18 +595,28 @@ body.sm-widget.is-step-complete .sm-card{display:none}
 .retry-preview{justify-self:start;border:1px solid var(--sm-border);background:var(--sm-field);color:var(--sm-text);border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}
 .actions{display:flex;gap:8px;flex-wrap:wrap} #secondary,#retry{border:1px solid var(--sm-border);background:var(--sm-field);color:var(--sm-text);border-radius:999px;padding:6px 14px;cursor:pointer}
 #status:empty{display:none}
-</style></head><body class="sm-widget"><main class="sm-card">
-<h1 id="title" class="sm-title">${titles[step]}</h1>
-<p id="collection" class="sm-muted"></p>
+.card-heading{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:center;margin:0}
+.card-heading .heading-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--sm-field);border:1px solid var(--sm-border);color:var(--sm-text)}
+.card-heading.is-success .heading-icon{border-radius:999px;border:0;background:#16c656;color:#0b0b0b}
+.card-heading svg{display:block;width:20px;height:20px}
+.card-heading .heading-copy{min-width:0}
+.card-heading .sm-title{font-size:17px;font-weight:700;letter-spacing:-.015em}
+.card-heading .heading-sub{margin:2px 0 0;font-size:13.5px;line-height:1.4;color:var(--sm-muted)}
+.heading-sub.positive{color:var(--sm-success);font-weight:650}
+.published-card #details{border-block-start:1px solid var(--sm-border);padding-block-start:14px}
+.published-card #details a{color:var(--sm-text);text-underline-offset:3px;overflow-wrap:anywhere}
+.published-card .sm-status[data-tone="pending"]{color:light-dark(#794500,#ffda8b);background:light-dark(#fff0cf,#493414)}
+</style></head><body class="sm-widget"><main class="sm-card${published ? ' published-card' : ''}">
+${heading}
 <div id="panel" hidden>${body}${actions}</div>
-<dl id="summary" class="sm-rows sm-section" hidden></dl>
+${published ? '' : '<dl id="summary" class="sm-rows sm-section" hidden></dl>'}
 <p id="status" class="sm-muted" role="status"></p>
 <button id="retry" type="button" hidden>Open next step</button>
 </main><script>${mcpCardTypographyScript}(${startSwagPhase4Card.toString()})(${JSON.stringify(step)});</script></body></html>`;
 }
 
 export function readSwagPhase4App(uri = SWAG_STORE_URI) {
-  const step = [SWAG_PUBLISHED_URI, PREVIOUS_SWAG_PUBLISHED_URI].includes(uri) ? 'published' : 'publish';
+  const step = PUBLISHED_URIS.has(uri) ? 'published' : 'publish';
   return {
     contents: [{
       uri,
