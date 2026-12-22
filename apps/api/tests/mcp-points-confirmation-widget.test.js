@@ -187,7 +187,8 @@ it('returns to rewards after an expired confirmation without a tool failure', as
     expect(by('review-back').hidden).toBe(false);
     by('review-back').click();
     await vi.waitFor(() => expect(callTool.mock.calls.map(([, args]) => args.action)).toContain('backToRewards'));
-    await vi.waitFor(() => expect(by('card-complete').hidden).toBe(false));
+    await vi.waitFor(() => expect(window.document.body.classList.contains('is-step-complete')).toBe(true));
+    expect(by('card-complete').hidden).toBe(true);
     expect(by('status').textContent).not.toMatch(/already in progress|INVALID_ARGUMENT|RuntimeException/);
   } finally {
     await window.happyDOM.abort();

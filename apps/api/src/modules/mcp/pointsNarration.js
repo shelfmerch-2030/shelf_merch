@@ -27,22 +27,30 @@ function rewardLabel(currency) {
   return currency === 'points' ? 'points' : 'credits';
 }
 
-function currentCardReply(step, { completed, currency } = {}) {
+const methodReplies = {
+  existing: 'Choose who should receive this campaign.',
+  spreadsheet: 'Upload an Excel or CSV file with your employee list, then review it here.',
+  manual: 'Add employees manually, then review them before continuing.',
+  hrms: 'Connect or sync your HRMS, then select the employees for this campaign.',
+};
+
+function currentCardReply(step, { completed, currency, campaignName } = {}) {
   switch (step) {
     case 'setup':
       return 'Choose your swag store and give your campaign a name to get started.';
     case 'setupComplete':
-      return 'Your campaign setup is saved.';
+      return campaignName ? `Campaign ${campaignName} is saved.` : 'Your campaign setup is saved.';
     case 'methods':
-      return 'You can select employees from your directory, upload Excel, add them manually, or connect HRMS.';
+      return completed?.action === 'setup_saved'
+        ? `${campaignName ? `Campaign ${campaignName} is saved.` : 'Campaign setup is saved.'} Choose how to add recipients: from your directory, Excel, manual entry, or HRMS.`
+        : 'You can select employees from your directory, upload Excel, add them manually, or connect HRMS.';
     case 'existing':
-      return 'Select the employees who should receive this campaign.';
     case 'spreadsheet':
-      return 'Upload an Excel or CSV file with your employee list, then review it here.';
     case 'manual':
-      return 'Add employees manually, then review them before continuing.';
     case 'hrms':
-      return 'Connect or sync your HRMS, then select the employees for this campaign.';
+      return completed?.action === 'method_selected'
+        ? `${completed.method === 'existing' ? 'Existing employees' : completed.method === 'spreadsheet' ? 'Excel / CSV' : completed.method === 'manual' ? 'Manual entry' : 'HRMS'} is the selected method. ${methodReplies[step]}`
+        : step === 'existing' ? 'Select the employees who should receive this campaign.' : methodReplies[step];
     case 'recipientReview': {
       const count = completed?.recipientCount;
       return Number.isInteger(count)
@@ -57,7 +65,9 @@ function currentCardReply(step, { completed, currency } = {}) {
         : `Set the ${unit} you'd like to send each person.`;
     }
     case 'campaignReview':
-      return 'Everything is ready. Review the allocation and confirm when you\'re satisfied.';
+      return completed?.action === 'rewards_prepared'
+        ? `${completed.rewardPerRecipient} ${completed.rewardUnit === 'points' ? 'points' : 'INR Credits'} per recipient are set. Review the allocation and confirm when you're satisfied.`
+        : 'Everything is ready. Review the allocation and confirm when you\'re satisfied.';
     case 'success': {
       const count = completed?.recipientCount;
       return Number.isInteger(count)
@@ -128,7 +138,7 @@ export function pointsNarration(step, {
   return pointsNarrationSchema.parse({
     step,
     nextAction: nextActions[step],
-    reply: currentCardReply(step, { completed, currency: rewardCurrency }),
+    reply: currentCardReply(step, { completed, currency: rewardCurrency, campaignName: values.get('Campaign') }),
     ...(completed && { completed }),
   });
 }
