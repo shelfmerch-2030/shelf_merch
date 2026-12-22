@@ -25,23 +25,23 @@ import { activePointsCard, advancePointsCard, claimPointsCard, newPointsConversa
 import { pointsNarration } from './pointsNarration.js';
 import { assertUniquePointsCampaignName } from './pointsSetupErrors.js';
 
-export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v25.html';
-export const POINTS_RECIPIENTS_URI = 'ui://shelfmerch/points-recipients-v10.html';
+export const POINTS_SETUP_URI = 'ui://shelfmerch/points-setup-v26.html';
+export const POINTS_RECIPIENTS_URI = 'ui://shelfmerch/points-recipients-v11.html';
 export const POINTS_RECIPIENTS_LEGACY_URIS = [
   'ui://shelfmerch/points-recipients-v1.html', 'ui://shelfmerch/points-recipients-v2.html',
   'ui://shelfmerch/points-recipients-v3.html', 'ui://shelfmerch/points-recipients-v4.html',
   'ui://shelfmerch/points-recipients-v5.html', 'ui://shelfmerch/points-recipients-v6.html',
   'ui://shelfmerch/points-recipients-v7.html', 'ui://shelfmerch/points-recipients-v8.html',
-  'ui://shelfmerch/points-recipients-v9.html',
+  'ui://shelfmerch/points-recipients-v9.html', 'ui://shelfmerch/points-recipients-v10.html',
 ];
-export const POINTS_STEP_URI = 'ui://shelfmerch/points-step-v12.html';
+export const POINTS_STEP_URI = 'ui://shelfmerch/points-step-v13.html';
 export const POINTS_STEP_LEGACY_URIS = [
   'ui://shelfmerch/points-step-v1.html', 'ui://shelfmerch/points-step-v2.html',
   'ui://shelfmerch/points-step-v3.html', 'ui://shelfmerch/points-step-v4.html',
   'ui://shelfmerch/points-step-v5.html', 'ui://shelfmerch/points-step-v6.html',
   'ui://shelfmerch/points-step-v7.html', 'ui://shelfmerch/points-step-v8.html',
   'ui://shelfmerch/points-step-v9.html', 'ui://shelfmerch/points-step-v10.html',
-  'ui://shelfmerch/points-step-v11.html',
+  'ui://shelfmerch/points-step-v11.html', 'ui://shelfmerch/points-step-v12.html',
 ];
 export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v1.html',
@@ -68,6 +68,7 @@ export const POINTS_SETUP_LEGACY_URIS = [
   'ui://shelfmerch/points-setup-v22.html',
   'ui://shelfmerch/points-setup-v23.html',
   'ui://shelfmerch/points-setup-v24.html',
+  'ui://shelfmerch/points-setup-v25.html',
 ];
 export const POINTS_SETUP_SCOPE = ['campaigns:draft', 'employees:read'];
 export const POINTS_SEND_SCOPE = ['wallets:allocate', 'campaigns:send'];

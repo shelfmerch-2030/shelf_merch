@@ -34,15 +34,22 @@ const methodReplies = {
   hrms: 'Connect or sync your HRMS, then select the employees for this campaign.',
 };
 
-function currentCardReply(step, { completed, currency, campaignName } = {}) {
+function setupSavedReply(campaignName, storeName) {
+  if (storeName && campaignName) return `You selected ${storeName} and saved campaign ${campaignName}.`;
+  if (campaignName) return `Campaign ${campaignName} is saved.`;
+  if (storeName) return `You selected ${storeName}.`;
+  return 'Your campaign setup is saved.';
+}
+
+function currentCardReply(step, { completed, currency, campaignName, storeName } = {}) {
   switch (step) {
     case 'setup':
       return 'Choose your swag store and give your campaign a name to get started.';
     case 'setupComplete':
-      return campaignName ? `Campaign ${campaignName} is saved.` : 'Your campaign setup is saved.';
+      return setupSavedReply(campaignName, storeName);
     case 'methods':
       return completed?.action === 'setup_saved'
-        ? `${campaignName ? `Campaign ${campaignName} is saved.` : 'Campaign setup is saved.'} Choose how to add recipients: from your directory, Excel, manual entry, or HRMS.`
+        ? `${setupSavedReply(campaignName, storeName)} Choose how to add recipients: from your directory, Excel, manual entry, or HRMS.`
         : 'You can select employees from your directory, upload Excel, add them manually, or connect HRMS.';
     case 'existing':
     case 'spreadsheet':
@@ -82,9 +89,11 @@ function currentCardReply(step, { completed, currency, campaignName } = {}) {
 export const pointsNarrationSchema = z.object({
   step: z.enum(Object.keys(nextActions)),
   nextAction: z.enum(Object.values(nextActions)),
-  reply: z.string().min(1).max(280),
+  reply: z.string().min(1).max(400),
   completed: z.object({
     action: z.enum(['setup_saved', 'method_selected', 'recipients_selected', 'recipients_reviewed', 'rewards_prepared', 'send_completed']),
+    campaign: z.string().min(1).max(200).optional(),
+    store: z.string().min(1).max(200).optional(),
     method: z.enum(POINTS_METHODS).optional(),
     recipientCount: z.number().int().nonnegative().optional(),
     rewardPerRecipient: z.number().positive().optional(),
@@ -96,8 +105,11 @@ export const pointsNarrationSchema = z.object({
 
 export const pointsNarrationInstructions = [
   'The Send Points widget is already visible above your reply.',
-  'Respond in one or two short, friendly sentences that match the reply field for the currently displayed card.',
-  'Use only backend-confirmed values from this tool result. Prefer the reply field wording; paraphrase lightly if needed, but keep the same meaning and numbers.',
+  'Reply in the user\'s language with one or two short, natural sentences.',
+  'Acknowledge the confirmed completed choice from this tool result, then say the next step for the currently displayed card.',
+  'Use only backend-confirmed values from this tool result. Keep store names, campaign names, methods, counts, and reward amounts exact.',
+  'The reply field is confirmed guidance, not a script to copy. Paraphrase naturally while keeping the same facts.',
+  'If a later step is already showing, do not ask the user to choose a store or repeat an earlier instruction.',
   'Do not narrate a previous step unless the reply already includes that fact for the current card.',
   'Omit extra guidance when nextAction is none, except for the success reply.',
   'Say the campaign was sent only for a confirmed send_completed result, and do not infer notification delivery.',
@@ -117,7 +129,9 @@ export function pointsNarration(step, {
   if (step === 'success' && receipt?.outcome === 'completed') {
     completed = { action: 'send_completed', recipientCount: receipt.recipientCount };
   } else if (step === 'setupComplete' || (step === 'methods' && ((previous?.step === 'setup' && values.has('Campaign')) || legacySetupCompleted))) {
-    completed = { action: 'setup_saved' };
+    completed = { action: 'setup_saved',
+      ...(values.get('Campaign') && { campaign: values.get('Campaign') }),
+      ...(values.get('Store') && { store: values.get('Store') }) };
   } else if (POINTS_METHODS.includes(step) && previous?.step === 'methods' && values.has('Method')) {
     completed = { action: 'method_selected', method: step };
   } else if (step === 'recipientReview' && POINTS_METHODS.includes(previous?.step) && Number.isInteger(recipientCount)) {
@@ -138,7 +152,9 @@ export function pointsNarration(step, {
   return pointsNarrationSchema.parse({
     step,
     nextAction: nextActions[step],
-    reply: currentCardReply(step, { completed, currency: rewardCurrency, campaignName: values.get('Campaign') }),
+    reply: currentCardReply(step, {
+      completed, currency: rewardCurrency, campaignName: values.get('Campaign'), storeName: values.get('Store'),
+    }),
     ...(completed && { completed }),
   });
 }

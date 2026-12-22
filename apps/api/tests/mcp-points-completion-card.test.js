@@ -5,14 +5,21 @@ import { POINTS_STEP_URI } from '../src/modules/mcp/pointsSetup.js';
 
 function mount(setup) {
   const window = new Window({ url: 'https://widget.example.test' });
-  Object.defineProperty(window, 'parent', { value: { postMessage() {} } });
+  const heights = [];
+  const requestClose = vi.fn(async () => ({}));
+  const notifyIntrinsicHeight = vi.fn(height => heights.push(height));
+  Object.defineProperty(window, 'parent', { value: { postMessage(message) {
+    if (message.method === 'ui/notifications/size-changed') heights.push(message.params.height);
+  } } });
   window.openai = {
     toolResponseMetadata: { setup },
     callTool: async () => ({ structuredContent: {}, content: [] }),
+    notifyIntrinsicHeight,
+    requestClose,
   };
   window.document.write(readPointsSetupApp(POINTS_STEP_URI).contents[0].text);
   window.eval(window.document.querySelector('script').textContent);
-  return { window, by: id => window.document.getElementById(id) };
+  return { window, by: id => window.document.getElementById(id), heights, requestClose, notifyIntrinsicHeight };
 }
 
 function visibleSections(window) {
@@ -33,6 +40,8 @@ it.each([
     expect(visibleSections(view.window)).toEqual([]);
     expect(view.by('card-complete').hidden).toBe(true);
     expect(view.window.document.body.textContent).not.toMatch(/setup complete|method selected|selection complete|Rewards step complete|Campaign review complete/i);
+    await vi.waitFor(() => expect(view.heights.at(-1)).toBeLessThanOrEqual(8));
+    await vi.waitFor(() => expect(view.requestClose).toHaveBeenCalledOnce());
   } finally {
     await view.window.happyDOM.abort();
   }
