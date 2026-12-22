@@ -168,15 +168,19 @@ afterEach(() => {
 
 describe('Create Store short flow', () => {
   it('publishes a new store create URI and keeps previous URIs readable', () => {
-    expect(STORE_CREATE_URI).toBe('ui://shelfmerch/store-create-v3.html');
+    expect(STORE_CREATE_URI).toBe('ui://shelfmerch/store-create-v4.html');
     expect(STORE_CREATE_LEGACY_URIS).toEqual(expect.arrayContaining([
+      'ui://shelfmerch/store-create-v3.html',
       'ui://shelfmerch/store-create-v2.html',
       'ui://shelfmerch/store-create-v1.html',
     ]));
     const current = readStoreCreateApp(STORE_CREATE_URI).contents[0].text;
+    expect(readStoreCreateApp('ui://shelfmerch/store-create-v3.html').contents[0].text).toBe(current);
     expect(readStoreCreateApp('ui://shelfmerch/store-create-v2.html').contents[0].text).toBe(current);
     expect(readStoreCreateApp('ui://shelfmerch/store-create-v1.html').contents[0].text).toBe(current);
     expect(current).toContain('Confirm &amp; publish store');
+    expect(current).toContain('card-heading');
+    expect(current).toContain('Published successfully');
   });
 
   it('keeps name, currency, and logo choice on one setup card', async () => {
@@ -208,7 +212,13 @@ describe('Create Store short flow', () => {
     by('review-confirm').click();
     await waitFor(() => by('step-done').hidden === false);
     expect(by('step-done').hidden).toBe(false);
+    expect(by('title').textContent).toBe('Store published');
+    expect(by('subtitle').textContent).toBe('Published successfully');
+    expect(by('heading').classList.contains('is-success')).toBe(true);
     expect(by('done-rows').textContent).toContain('Acme Company Store');
+    expect(by('done-rows').querySelector('.sm-status')?.textContent).toBe('Live');
+    expect(by('done-rows').querySelector('a')?.href).toBe('https://app.shelfmerch.io/s/acme');
+    expect(by('status').textContent).toBe('');
     expect(win.document.body.classList.contains('is-step-complete')).toBe(false);
     await waitFor(() => hostCalls.some((call) => call.method === 'sendFollowUpMessage' || call.method === 'ui/message'));
     const followUp = hostCalls.find((call) => call.method === 'sendFollowUpMessage' || call.method === 'ui/message');
