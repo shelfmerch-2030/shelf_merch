@@ -1258,11 +1258,17 @@ export async function createRazorpayOrderApi(
   walletId: string,
   amount: number,
   purpose: "wallet_funding" | "campaign_spend" = "wallet_funding",
+  options?: { checkoutReturn?: "copilot" },
 ): Promise<RazorpayOrderResult> {
   return apiFetch("/payments/razorpay/order", {
     method: "POST",
     idempotencyKey: `rzp-order-${walletId}-${amount}-${purpose}-${Date.now()}`,
-    body: JSON.stringify({ walletId, amount, purpose }),
+    body: JSON.stringify({
+      walletId,
+      amount,
+      purpose,
+      ...(options?.checkoutReturn ? { checkoutReturn: options.checkoutReturn } : {}),
+    }),
   });
 }
 

@@ -6,6 +6,7 @@ export const createRazorpayOrderSchema = z.object({
   amount: z.number().positive(),
   /** wallet_funding = top-up (finance approval). campaign_spend = pay for send via UPI/card. */
   purpose: z.enum(['wallet_funding', 'campaign_spend']).optional().default('wallet_funding'),
+  checkoutReturn: z.enum(['copilot']).optional(),
 });
 
 export const verifyRazorpayPaymentSchema = z.object({

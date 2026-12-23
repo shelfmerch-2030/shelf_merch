@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
   ArrowDown,
   ArrowLeft,
@@ -60,6 +60,10 @@ import { browseSwagCatalog, type SwagCatalogQuery, type SwagPatch, type SwagStep
 import { CopilotHistory } from "./CopilotHistory";
 import { CopilotStoreCreateForm } from "./CopilotStoreCreateConfirm";
 import { useCopilotStatus } from "./useCopilotStatus";
+import {
+  completeReturnedCopilotOnlineTopup,
+  readRememberedCopilotOnlineTopup,
+} from "./copilotOnlineTopupReturn";
 import type { CopilotArtifact, CopilotAction } from "./api";
 import "./copilot.css";
 
@@ -70,6 +74,9 @@ type StreamingConversation = { messages: UiMessage[]; controller: AbortControlle
 export function CopilotPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const paymentReturned = searchParams.get("payment") === "received";
+  const paymentReturnRef = useRef(false);
   const {
     data: status,
     isLoading: statusLoading,
@@ -257,6 +264,35 @@ export function CopilotPage() {
   useEffect(() => {
     if (status?.enabled) void loadHistory();
   }, [status?.enabled, loadHistory]);
+  useEffect(() => {
+    if (!paymentReturned || paymentReturnRef.current) return;
+    const remembered = readRememberedCopilotOnlineTopup();
+    if (!remembered) return;
+    if (activeId !== remembered.conversationId) {
+      void openConversation(remembered.conversationId);
+      return;
+    }
+    if (opening) return;
+    paymentReturnRef.current = true;
+    void completeReturnedCopilotOnlineTopup({ conversationId: remembered.conversationId, messages })
+      .then((completed) => {
+        if (!completed) {
+          paymentReturnRef.current = false;
+          return;
+        }
+        setMessages((prev) => prev.map((message) => ({
+          ...message,
+          artifacts: message.artifacts?.map((artifact) =>
+            artifact.kind === "confirmation" && artifact.confirmationId === completed.confirmationId
+              ? completed.artifact
+              : artifact),
+        })));
+        navigate({ pathname: location.pathname, search: "" }, { replace: true });
+      })
+      .catch(() => {
+        paymentReturnRef.current = false;
+      });
+  }, [paymentReturned, activeId, opening, messages, location.pathname, navigate]);
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;

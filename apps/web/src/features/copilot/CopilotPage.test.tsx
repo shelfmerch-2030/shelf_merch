@@ -14,6 +14,9 @@ vi.mock("./api", () => ({
   getCopilotConversation: vi.fn(),
   listCopilotConversations: vi.fn(),
   streamCopilotMessage: vi.fn(),
+  executeCopilotWriteApi: vi.fn(),
+  persistCopilotWriteArtifactApi: vi.fn(),
+  resolveCopilotWriteApi: vi.fn(),
 }));
 vi.mock("./useCopilotStatus", () => ({ useCopilotStatus: vi.fn() }));
 const status = {
@@ -521,6 +524,54 @@ describe("Copilot sidebar during streaming", () => {
     expect(reply).toHaveTextContent("Allocated budget: ₹7,000");
     expect(reply).toHaveTextContent("Remaining budget: ₹13,000");
     expect(within(reply).queryByLabelText("Wallet balance")).not.toBeInTheDocument();
+  });
+
+  it("records the online top-up receipt after Razorpay returns to Copilot", async () => {
+    sessionStorage.setItem("sm-copilot-online-topup", JSON.stringify({
+      conversationId: "c1",
+      confirmationId: "confirm-online-abcdefghijklmnopqrstuv",
+    }));
+    vi.mocked(api.resolveCopilotWriteApi).mockResolvedValue({
+      confirmationId: "confirm-online-abcdefghijklmnopqrstuv",
+      status: "pending",
+    });
+    vi.mocked(api.getCopilotConversation).mockResolvedValue({
+      id: "c1",
+      title: "Welcome kits",
+      messages: [{
+        role: "assistant",
+        content: "Review this online top-up",
+        artifacts: [{
+          kind: "confirmation",
+          operation: "wallets.online_topup",
+          confirmationId: "confirm-online-abcdefghijklmnopqrstuv",
+          status: "pending",
+          preview: { walletId: "ab".repeat(12), walletName: "Org budget", amount: 10000, currency: "INR" },
+          request: { walletId: "ab".repeat(12), amount: 10000 },
+        }],
+      }],
+    });
+    vi.mocked(api.executeCopilotWriteApi).mockResolvedValue({
+      name: "Org budget",
+      amount: 10000,
+      fundingPending: true,
+      fundingApprovalStatus: "pending",
+      status: "pending_approval",
+      nextStep: "finance_approval",
+      balance: 50000,
+      currency: "INR",
+    });
+    render(
+      <MemoryRouter initialEntries={["/husain/copilot?payment=received"]}>
+        <CopilotPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/Payment received/i)).toBeInTheDocument();
+    expect(screen.getByText(/Finance approval is pending/i)).toBeInTheDocument();
+    expect(api.executeCopilotWriteApi).toHaveBeenCalledWith("wallets.online_topup", expect.objectContaining({
+      confirmationId: "confirm-online-abcdefghijklmnopqrstuv",
+    }));
+    sessionStorage.clear();
   });
 
   it("opens saved wallet artifacts without a payload without crashing or inventing a balance", async () => {
