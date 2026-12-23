@@ -1251,6 +1251,7 @@ export type RazorpayOrderResult = {
   keyId: string;
   paymentId: string;
   walletId: string;
+  callbackUrl?: string;
 };
 
 export async function createRazorpayOrderApi(

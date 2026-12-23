@@ -145,6 +145,76 @@ describe('Razorpay webhook (§9.3)', () => {
   });
 });
 
+describe('Razorpay checkout callback', () => {
+  function signCheckout(orderId, paymentId) {
+    return crypto.createHmac('sha256', env.RAZORPAY_KEY_SECRET).update(`${orderId}|${paymentId}`).digest('hex');
+  }
+
+  it('queues finance approval when Razorpay returns a signed wallet payment', async () => {
+    await Payment.create({
+      tenantId: tenant._id,
+      relatedType: 'wallet_funding',
+      relatedId: wallet._id,
+      userId: adminUser._id,
+      provider: 'razorpay',
+      providerRefId: 'order_callback_1',
+      razorpayOrderId: 'order_callback_1',
+      amount: 1000,
+      currency: 'INR',
+      status: 'pending',
+    });
+
+    const res = await request(app)
+      .post('/api/v1/payments/razorpay/callback')
+      .type('form')
+      .send({
+        razorpay_order_id: 'order_callback_1',
+        razorpay_payment_id: 'pay_callback_1',
+        razorpay_signature: signCheckout('order_callback_1', 'pay_callback_1'),
+      });
+
+    expect(res.status).toBe(303);
+    expect(res.headers.location).toContain(`/dashboard/wallets?wallet=${wallet._id}`);
+    expect(res.headers.location).toContain('payment=received');
+
+    const saved = await Payment.findOne({ razorpayOrderId: 'order_callback_1', tenantId: tenant._id });
+    expect(saved.status).toBe('succeeded');
+    expect(saved.razorpayPaymentId).toBe('pay_callback_1');
+    const funded = await Wallet.findOne({ _id: wallet._id, tenantId: tenant._id });
+    expect(funded.fundingDocument.approvalStatus).toBe('pending');
+    expect(funded.fundingDocument.requestedAmount).toBe(1000);
+    expect(funded.fundingMethod).toBe('online');
+    expect(funded.balance).toBe(0);
+  });
+
+  it('rejects an invalid callback signature without creating a finance request', async () => {
+    await Payment.create({
+      tenantId: tenant._id,
+      relatedType: 'wallet_funding',
+      relatedId: wallet._id,
+      provider: 'razorpay',
+      providerRefId: 'order_callback_bad',
+      razorpayOrderId: 'order_callback_bad',
+      amount: 1000,
+      currency: 'INR',
+      status: 'pending',
+    });
+
+    const res = await request(app)
+      .post('/api/v1/payments/razorpay/callback')
+      .type('form')
+      .send({
+        razorpay_order_id: 'order_callback_bad',
+        razorpay_payment_id: 'pay_callback_bad',
+        razorpay_signature: 'not-a-valid-signature',
+      });
+
+    expect(res.status).toBe(400);
+    const funded = await Wallet.findOne({ _id: wallet._id, tenantId: tenant._id });
+    expect(funded.fundingDocument?.approvalStatus).not.toBe('pending');
+  });
+});
+
 describe('Razorpay verify', () => {
   it('rejects invalid checkout signature', async () => {
     await Payment.create({

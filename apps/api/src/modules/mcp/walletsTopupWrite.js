@@ -118,6 +118,49 @@ export const walletsPrepareTopupOutputSchema = z.object({
   }),
 });
 
+export const walletsGetTopupStatusInputSchema = z.object({
+  walletId: objectId.describe('Existing organization wallet to check after online payment.'),
+});
+
+export const walletsGetTopupStatusOutputSchema = z.object({
+  walletId: z.string(),
+  walletName: z.string(),
+  currency: z.string(),
+  fundingPending: z.boolean(),
+  fundingApprovalStatus: z.string(),
+  fundingMethod: z.string(),
+  requestedAmount: z.number().optional(),
+  balance: z.number(),
+  allocatedAmount: z.number(),
+  unallocatedAmount: z.number(),
+});
+
+export async function getWalletTopupStatusForCaller(ctx, args) {
+  const reader = employeeReaderFromContext(ctx);
+  if (!reader.tenantId || !reader.user.userId) {
+    throw new ForbiddenError('Organization wallet top-up requires a company admin');
+  }
+  const actorRole = reader.user.role;
+  if (!WRITE_ROLES.has(actorRole)) {
+    throw new ForbiddenError('Organization wallet top-up requires a company admin');
+  }
+  const wallet = await Wallet.findOne({ _id: args.walletId, tenantId: reader.tenantId });
+  if (!wallet) throw new NotFoundError('Wallet not found');
+  const snapshot = walletSnapshot(wallet);
+  return {
+    walletId: snapshot.walletId,
+    walletName: snapshot.name,
+    currency: snapshot.currency,
+    fundingPending: snapshot.fundingPending,
+    fundingApprovalStatus: snapshot.fundingApprovalStatus,
+    fundingMethod: snapshot.fundingMethod,
+    ...(snapshot.requestedAmount ? { requestedAmount: snapshot.requestedAmount } : {}),
+    balance: snapshot.balance,
+    allocatedAmount: snapshot.allocatedAmount,
+    unallocatedAmount: snapshot.unallocatedAmount,
+  };
+}
+
 export const walletsExecuteTopupOutputSchema = z.object({
   walletId: z.string(),
   name: z.string(),

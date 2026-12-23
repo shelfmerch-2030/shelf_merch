@@ -140,9 +140,12 @@ import {
   WALLETS_OPEN_TOPUP_DESCRIPTION,
   WALLETS_PREPARE_TOPUP_DESCRIPTION,
   executeWalletTopupForCaller,
+  getWalletTopupStatusForCaller,
   prepareWalletTopupForCaller,
   walletsExecuteTopupInputSchema,
   walletsExecuteTopupOutputSchema,
+  walletsGetTopupStatusInputSchema,
+  walletsGetTopupStatusOutputSchema,
   walletsPrepareTopupInputSchema,
   walletsPrepareTopupOutputSchema,
   walletsTopupError,
@@ -1702,6 +1705,21 @@ export const shelfMerchMcpHandler = createMcpHandler(
           };
         } catch (err) {
           return { isError: true, content: [{ type: 'text', text: walletsDocumentUploadError(err, 'Could not open wallet top-up.') }] };
+        }
+      });
+      server.registerTool('wallets_get_topup_status', {
+        description: 'Check whether an online wallet top-up has reached finance approval. The ChatGPT card uses this after the user returns from payment.',
+        inputSchema: walletsGetTopupStatusInputSchema,
+        outputSchema: walletsGetTopupStatusOutputSchema,
+        scopeChallenge: requireScopes('wallets:setup'),
+        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+        _meta: { ...scope, ui: { visibility: ['app'] }, 'openai/widgetAccessible': true, 'openai/visibility': 'private' },
+      }, async (args, ctx) => {
+        try {
+          const output = await getWalletTopupStatusForCaller(ctx, args);
+          return { structuredContent: output, content: [{ type: 'text', text: output.fundingPending ? 'Finance approval is pending.' : 'No funding request is pending.' }] };
+        } catch (err) {
+          return { isError: true, content: [{ type: 'text', text: walletsTopupError(err, 'Could not check the top-up status.') }] };
         }
       });
       server.registerTool('wallets_start_topup_purchase_order', {

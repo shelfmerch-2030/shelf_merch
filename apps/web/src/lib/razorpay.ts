@@ -21,6 +21,8 @@ type RazorpayCheckoutOptions = {
   theme?: { color?: string };
   handler: (response: RazorpayHandlerResponse) => void;
   modal?: { confirm_close?: boolean; ondismiss?: () => void };
+  callback_url?: string;
+  redirect?: boolean;
 };
 
 declare global {
@@ -57,6 +59,7 @@ export type RazorpayOrderPayload = {
   keyId: string;
   paymentId: string;
   walletId?: string;
+  callbackUrl?: string;
 };
 
 export async function openRazorpayCheckout(opts: {
@@ -69,6 +72,8 @@ export async function openRazorpayCheckout(opts: {
   onSuccess: (response: RazorpayHandlerResponse) => void | Promise<void>;
   onDismiss?: () => void;
   confirmClose?: boolean;
+  callbackUrl?: string;
+  redirect?: boolean;
 }): Promise<void> {
   await loadRazorpayScript();
   const RazorpayCtor = window.Razorpay;
@@ -95,6 +100,8 @@ export async function openRazorpayCheckout(opts: {
       ...(methodPreference ? { method: methodPreference } : {}),
       ...(opts.preferredMethod ? { prefill: { method: opts.preferredMethod } } : {}),
       theme: { color: "#3D5FD9" },
+      ...(opts.callbackUrl ? { callback_url: opts.callbackUrl } : {}),
+      ...(opts.redirect ? { redirect: true } : {}),
       handler: (response) => {
         if (completed) return;
         completed = true;

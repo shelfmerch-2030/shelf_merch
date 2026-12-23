@@ -161,6 +161,9 @@ export function AddFundsDialog({ open, onOpenChange, walletId, walletName }: Pro
         order,
         walletName,
         confirmClose: true,
+        ...(onlineHandoff && order.callbackUrl
+          ? { callbackUrl: order.callbackUrl, redirect: true }
+          : {}),
         onSuccess: (response) => {
           verification ??= (async () => {
             if (response.razorpay_order_id !== order.orderId) {

@@ -78,6 +78,7 @@ describe('MCP production-profile workflow & feature-flag readiness', () => {
     // Wallet Top-Up + recovery tools registered in production
     expect(byName.has('wallets_open_topup')).toBe(true);
     expect(byName.has('wallets_start_topup_purchase_order')).toBe(true);
+    expect(byName.get('wallets_get_topup_status')?._meta?.['openai/widgetAccessible']).toBe(true);
     expect(byName.has('wallets_recover_document_type')).toBe(true);
     expect(byName.get('wallets_prepare_topup')?._meta?.['openai/widgetAccessible']).toBe(true);
     expect(byName.get('wallets_execute_topup')?._meta?.['openai/widgetAccessible']).toBe(true);
@@ -105,6 +106,7 @@ describe('MCP production-profile workflow & feature-flag readiness', () => {
     expect(byName.get('campaigns_open_points_setup')?.description).not.toContain('campaigns_open_points_step');
     expect(byName.has('wallets_open_topup')).toBe(false);
     expect(byName.has('wallets_start_topup_purchase_order')).toBe(false);
+    expect(byName.has('wallets_get_topup_status')).toBe(false);
     expect(byName.has('wallets_recover_document_type')).toBe(false);
     expect(byName.get('wallets_prepare_topup')?._meta?.['openai/widgetAccessible']).toBeUndefined();
   });
