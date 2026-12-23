@@ -192,6 +192,7 @@ export const operationLabels: Record<string, string> = {
   "shops.collection_publish": "Publish collection",
   "wallets.setup": "Set up wallet",
   "wallets.topup": "Request wallet top-up",
+  "wallets.online_topup": "Add funds online",
   "wallets.payment_order": "Create payment order",
   "wallets.payment_verify": "Verify payment",
   "budget.allocate": "Allocate department budget",
@@ -392,7 +393,9 @@ export function completedPresentation(operation: string, result: Record<string, 
         ? "Wallet created"
         : operation === "wallets.topup"
           ? "Top-up request processed"
-          : "Payment request processed";
+          : operation === "wallets.online_topup"
+            ? "Online payment processed"
+            : "Payment request processed";
     message = "Funding credit is not confirmed by this result.";
     if (
       result.fundingPending === true ||
@@ -403,9 +406,13 @@ export function completedPresentation(operation: string, result: Record<string, 
       title =
         operation === "wallets.setup"
           ? "Wallet created · approval pending"
-          : "Submitted for approval";
+          : operation === "wallets.online_topup"
+            ? "Payment received"
+            : "Submitted for approval";
       message =
-        "Finance approval is pending. This result does not confirm that funds were credited.";
+        operation === "wallets.online_topup"
+          ? "Finance approval is pending. The wallet balance stays unchanged until finance approval."
+          : "Finance approval is pending. This result does not confirm that funds were credited.";
       tone = "pending";
     } else if (result.nextStep === "payment_required") {
       message = "Payment is required. Funds are not confirmed as credited.";
