@@ -99,6 +99,8 @@ export function startUpload(config, embedded) {
   let continued = false;
   let continuing = false;
   let reviewTimer;
+  let onlinePaymentOpened = false;
+  let onlinePoll;
 
   function post(message) {
     window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
@@ -679,9 +681,12 @@ export function startUpload(config, embedded) {
   }
   window.addEventListener('focus', () => {
     if (browserUploadOpened) void refreshUpload();
+    if (onlinePaymentOpened) void checkOnlinePayment();
   });
   document.addEventListener('visibilitychange', () => {
-    if (browserUploadOpened && !document.hidden) void refreshUpload();
+    if (document.hidden) return;
+    if (browserUploadOpened) void refreshUpload();
+    if (onlinePaymentOpened) void checkOnlinePayment();
   });
   function queueTopupVerify() {
     setTimeout(() => {
@@ -847,52 +852,7 @@ export function startUpload(config, embedded) {
         showStatus(reply?.content?.[0]?.text || 'Couldn’t confirm the outcome. Retry to check this request.', 'error');
         return;
       }
-      topupStep = 'complete';
-      confirmTopup.hidden = true;
-      topupReview.classList.add('is-complete');
-      byId('review-heading').textContent = 'Top-up request submitted';
-      const approval = byId('review-approval');
-      approval.textContent = result.fundingApprovalStatus;
-      approval.dataset.tone = result.fundingApprovalStatus;
-      approval.hidden = false;
-      const balances = byId('receipt-balances');
-      balances.replaceChildren();
-      for (const [label, amount] of [
-        ['Current wallet balance', result.balance],
-        ['Allocated budget', result.allocatedAmount],
-        ['Available budget', result.unallocatedAmount],
-      ]) {
-        if (!Number.isFinite(amount)) continue;
-        const term = document.createElement('dt');
-        const value = document.createElement('dd');
-        term.textContent = label;
-        value.textContent = formatAmount(amount, result.currency);
-        balances.append(term, value);
-        balances.hidden = false;
-      }
-      const total = Number(result.balance);
-      const allocated = Number(result.allocatedAmount);
-      const available = Number(result.unallocatedAmount);
-      const bar = byId('review-bar');
-      const barLabels = byId('review-bar-labels');
-      if (Number.isFinite(total) && total > 0 && Number.isFinite(allocated) && Number.isFinite(available)) {
-        const allocatedPct = Math.max(0, Math.min(100, (allocated / total) * 100));
-        const availablePct = Math.max(0, Math.min(100, (available / total) * 100));
-        bar.querySelector('.allocated').style.width = allocatedPct + '%';
-        bar.querySelector('.available').style.width = availablePct + '%';
-        bar.hidden = false;
-        const percent = n => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(n) + '%';
-        barLabels.replaceChildren();
-        const left = document.createElement('span');
-        const right = document.createElement('span');
-        left.textContent = percent(allocatedPct) + ' allocated';
-        right.textContent = percent(availablePct) + ' available';
-        barLabels.append(left, right);
-        barLabels.hidden = false;
-      }
-      clearTopupWidgetState();
-      showStatus('Top-up request submitted · Finance approval: ' + result.fundingApprovalStatus, 'success');
-      void acknowledgeTopup(result);
+      showTopupSubmitted(result);
     } catch {
       showStatus('Couldn’t confirm the outcome. Retry to check this request.', 'error');
     } finally {
@@ -900,8 +860,77 @@ export function startUpload(config, embedded) {
       confirmTopup.textContent = 'Confirm top-up request';
     }
   }
-  async function acknowledgeTopup(result) {
-    const prompt = 'The wallet top-up request is submitted and waiting for finance approval.';
+  function showTopupSubmitted(result, prompt) {
+    topupStep = 'complete';
+    onlinePaymentOpened = false;
+    clearTimeout(onlinePoll);
+    confirmTopup.hidden = true;
+    paymentMethods.hidden = true;
+    topupReview.classList.add('is-complete');
+    byId('review-heading').textContent = 'Top-up request submitted';
+    byId('review-wallet-name').textContent = result.walletName || topup?.walletName || '';
+    byId('review-amount').textContent = formatAmount(result.requestedAmount || topup?.amount, result.currency);
+    const approval = byId('review-approval');
+    approval.textContent = result.fundingApprovalStatus;
+    approval.dataset.tone = result.fundingApprovalStatus;
+    approval.hidden = false;
+    const balances = byId('receipt-balances');
+    balances.replaceChildren();
+    for (const [label, amount] of [
+      ['Current wallet balance', result.balance],
+      ['Allocated budget', result.allocatedAmount],
+      ['Available budget', result.unallocatedAmount],
+    ]) {
+      if (!Number.isFinite(amount)) continue;
+      const term = document.createElement('dt');
+      const value = document.createElement('dd');
+      term.textContent = label;
+      value.textContent = formatAmount(amount, result.currency);
+      balances.append(term, value);
+      balances.hidden = false;
+    }
+    const total = Number(result.balance);
+    const allocated = Number(result.allocatedAmount);
+    const available = Number(result.unallocatedAmount);
+    const bar = byId('review-bar');
+    const barLabels = byId('review-bar-labels');
+    if (Number.isFinite(total) && total > 0 && Number.isFinite(allocated) && Number.isFinite(available)) {
+      const allocatedPct = Math.max(0, Math.min(100, (allocated / total) * 100));
+      const availablePct = Math.max(0, Math.min(100, (available / total) * 100));
+      bar.querySelector('.allocated').style.width = allocatedPct + '%';
+      bar.querySelector('.available').style.width = availablePct + '%';
+      bar.hidden = false;
+      const percent = n => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(n) + '%';
+      barLabels.replaceChildren();
+      const left = document.createElement('span');
+      const right = document.createElement('span');
+      left.textContent = percent(allocatedPct) + ' allocated';
+      right.textContent = percent(availablePct) + ' available';
+      barLabels.append(left, right);
+      barLabels.hidden = false;
+    }
+    topupReview.hidden = false;
+    card.setAttribute('aria-labelledby', 'review-heading');
+    clearTopupWidgetState();
+    showStatus('Top-up request submitted · Finance approval: ' + result.fundingApprovalStatus, 'success');
+    void acknowledgeTopup(result, prompt);
+  }
+  async function checkOnlinePayment() {
+    if (!onlinePaymentOpened || !topup || topupStep === 'complete' || active) return;
+    clearTimeout(onlinePoll);
+    try {
+      const reply = await callTool('wallets_get_topup_status', { walletId: topup.walletId }, 15_000);
+      const result = reply?.structuredContent;
+      if (reply?.isError || !result?.fundingPending || result.fundingMethod !== 'online') {
+        onlinePoll = setTimeout(() => void checkOnlinePayment(), 2500);
+        return;
+      }
+      showTopupSubmitted(result, 'The online payment is received and waiting for finance approval. The budget updates after approval.');
+    } catch {
+      onlinePoll = setTimeout(() => void checkOnlinePayment(), 2500);
+    }
+  }
+  async function acknowledgeTopup(result, prompt = 'The wallet top-up request is submitted and waiting for finance approval.') {
     try {
       await request('ui/update-model-context', {
         structuredContent: {
@@ -1041,9 +1070,15 @@ export function startUpload(config, embedded) {
       byId('topup-amount-input')?.focus();
       return;
     }
+    if (typeof bridge?.openExternal === 'function') {
+      event.preventDefault();
+      bridge.openExternal({ href: onlinePayment.href });
+    }
     purchaseOrder.hidden = true;
     byId('choose-payment-label').hidden = true;
-    showStatus('Complete Online Payment in ShelfMerch. Your wallet changes only after finance approval.');
+    onlinePaymentOpened = true;
+    showStatus('Waiting for payment. Return here after you pay in ShelfMerch.');
+    void checkOnlinePayment();
   });
   documentDetails?.addEventListener('submit', event => void prepareTopupReview(event));
   documentNumber?.addEventListener('input', () => scheduleTopupReview());

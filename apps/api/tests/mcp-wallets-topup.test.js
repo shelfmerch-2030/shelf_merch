@@ -406,9 +406,10 @@ describe('MCP organization wallet top-up', () => {
       'wallets_prepare_payment_order',
       'wallets_prepare_document_upload',
       'wallets_open_topup',
+      'wallets_get_topup_status',
       'wallet_list_balances',
     ]));
-    for (const name of ['wallets_prepare_topup', 'wallets_execute_topup']) {
+    for (const name of ['wallets_prepare_topup', 'wallets_execute_topup', 'wallets_get_topup_status']) {
       const tool = body.result.tools.find(tool => tool.name === name);
       expect(tool._meta['openai/widgetAccessible']).toBe(true);
     }

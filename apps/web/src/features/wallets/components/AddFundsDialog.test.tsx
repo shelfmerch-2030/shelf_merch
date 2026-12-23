@@ -36,7 +36,10 @@ const checkoutReply = {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.create.mockResolvedValue({ orderId: checkoutReply.razorpay_order_id });
+  mocks.create.mockResolvedValue({
+    orderId: checkoutReply.razorpay_order_id,
+    callbackUrl: "https://api.example.test/api/v1/payments/razorpay/callback",
+  });
 });
 afterEach(cleanup);
 
@@ -82,6 +85,17 @@ it.each([true, false])("releases the parent dialog before checkout opens (deep l
   await waitFor(() => expect(mocks.info).toHaveBeenCalledWith("Payment cancelled"));
   expect(pointerEventsAtOpen).not.toBe("none");
   expect(mocks.checkout).toHaveBeenCalledWith(expect.objectContaining({ confirmClose: true }));
+});
+
+it("returns a ChatGPT online handoff through the ShelfMerch payment callback", async () => {
+  mocks.checkout.mockRejectedValue(new Error("Payment cancelled"));
+  const { pay } = renderTopup();
+  fireEvent.click(pay);
+  await waitFor(() => expect(mocks.checkout).toHaveBeenCalledOnce());
+  expect(mocks.checkout).toHaveBeenCalledWith(expect.objectContaining({
+    callbackUrl: "https://api.example.test/api/v1/payments/razorpay/callback",
+    redirect: true,
+  }));
 });
 
 it("exits a deep link to the same wallet without following redirectUrl or reopening checkout", async () => {

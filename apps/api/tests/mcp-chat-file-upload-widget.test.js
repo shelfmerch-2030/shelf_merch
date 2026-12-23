@@ -51,9 +51,11 @@ describe('MCP file upload UI', () => {
   it.each(['Purchase Order', 'Online Payment'])('opens only the %s route after selection', async method => {
     const config = CHAT_UPLOADS.document;
     const topup = { walletId: 'b'.repeat(24), walletName: 'Company Wallet', amount: 2500 };
-    const callTool = vi.fn(async () => uploadAppResult({
-      ticketId, docType: 'Purchase Order', topup, status: 'pending', uploadPageUrl: fallbackUrl,
-    }, config));
+    const callTool = vi.fn(async (name) => name === 'wallets_get_topup_status'
+      ? { structuredContent: { walletId: topup.walletId, fundingPending: false, fundingMethod: '' } }
+      : uploadAppResult({
+        ticketId, docType: 'Purchase Order', topup, status: 'pending', uploadPageUrl: fallbackUrl,
+      }, config));
     const { view, element, calls } = mount(config, { callTool }, undefined, undefined, { chooseMethod: true, topup });
     try {
       const methods = element('payment-methods');
@@ -88,12 +90,12 @@ describe('MCP file upload UI', () => {
         link.click();
         expect(element('choose-purchase-order').hidden).toBe(true);
         expect(element('document-details').hidden).toBe(true);
-        expect(element('status').textContent).toContain('Complete Online Payment in ShelfMerch');
-        expect(callTool).not.toHaveBeenCalled();
+        expect(element('status').textContent).toContain('Waiting for payment');
+        await vi.waitFor(() => expect(callTool).toHaveBeenCalledWith('wallets_get_topup_status', { walletId: topup.walletId }));
       }
       expect(calls.some(call => call.method === 'ui/message')).toBe(false);
     } finally {
-      await view.happyDOM.abort();
+      view.close();
     }
   });
 

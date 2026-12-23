@@ -1,5 +1,6 @@
 import * as paymentsService from './payments.service.js';
 import { writeAudit } from '../../services/audit.service.js';
+import { env } from '../../config/env.js';
 
 export async function createRazorpayOrder(req, res) {
   const result = await paymentsService.createRazorpayOrder({
@@ -35,6 +36,17 @@ export async function verifyRazorpayPayment(req, res) {
     after: { walletId: result.walletId, amount: result.amount, status: result.status },
   });
   res.json(result);
+}
+
+export async function razorpayCheckoutCallback(req, res) {
+  const result = await paymentsService.settleCheckoutCallback({
+    razorpayOrderId: req.body?.razorpay_order_id,
+    razorpayPaymentId: req.body?.razorpay_payment_id,
+    razorpaySignature: req.body?.razorpay_signature,
+  });
+  const client = (env.CLIENT_URL || env.APP_URL || env.BASE_URL || '').replace(/\/$/, '');
+  const location = `${client}/dashboard/wallets?wallet=${encodeURIComponent(result.walletId)}&payment=received`;
+  res.redirect(303, location);
 }
 
 export async function razorpayWebhook(req, res) {

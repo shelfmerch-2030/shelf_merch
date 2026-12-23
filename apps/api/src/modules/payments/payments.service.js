@@ -89,6 +89,7 @@ export async function createRazorpayOrder({
     status: 'pending',
   });
 
+  const apiBase = (env.BASE_URL || env.APP_URL || '').replace(/\/$/, '');
   return {
     orderId: order.id,
     amount: amountInr,
@@ -97,6 +98,7 @@ export async function createRazorpayOrder({
     keyId: env.RAZORPAY_KEY_ID,
     paymentId: String(payment._id),
     walletId: String(wallet._id),
+    ...(isCampaignSpend || !apiBase ? {} : { callbackUrl: `${apiBase}/api/v1/payments/razorpay/callback` }),
   };
 }
 
@@ -189,6 +191,41 @@ export async function verifyWalletPayment({
     status: 'pending_approval',
     pendingApproval: true,
   };
+}
+
+/** Razorpay redirect callback. Signature is the proof; no user session is present. */
+export async function settleCheckoutCallback({
+  razorpayOrderId,
+  razorpayPaymentId,
+  razorpaySignature,
+}) {
+  if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+    throw new ApiError(400, 'Missing Razorpay callback fields', 'INVALID_PAYMENT_CALLBACK');
+  }
+  verifyPaymentSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature);
+  const payment = await Payment.findOne({
+    provider: 'razorpay',
+    relatedType: 'wallet_funding',
+    $or: [{ razorpayOrderId }, { providerRefId: razorpayOrderId }],
+  }).setOptions({ skipTenantGuard: true });
+  if (!payment) throw new NotFoundError('Payment not found');
+
+  if (payment.status !== 'succeeded') {
+    const settled = await settleWalletFundingPayment({
+      payment,
+      razorpayOrderId,
+      razorpayPaymentId,
+      razorpaySignature,
+      amountInr: payment.amount,
+      performedBy: payment.userId,
+      rawEvent: null,
+    });
+    if (!settled?.handled) {
+      throw new NotFoundError('Wallet not found');
+    }
+  }
+
+  return { walletId: String(payment.relatedId), amount: payment.amount };
 }
 
 /** Mark a campaign UPI/card payment as succeeded (no wallet credit). */

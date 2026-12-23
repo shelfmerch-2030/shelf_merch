@@ -40,6 +40,23 @@ it("requests Razorpay's exit prompt and cancels only after native dismissal", as
   expect(onSuccess).not.toHaveBeenCalled();
 });
 
+it("sends Razorpay back to ShelfMerch when checkout uses a callback URL", async () => {
+  const checkout = mockCheckout();
+  const pending = openRazorpayCheckout({
+    order,
+    callbackUrl: "https://api.example.test/api/v1/payments/razorpay/callback",
+    redirect: true,
+    onSuccess: vi.fn(),
+  });
+  await vi.waitFor(() => expect(checkout.open).toHaveBeenCalledOnce());
+  expect(checkout.options()).toMatchObject({
+    callback_url: "https://api.example.test/api/v1/payments/razorpay/callback",
+    redirect: true,
+  });
+  checkout.options().handler(response);
+  await pending;
+});
+
 it("lets a successful checkout callback finish verification even if dismissal follows it", async () => {
   const checkout = mockCheckout();
   const onDismiss = vi.fn();

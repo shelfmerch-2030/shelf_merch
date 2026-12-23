@@ -21,7 +21,7 @@ import { getOidcProvider } from './modules/oauth/createOidcProvider.js';
 import oauthConsentRoutes from './modules/oauth/oauthConsent.routes.js';
 import oauthGrantRoutes from './modules/oauth/oauthGrants.routes.js';
 import { resolveTenant } from './middleware/tenant.middleware.js';
-import { razorpayWebhook } from './modules/payments/payments.controller.js';
+import { razorpayCheckoutCallback, razorpayWebhook } from './modules/payments/payments.controller.js';
 import { mergeWebhook } from './modules/integrations/merge/merge.controller.js';
 
 import authRoutes from './modules/auth/auth.routes.js';
@@ -211,6 +211,12 @@ export function createApp() {
     '/api/v1/payments/razorpay/webhook',
     express.raw({ type: 'application/json' }),
     asyncHandler(razorpayWebhook),
+  );
+  // Razorpay redirect checkout posts payment ids here without a ShelfMerch session.
+  app.post(
+    '/api/v1/payments/razorpay/callback',
+    express.urlencoded({ extended: false }),
+    asyncHandler(razorpayCheckoutCallback),
   );
 
   // Merge signs the raw body. Verify before JSON parsing, and do not import HRIS here.

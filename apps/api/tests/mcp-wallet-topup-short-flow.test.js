@@ -25,6 +25,8 @@ function mountTopupCard({ chooseMethod = false, status = 'pending', docType = 'P
   const hostCalls = [];
   const topup = { walletId: WALLET_ID, walletName: 'Company budget', amount: 5000 };
   let ready = status === 'ready';
+  let onlinePaid = false;
+  const openExternal = vi.fn();
 
   async function callTool(name, args = {}) {
     toolCalls.push({ name, args });
@@ -65,6 +67,22 @@ function mountTopupCard({ chooseMethod = false, status = 'pending', docType = 'P
         },
       };
     }
+    if (name === 'wallets_get_topup_status') {
+      return {
+        structuredContent: {
+          walletId: WALLET_ID,
+          walletName: 'Company budget',
+          fundingPending: onlinePaid,
+          fundingApprovalStatus: onlinePaid ? 'pending' : '',
+          fundingMethod: onlinePaid ? 'online' : '',
+          requestedAmount: onlinePaid ? 5000 : undefined,
+          currency: 'INR',
+          balance: 50000,
+          allocatedAmount: 10000,
+          unallocatedAmount: 40000,
+        },
+      };
+    }
     return { isError: true, content: [{ type: 'text', text: `Unexpected tool ${name}` }] };
   }
 
@@ -78,6 +96,7 @@ function mountTopupCard({ chooseMethod = false, status = 'pending', docType = 'P
   win.openai = {
     theme: 'light',
     callTool: (name, args) => callTool(name, args),
+    openExternal,
     uploadFile: vi.fn(async () => ({ fileId: 'file-pdf' })),
     getFileDownloadUrl: vi.fn(async () => ({ downloadUrl: 'https://files.oaiusercontent.com/po.pdf' })),
     sendFollowUpMessage: vi.fn(async ({ prompt }) => {
@@ -109,7 +128,7 @@ function mountTopupCard({ chooseMethod = false, status = 'pending', docType = 'P
   win.document.close();
   win.eval(win.document.querySelector('script').textContent);
   const by = (id) => win.document.getElementById(id);
-  return { win, by, toolCalls, hostCalls, topup };
+  return { win, by, toolCalls, hostCalls, topup, openExternal, markOnlinePaid: () => { onlinePaid = true; } };
 }
 
 async function waitFor(predicate, tries = 60) {
@@ -125,7 +144,8 @@ afterEach(() => {
 
 describe('Wallet top-up short flow', () => {
   it('publishes a new wallet document URI and keeps the previous URI readable', () => {
-    expect(CHAT_UPLOADS.document.uri).toBe('ui://shelfmerch/upload-wallet-document-v23.html');
+    expect(CHAT_UPLOADS.document.uri).toBe('ui://shelfmerch/upload-wallet-document-v24.html');
+    expect(CHAT_UPLOADS.document.legacyUris).toContain('ui://shelfmerch/upload-wallet-document-v23.html');
     expect(CHAT_UPLOADS.document.legacyUris).toContain('ui://shelfmerch/upload-wallet-document-v22.html');
     const current = readChatUploadApp(CHAT_UPLOADS.document).contents[0].text;
     const legacy = readChatUploadApp({ ...CHAT_UPLOADS.document, uri: 'ui://shelfmerch/upload-wallet-document-v22.html' }).contents[0].text;
@@ -169,6 +189,32 @@ describe('Wallet top-up short flow', () => {
     const prompt = followUp.prompt || followUp.params?.content?.[0]?.text || '';
     expect(prompt.toLowerCase()).toMatch(/top-up|top up|submitted|approval/);
     expect(prompt).not.toMatch(/wallets_|confirmationId|idempotency/i);
+  });
+
+  it('waits for the online payment finance request, then shows the same submitted receipt as PO', async () => {
+    const { win, by, toolCalls, hostCalls, openExternal, markOnlinePaid } = mountTopupCard({ chooseMethod: true });
+    const link = by('choose-online-payment');
+    link.addEventListener('click', (event) => event.preventDefault());
+    link.click();
+
+    expect(openExternal).toHaveBeenCalledOnce();
+    expect(openExternal.mock.calls[0][0].href).toContain('/dashboard/wallets?');
+    expect(by('status').textContent).toMatch(/Waiting for payment/i);
+    expect(by('topup-review').hidden).toBe(true);
+
+    markOnlinePaid();
+    win.dispatchEvent(new win.Event('focus'));
+    await waitFor(() => by('topup-review').classList.contains('is-complete'));
+
+    expect(toolCalls.some((call) => call.name === 'wallets_get_topup_status')).toBe(true);
+    expect(by('review-heading').textContent).toMatch(/Top-up request submitted/);
+    expect(by('review-approval').textContent).toBe('pending');
+    expect(by('status').textContent).toMatch(/Finance approval: pending/);
+    await waitFor(() => hostCalls.some((call) => call.method === 'sendFollowUpMessage' || call.method === 'ui/message'));
+    const followUp = hostCalls.find((call) => call.method === 'sendFollowUpMessage' || call.method === 'ui/message');
+    const prompt = followUp.prompt || followUp.params?.content?.[0]?.text || '';
+    expect(prompt.toLowerCase()).toMatch(/payment|top-up|approval/);
+    expect(prompt).not.toMatch(/wallets_|confirmationId/i);
   });
 
   it('tells ChatGPT to acknowledge a submitted top-up naturally', () => {
