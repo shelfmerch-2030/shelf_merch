@@ -19,7 +19,8 @@ const team = [
   { name: "Balaji", image: "balaji.png" },
   { name: "Chandru", image: "chandru.png" },
   { name: "Mouaz", image: "mouaz.png" },
-  { name: "Srini", image: "srini.png" },
+  // Hidden from About page: Srini
+  // { name: "Srini", image: "srini.png" },
 ] as const;
 const engines = [
   {
