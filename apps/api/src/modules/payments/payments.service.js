@@ -39,6 +39,7 @@ export async function createRazorpayOrder({
   walletId,
   amountInr,
   purpose = 'wallet_funding',
+  checkoutReturn = '',
 }) {
   if (amountInr < 1) throw new ApiError(422, 'Amount must be at least ₹1', 'INVALID_AMOUNT');
 
@@ -87,6 +88,7 @@ export async function createRazorpayOrder({
     amount: amountInr,
     currency: 'INR',
     status: 'pending',
+    checkoutReturn: !isCampaignSpend && checkoutReturn === 'copilot' ? 'copilot' : '',
   });
 
   const apiBase = (env.BASE_URL || env.APP_URL || '').replace(/\/$/, '');
@@ -225,7 +227,12 @@ export async function settleCheckoutCallback({
     }
   }
 
-  return { walletId: String(payment.relatedId), amount: payment.amount };
+  return {
+    walletId: String(payment.relatedId),
+    amount: payment.amount,
+    tenantId: String(payment.tenantId),
+    checkoutReturn: payment.checkoutReturn || '',
+  };
 }
 
 /** Mark a campaign UPI/card payment as succeeded (no wallet credit). */
