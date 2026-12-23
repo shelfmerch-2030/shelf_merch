@@ -168,19 +168,23 @@ afterEach(() => {
 
 describe('Create Store short flow', () => {
   it('publishes a new store create URI and keeps previous URIs readable', () => {
-    expect(STORE_CREATE_URI).toBe('ui://shelfmerch/store-create-v4.html');
+    expect(STORE_CREATE_URI).toBe('ui://shelfmerch/store-create-v5.html');
     expect(STORE_CREATE_LEGACY_URIS).toEqual(expect.arrayContaining([
+      'ui://shelfmerch/store-create-v4.html',
       'ui://shelfmerch/store-create-v3.html',
       'ui://shelfmerch/store-create-v2.html',
       'ui://shelfmerch/store-create-v1.html',
     ]));
     const current = readStoreCreateApp(STORE_CREATE_URI).contents[0].text;
+    expect(readStoreCreateApp('ui://shelfmerch/store-create-v4.html').contents[0].text).toBe(current);
     expect(readStoreCreateApp('ui://shelfmerch/store-create-v3.html').contents[0].text).toBe(current);
     expect(readStoreCreateApp('ui://shelfmerch/store-create-v2.html').contents[0].text).toBe(current);
     expect(readStoreCreateApp('ui://shelfmerch/store-create-v1.html').contents[0].text).toBe(current);
     expect(current).toContain('Confirm &amp; publish store');
     expect(current).toContain('card-heading');
     expect(current).toContain('Published successfully');
+    expect(current).toContain('main.sm-card');
+    expect(current).not.toContain('document.documentElement.scrollHeight');
   });
 
   it('keeps name, currency, and logo choice on one setup card', async () => {
@@ -205,6 +209,10 @@ describe('Create Store short flow', () => {
     await waitFor(() => by('step-review').hidden === false);
 
     expect(by('step-review').hidden).toBe(false);
+    expect(by('title').textContent).toBe('Review & publish store');
+    expect(by('heading-icon').hidden).toBe(false);
+    expect(by('heading-icon').querySelector('svg')).not.toBeNull();
+    expect(by('heading').classList.contains('is-success')).toBe(false);
     expect(toolCalls.some((call) => call.args?.action === 'prepareReview' && call.args.logoDecision === 'skip')).toBe(true);
     expect(toolCalls.some((call) => call.args?.action === 'confirmCreate')).toBe(false);
     expect(by('review-confirm').textContent).toMatch(/Confirm & publish store/);

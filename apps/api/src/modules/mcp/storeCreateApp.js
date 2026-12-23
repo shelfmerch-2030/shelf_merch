@@ -5,8 +5,9 @@ import {
 } from './chatFileUploadApp.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const STORE_CREATE_URI = 'ui://shelfmerch/store-create-v4.html';
+export const STORE_CREATE_URI = 'ui://shelfmerch/store-create-v5.html';
 export const STORE_CREATE_LEGACY_URIS = [
+  'ui://shelfmerch/store-create-v4.html',
   'ui://shelfmerch/store-create-v3.html',
   'ui://shelfmerch/store-create-v2.html',
   'ui://shelfmerch/store-create-v1.html',
@@ -101,10 +102,10 @@ function startStoreCreateCard(uploadConfig, mountUpload) {
   }
 
   function reportWidgetHeight() {
+    const card = document.querySelector('main.sm-card');
     const height = Math.ceil(Math.max(
-      document.body.getBoundingClientRect().height,
-      document.body.scrollHeight || 0,
-      document.documentElement.scrollHeight || 0,
+      card?.getBoundingClientRect().height || 0,
+      card?.scrollHeight || 0,
     ));
     window.openai?.notifyIntrinsicHeight?.(height);
     notify('ui/notifications/size-changed', {
@@ -120,14 +121,18 @@ function startStoreCreateCard(uploadConfig, mountUpload) {
     by('step-review').hidden = step !== 'review';
     by('step-done').hidden = step !== 'done';
     const done = step === 'done';
+    const onReview = step === 'review';
     by('heading')?.classList.toggle('is-success', done);
     by('main')?.classList.toggle('published-card', done);
+    by('main')?.classList.toggle('review-card', onReview);
     const icon = by('heading-icon');
     if (icon) {
-      icon.hidden = !done;
+      icon.hidden = false;
       icon.innerHTML = done
         ? '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>'
-        : '';
+        : onReview
+        ? '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7h8M8 12h8M8 17h5"/><rect x="4" y="3" width="16" height="18" rx="2"/></svg>'
+        : '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg>';
     }
     by('title').textContent = setup ? 'Create a company store'
       : step === 'review' ? 'Review & publish store'
@@ -477,16 +482,21 @@ function startStoreCreateCard(uploadConfig, mountUpload) {
   window.addEventListener('openai:set_globals', event => boot(event.detail?.globals?.toolResponseMetadata));
   rpc('ui/initialize', {
     protocolVersion: '2026-01-26',
-    appInfo: { name: 'shelfmerch-store-create', version: '4.0.0' },
+    appInfo: { name: 'shelfmerch-store-create', version: '5.0.0' },
     appCapabilities: {},
   }).then(res => { applyTheme(res?.hostContext); notify('ui/notifications/initialized'); }).catch(() => {});
   applyTheme();
   renderStep();
   boot(window.openai?.toolResponseMetadata);
+  if (typeof ResizeObserver === 'function') {
+    const card = document.querySelector('main.sm-card');
+    if (card) new ResizeObserver(() => reportWidgetHeight()).observe(card);
+  }
 }
 
 const STYLES = `${mcpCardStyles}
 ${uploadCardStyles}
+html, body { height: auto; min-height: 0; }
 [hidden] { display: none !important; }
 .sm-store-card { display: grid; gap: 14px; }
 .sm-store-field { display: grid; gap: 6px; }
@@ -503,15 +513,16 @@ ${uploadCardStyles}
 .sm-status-line[data-tone="error"] { color: #d93025; }
 .sm-status-line[data-tone="success"] { color: var(--sm-success); font-weight: 600; }
 .sm-status-line:empty { display: none; }
-.card-heading { display: grid; gap: 4px; margin: 0; }
-.card-heading.is-success { grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: center; }
-.card-heading .heading-icon { display: none; }
-.card-heading.is-success .heading-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 999px; background: #16c656; color: #0b0b0b; }
+.card-heading { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: center; margin: 0; }
+.card-heading:not(.is-success) { padding-bottom: 14px; border-bottom: 1px solid var(--sm-border); }
+.card-heading .heading-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--sm-field); border: 1px solid var(--sm-border); color: var(--sm-text); }
+.card-heading.is-success .heading-icon { border-radius: 999px; border: 0; background: #16c656; color: #0b0b0b; }
 .card-heading svg { display: block; width: 20px; height: 20px; }
 .card-heading .heading-copy { min-width: 0; }
-.card-heading.is-success .sm-title { font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
+.card-heading .sm-title { font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .card-heading .heading-sub, .card-heading #subtitle { margin: 2px 0 0; font-size: 13.5px; line-height: 1.4; }
 .heading-sub.positive, #subtitle.positive { color: var(--sm-success); font-weight: 650; }
+.review-card #review-rows, .published-card #done-rows { gap: 8px 16px; }
 .published-card #done-rows { border-block-start: 1px solid var(--sm-border); padding-block-start: 14px; }
 .published-card #done-rows a { color: var(--sm-text); text-underline-offset: 3px; overflow-wrap: anywhere; }
 `;
@@ -522,7 +533,7 @@ export function readStoreCreateApp(uri = STORE_CREATE_URI) {
 <style>${STYLES}</style></head><body class="sm-widget">
 <main id="main" class="sm-card sm-store-card">
   <header id="heading" class="card-heading">
-    <span id="heading-icon" class="heading-icon" hidden aria-hidden="true"></span>
+    <span id="heading-icon" class="heading-icon" aria-hidden="true"></span>
     <div class="heading-copy">
       <h1 id="title" class="sm-title">Create a company store</h1>
       <p id="subtitle" class="sm-muted">Enter your store name and choose its currency. Currency cannot be changed after creation.</p>

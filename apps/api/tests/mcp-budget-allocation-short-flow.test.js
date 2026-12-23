@@ -101,7 +101,7 @@ afterEach(() => {
 
 describe('Department budget allocation short flow', () => {
   it('publishes a new workspace result URI and keeps the previous URI readable', () => {
-    expect(MCP_RESULT_CARD_URI).toBe('ui://shelfmerch/workspace-result-v7.html');
+    expect(MCP_RESULT_CARD_URI).toBe('ui://shelfmerch/workspace-result-v8.html');
     expect(MCP_RESULT_CARD_LEGACY_URIS).toContain('ui://shelfmerch/workspace-result-v6.html');
     const current = readWorkspaceResultCard(MCP_RESULT_CARD_URI).contents[0].text;
     expect(readWorkspaceResultCard('ui://shelfmerch/workspace-result-v6.html').contents[0].text).toBe(current);

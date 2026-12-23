@@ -1,11 +1,11 @@
 import { startAllocation, allocationStyles } from './budgetAllocationApp.js';
 import { mcpCardStyles, mcpCardTypographyScript } from './mcpCardStyles.js';
 
-export const MCP_RESULT_CARD_URI = 'ui://shelfmerch/workspace-result-v7.html';
+export const MCP_RESULT_CARD_URI = 'ui://shelfmerch/workspace-result-v8.html';
 export const MCP_RESULT_CARD_LEGACY_URIS = [
   'ui://shelfmerch/workspace-result-v1.html', 'ui://shelfmerch/workspace-result-v2.html',
   'ui://shelfmerch/workspace-result-v3.html', 'ui://shelfmerch/workspace-result-v4.html', 'ui://shelfmerch/workspace-result-v5.html',
-  'ui://shelfmerch/workspace-result-v6.html',
+  'ui://shelfmerch/workspace-result-v6.html', 'ui://shelfmerch/workspace-result-v7.html',
 ];
 export const MCP_RESULT_CARD_MIME = 'text/html;profile=mcp-app';
 
@@ -73,6 +73,114 @@ function projectSection(record, inheritedCurrency = 'INR') {
     ...(status ? { status: status.replaceAll('_', ' '), statusLabel: statusKey === 'fundingApprovalStatus' ? 'Finance approval' : 'Status',
       tone: status === 'approved' ? 'approved' : undefined } : {}),
     rows,
+  };
+}
+
+function departmentMoney(value) {
+  return displayValue(Number(value) || 0, true, 'INR');
+}
+
+function departmentSection(department) {
+  const rows = [
+    { label: 'Allocated budget', value: departmentMoney(department.allocatedAmount) },
+    { label: 'Spent budget', value: departmentMoney(department.spentAmount) },
+    { label: 'Remaining budget', value: departmentMoney(department.remainingAmount) },
+    { label: 'Expected users', value: displayValue(Number(department.expectedUsers) || 0, false, 'INR') },
+  ];
+  const manager = department.manager?.assigned && department.manager?.name
+    ? department.manager.name
+    : department.manager?.invitePending ? 'Invite pending' : '';
+  if (manager) rows.push({ label: 'Manager', value: manager });
+  return {
+    kind: 'department',
+    name: department.name || 'Department',
+    walletName: department.walletName || '',
+    rows,
+  };
+}
+
+function previewDepartmentSection(department) {
+  const rows = [{ label: 'Budget', value: departmentMoney(department.budget) }];
+  if (department.managerName) rows.push({ label: 'Manager', value: department.managerName });
+  if (Number.isFinite(Number(department.expectedUsers))) {
+    rows.push({ label: 'Expected users', value: displayValue(Number(department.expectedUsers), false, 'INR') });
+  }
+  return {
+    kind: 'department',
+    name: department.name || 'Department',
+    rows,
+  };
+}
+
+function setupDepartmentSection(department) {
+  const rows = [
+    { label: 'Allocated budget', value: departmentMoney(department.allocatedAmount ?? department.budget) },
+    { label: 'Remaining budget', value: departmentMoney(department.remainingAmount ?? department.budget) },
+  ];
+  if (department.managerName) rows.push({ label: 'Manager', value: department.managerName });
+  else if (department.invitePending) rows.push({ label: 'Manager', value: 'Invite pending' });
+  return {
+    kind: 'department',
+    name: department.name || 'Department',
+    rows,
+  };
+}
+
+export function entitiesSetupCard(_title, result) {
+  const output = result?.structuredContent;
+  if (result?.isError || !output) return undefined;
+  const preview = output.preview && typeof output.preview === 'object' ? output.preview : null;
+  if (preview) {
+    const departments = Array.isArray(preview.departments) ? preview.departments : [];
+    return {
+      title: 'Review departments',
+      subtitle: preview.fundingPending
+        ? 'Funding is pending. Confirm in chat to save these departments.'
+        : 'Confirm in chat to save these departments.',
+      icon: 'departments',
+      sections: [
+        {
+          hero: { label: 'Wallet balance after setup', value: departmentMoney(preview.after?.balance) },
+          rows: [
+            { label: 'Allocated budget', value: departmentMoney(preview.after?.allocatedAmount) },
+            { label: 'Available budget', value: departmentMoney(preview.after?.unallocatedAmount) },
+          ],
+        },
+        ...departments.slice(0, 25).map(previewDepartmentSection),
+      ],
+    };
+  }
+  const departments = Array.isArray(output.departments) ? output.departments : [];
+  return {
+    title: 'Departments saved',
+    subtitle: 'Saved successfully',
+    icon: 'departments',
+    tone: 'success',
+    sections: [
+      {
+        hero: { label: 'Current wallet balance', value: departmentMoney(output.balance) },
+        rows: [
+          { label: 'Allocated budget', value: departmentMoney(output.allocatedAmount) },
+          { label: 'Available budget', value: departmentMoney(output.unallocatedAmount) },
+        ],
+      },
+      ...departments.slice(0, 25).map(setupDepartmentSection),
+    ],
+  };
+}
+
+export function entitiesListCard(_title, result) {
+  const output = result?.structuredContent;
+  if (result?.isError || !output) return undefined;
+  const departments = Array.isArray(output.departments) ? output.departments.filter(item => item && typeof item === 'object') : [];
+  const count = departments.length;
+  return {
+    title: 'Departments',
+    subtitle: count
+      ? `${count} department${count === 1 ? '' : 's'}`
+      : 'No departments are visible for this account.',
+    icon: 'departments',
+    sections: departments.slice(0, 25).map(departmentSection),
   };
 }
 
@@ -213,10 +321,30 @@ function startWorkspaceResultCard(startAllocation) {
     const card = meta?.workspaceResultCard;
     if (!card || !Array.isArray(card.sections)) return;
     main.replaceChildren();
-    add(main, 'h1', card.title, 'sm-title').id = 'result-title';
+    if (card.icon) {
+      const success = card.tone === 'success';
+      const heading = add(main, 'header', '', success ? 'card-heading is-success' : 'card-heading');
+      const icon = add(heading, 'span', '', 'heading-icon');
+      icon.setAttribute('aria-hidden', 'true');
+      icon.innerHTML = success
+        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>'
+        : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="3"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a3 3 0 0 1 0 5.75"/></svg>';
+      const copy = add(heading, 'div', '', 'heading-copy');
+      add(copy, 'h1', card.title, 'sm-title').id = 'result-title';
+      if (card.subtitle) {
+        const subtitle = add(copy, 'p', card.subtitle, success ? 'heading-sub positive' : 'heading-sub');
+        subtitle.id = 'result-subtitle';
+      }
+    } else {
+      add(main, 'h1', card.title, 'sm-title').id = 'result-title';
+    }
     for (const item of card.sections) {
       const section = add(main, 'section', '', 'result-section sm-section');
-      if (item.wallet) {
+      if (item.kind === 'department') {
+        section.classList.add('department');
+        add(section, 'h2', item.name, 'department-name');
+        if (item.walletName) add(section, 'p', item.walletName, 'sm-muted department-wallet');
+      } else if (item.wallet) {
         section.classList.add('wallet');
         walletHeader(section, item);
       } else if (item.hero) {
@@ -269,6 +397,19 @@ export function readWorkspaceResultCard(uri = MCP_RESULT_CARD_URI) {
     text: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${mcpCardStyles}
 .result-card,.result-section{display:grid;gap:12px}
+.card-heading{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:center;margin:0;padding-bottom:14px;border-bottom:1px solid var(--sm-border)}
+.card-heading.is-success{padding-bottom:0;border-bottom:0}
+.card-heading .heading-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--sm-field);border:1px solid var(--sm-border);color:var(--sm-text)}
+.card-heading.is-success .heading-icon{border-radius:999px;border:0;background:#16c656;color:#0b0b0b}
+.card-heading svg{display:block;width:20px;height:20px}
+.card-heading .heading-copy{min-width:0}
+.card-heading .sm-title{font-size:17px;font-weight:700;letter-spacing:-.015em}
+.card-heading .heading-sub{margin:2px 0 0;font-size:13.5px;line-height:1.4;color:var(--sm-muted)}
+.card-heading .heading-sub.positive{color:var(--sm-success);font-weight:650}
+.department{gap:8px}
+.department-name{margin:0;font-size:16px;font-weight:700;letter-spacing:-.015em}
+.department-wallet{margin:0}
+.department .sm-rows{margin-top:4px}
 .result-section .sm-status{text-transform:capitalize}
 .result-card p{margin:0}
 .result-card[hidden],.wallet p:empty{display:none}
