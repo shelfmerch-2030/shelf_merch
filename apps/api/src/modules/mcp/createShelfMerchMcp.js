@@ -7,7 +7,7 @@ import {
   mcpGuidedSwagEnabled,
   mcpWalletTopupEnabled,
 } from '../../config/deployment.js';
-import { MCP_RESULT_CARD_MIME, MCP_RESULT_CARD_URI, MCP_RESULT_CARD_LEGACY_URIS, readWorkspaceResultCard, registerWorkspaceResultTool } from './mcpResultCard.js';
+import { MCP_RESULT_CARD_MIME, MCP_RESULT_CARD_URI, MCP_RESULT_CARD_LEGACY_URIS, entitiesListCard, entitiesSetupCard, readWorkspaceResultCard, registerWorkspaceResultTool } from './mcpResultCard.js';
 import {
   CATALOG_SEARCH_DESCRIPTION,
   catalogCardVisibleFromContext,
@@ -1897,6 +1897,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           };
         }
       },
+      entitiesListCard,
     );
     const entityTools = [
       ['entities_prepare_setup', 'Prepare department setup', ENTITIES_PREPARE_SETUP_DESCRIPTION, entitiesPrepareSetupInputSchema, entitiesPrepareSetupOutputSchema, false, prepareEntitySetupForCaller, 'Department preview failed.', entitiesSetupText],
@@ -1938,6 +1939,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
             };
           }
         },
+        name === 'entities_prepare_setup' || name === 'entities_execute_setup' ? entitiesSetupCard : undefined,
       );
     }
     const campaignSendTools = [

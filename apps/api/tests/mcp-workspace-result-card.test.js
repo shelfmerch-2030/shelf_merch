@@ -2,7 +2,10 @@ import { walletOverviewCard } from '../src/modules/mcp/walletsRead.js';
 import { Window } from 'happy-dom';
 import { expect, it, vi } from 'vitest';
 import {
+  MCP_RESULT_CARD_LEGACY_URIS,
   MCP_RESULT_CARD_URI,
+  entitiesListCard,
+  entitiesSetupCard,
   readWorkspaceResultCard,
   registerWorkspaceResultTool,
   workspaceResultCard,
@@ -30,6 +33,130 @@ it('renders authorised wallet results as a receipt using only presentation field
     expect(view.document.querySelector('img')).toBeNull();
     expect(view.document.body.textContent).not.toContain('private-confirmation');
     expect(JSON.stringify(card)).not.toContain('signature');
+  } finally {
+    await view.happyDOM.abort();
+  }
+});
+
+it('presents departments as a designed list card instead of a flat field dump', async () => {
+  expect(MCP_RESULT_CARD_URI).toBe('ui://shelfmerch/workspace-result-v8.html');
+  expect(MCP_RESULT_CARD_LEGACY_URIS).toContain('ui://shelfmerch/workspace-result-v7.html');
+  const card = entitiesListCard('List departments', { structuredContent: {
+    departments: [{
+      entityId: '123456789012345678901234',
+      name: 'Marketing Dep',
+      walletName: 'Microsoft Budget for Merchandise',
+      allocatedAmount: 10000,
+      spentAmount: 0,
+      remainingAmount: 10000,
+      expectedUsers: 10,
+      manager: { name: 'Riya', assigned: true },
+    }],
+    suggestedDepartments: [{ name: 'Sales', alreadyExists: false }],
+  } });
+  expect(card.title).toBe('Departments');
+  expect(card.subtitle).toBe('1 department');
+  expect(JSON.stringify(card)).not.toContain('123456789012345678901234');
+  expect(JSON.stringify(card)).not.toContain('Sales');
+
+  const view = new Window();
+  try {
+    view.openai = { theme: 'dark', toolResponseMetadata: { workspaceResultCard: card } };
+    view.document.write(readWorkspaceResultCard().contents[0].text);
+    view.eval(view.document.querySelector('script').textContent);
+    expect(view.document.querySelector('h1').textContent).toBe('Departments');
+    expect(view.document.getElementById('result-subtitle').textContent).toBe('1 department');
+    expect(view.document.querySelector('.department-wallet').textContent).toBe('Microsoft Budget for Merchandise');
+    expect(view.document.querySelector('.heading-icon svg')).not.toBeNull();
+    expect(view.document.querySelector('.department-name').textContent).toBe('Marketing Dep');
+    expect(view.document.body.textContent).toContain('₹10,000');
+    expect(view.document.body.textContent).toContain('Riya');
+    expect(view.document.body.textContent).not.toContain('Wallet');
+    expect(view.document.body.textContent).not.toContain('123456789012345678901234');
+  } finally {
+    await view.happyDOM.abort();
+  }
+});
+
+it('presents saved departments as a success receipt instead of a flat field dump', async () => {
+  const card = entitiesSetupCard('Set up departments', { structuredContent: {
+    walletId: 'abcdef123456789012345678',
+    totalAllocation: 50000,
+    balance: 169200,
+    allocatedAmount: 60000,
+    unallocatedAmount: 109200,
+    walletActivated: true,
+    departments: [{
+      entityId: '123456789012345678901234',
+      name: 'Sales',
+      allocatedAmount: 50000,
+      remainingAmount: 50000,
+      managerName: 'Mohan Bhagwat',
+      invitePending: false,
+    }],
+  } });
+  expect(card.title).toBe('Departments saved');
+  expect(card.subtitle).toBe('Saved successfully');
+  expect(card.tone).toBe('success');
+  expect(JSON.stringify(card)).not.toContain('abcdef123456789012345678');
+  expect(JSON.stringify(card)).not.toContain('123456789012345678901234');
+
+  const view = new Window();
+  try {
+    view.openai = { theme: 'dark', toolResponseMetadata: { workspaceResultCard: card } };
+    view.document.write(readWorkspaceResultCard().contents[0].text);
+    view.eval(view.document.querySelector('script').textContent);
+    expect(view.document.querySelector('h1').textContent).toBe('Departments saved');
+    expect(view.document.getElementById('result-subtitle').textContent).toBe('Saved successfully');
+    expect(view.document.querySelector('.card-heading').classList.contains('is-success')).toBe(true);
+    expect(view.document.querySelector('.sm-value').textContent).toBe('₹1,69,200');
+    expect(view.document.querySelector('.department-name').textContent).toBe('Sales');
+    expect(view.document.querySelector('main').textContent).toContain('Mohan Bhagwat');
+    expect(view.document.querySelector('main').textContent).toContain('₹1,09,200');
+    expect([...view.document.querySelectorAll('dt')].map((node) => node.textContent)).not.toContain('Name');
+    expect(view.document.querySelector('main').textContent).not.toContain('abcdef123456789012345678');
+  } finally {
+    await view.happyDOM.abort();
+  }
+});
+
+it('presents department setup preview as a review card instead of a flat field dump', async () => {
+  const card = entitiesSetupCard('Prepare department setup', { structuredContent: {
+    confirmationId: 'private-confirmation-id-value',
+    preview: {
+      walletId: 'abcdef123456789012345678',
+      currency: 'INR',
+      totalAllocation: 50000,
+      before: { balance: 169200, allocatedAmount: 10000, unallocatedAmount: 159200 },
+      after: { balance: 169200, allocatedAmount: 60000, unallocatedAmount: 109200 },
+      fundingPending: false,
+      departments: [{
+        name: 'Sales',
+        expectedUsers: 10,
+        budget: 50000,
+        managerName: 'Mohan Bhagwat',
+      }],
+    },
+  } });
+  expect(card.title).toBe('Review departments');
+  expect(card.subtitle).toContain('Confirm');
+  expect(JSON.stringify(card)).not.toContain('private-confirmation-id-value');
+  expect(JSON.stringify(card)).not.toContain('abcdef123456789012345678');
+
+  const view = new Window();
+  try {
+    view.openai = { theme: 'dark', toolResponseMetadata: { workspaceResultCard: card } };
+    view.document.write(readWorkspaceResultCard().contents[0].text);
+    view.eval(view.document.querySelector('script').textContent);
+    expect(view.document.querySelector('h1').textContent).toBe('Review departments');
+    expect(view.document.querySelector('.department-name').textContent).toBe('Sales');
+    expect(view.document.querySelector('main').textContent).toContain('Mohan Bhagwat');
+    expect(view.document.querySelector('main').textContent).toContain('₹50,000');
+    expect(view.document.querySelector('main').textContent).toContain('10');
+    expect([...view.document.querySelectorAll('dt')].map((node) => node.textContent)).toEqual(expect.arrayContaining(['Budget', 'Manager', 'Expected users']));
+    expect([...view.document.querySelectorAll('dt')].map((node) => node.textContent)).not.toContain('Name');
+    expect(view.document.querySelector('main').textContent).not.toContain('Funding pending');
+    expect(view.document.querySelector('main').textContent).not.toContain('private-confirmation-id-value');
   } finally {
     await view.happyDOM.abort();
   }
