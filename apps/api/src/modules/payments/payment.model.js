@@ -29,6 +29,8 @@ const paymentSchema = new mongoose.Schema(
       default: 'pending',
     },
     rawWebhookPayload: { type: Object, default: null },
+    /** Where Razorpay redirect checkout should return after settlement. */
+    checkoutReturn: { type: String, enum: ['copilot', ''], default: '' },
   },
   { timestamps: true },
 );

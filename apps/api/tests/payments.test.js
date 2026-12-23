@@ -187,6 +187,41 @@ describe('Razorpay checkout callback', () => {
     expect(funded.balance).toBe(0);
   });
 
+  it('returns a Copilot checkout to the tenant Copilot page after settling payment', async () => {
+    await Payment.create({
+      tenantId: tenant._id,
+      relatedType: 'wallet_funding',
+      relatedId: wallet._id,
+      userId: adminUser._id,
+      provider: 'razorpay',
+      providerRefId: 'order_callback_copilot',
+      razorpayOrderId: 'order_callback_copilot',
+      amount: 1000,
+      currency: 'INR',
+      status: 'pending',
+      checkoutReturn: 'copilot',
+    });
+
+    const res = await request(app)
+      .post('/api/v1/payments/razorpay/callback')
+      .type('form')
+      .send({
+        razorpay_order_id: 'order_callback_copilot',
+        razorpay_payment_id: 'pay_callback_copilot',
+        razorpay_signature: signCheckout('order_callback_copilot', 'pay_callback_copilot'),
+      });
+
+    expect(res.status).toBe(303);
+    expect(res.headers.location).toContain('/rubix/copilot?');
+    expect(res.headers.location).toContain('payment=received');
+    expect(res.headers.location).toContain(`wallet=${wallet._id}`);
+    expect(res.headers.location).not.toContain('/dashboard/wallets');
+
+    const funded = await Wallet.findOne({ _id: wallet._id, tenantId: tenant._id });
+    expect(funded.fundingDocument.approvalStatus).toBe('pending');
+    expect(funded.balance).toBe(0);
+  });
+
   it('rejects an invalid callback signature without creating a finance request', async () => {
     await Payment.create({
       tenantId: tenant._id,
