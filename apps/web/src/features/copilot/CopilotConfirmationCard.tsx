@@ -15,10 +15,16 @@ import { swagApprovalAction } from "./swagTimeline";
 import { amountLabel, completedPresentation, isSendPointsWorkflow, operationLabel, previewRows, sendPointsRows } from "./actionPresentation";
 import { shopStorefrontHref } from "@/lib/shopRedeemUrl";
 import { tenantPath } from "@/lib/workspaceSlug";
+import { openRazorpayCheckout } from "@/lib/razorpay";
+import { createRazorpayOrderApi, verifyRazorpayPaymentApi } from "@/services/mutations-api";
 
 const budgetAndFundingOperations = new Set([
-  "budget.allocate", "wallets.allocate", "wallets.topup", "wallets.payment_order", "wallets.payment_verify",
+  "budget.allocate", "wallets.allocate", "wallets.topup", "wallets.online_topup", "wallets.payment_order", "wallets.payment_verify",
 ]);
+
+function errorCode(err: unknown) {
+  return err && typeof err === "object" && "code" in err ? String((err as { code?: string }).code || "") : "";
+}
 
 function newIdempotencyKey() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
@@ -234,12 +240,67 @@ export function CopilotConfirmationCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [artifact.confirmationId, pending, readOnly]);
 
+  async function recordOnlineTopup() {
+    const result = await executeCopilotWriteApi(workflow, {
+      ...(artifact.request || {}),
+      confirmationId: artifact.confirmationId,
+      idempotencyKey,
+    });
+    await applyOutcome(toSuccessArtifact(workflow, result, artifact));
+  }
+
+  async function onConfirmOnlineTopup() {
+    const walletId = String(artifact.request?.walletId || preview.walletId || "");
+    const amount = Number(artifact.request?.amount ?? preview.amount);
+    const walletName = String(preview.walletName || "organization wallet");
+    if (!walletId || !Number.isFinite(amount) || amount < 1) {
+      throw new Error("This online top-up preview is incomplete. Ask Copilot to prepare it again.");
+    }
+    try {
+      const order = await createRazorpayOrderApi(walletId, amount, "wallet_funding");
+      await openRazorpayCheckout({
+        order,
+        walletName,
+        confirmClose: true,
+        onSuccess: async (response) => {
+          if (response.razorpay_order_id !== order.orderId) {
+            throw new Error("Payment does not match this checkout");
+          }
+          const verified = await verifyRazorpayPaymentApi({
+            razorpay_order_id: response.razorpay_order_id,
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature,
+          });
+          if (!verified.verified || verified.walletId !== walletId) {
+            throw new Error("Payment verification failed");
+          }
+        },
+      });
+      await recordOnlineTopup();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Payment could not be started";
+      if (message === "Payment cancelled") {
+        setError("Payment cancelled");
+        return;
+      }
+      if (errorCode(err) === "FUNDING_PENDING" || /pending finance approval/i.test(message)) {
+        await recordOnlineTopup();
+        return;
+      }
+      throw err;
+    }
+  }
+
   async function onConfirm() {
     if (readOnly || (!pending && !resumable) || busy || actionRef.current) return;
     actionRef.current = true;
     setBusy(true);
     setError(null);
     try {
+      if (workflow === "wallets.online_topup") {
+        await onConfirmOnlineTopup();
+        return;
+      }
       const result = await executeCopilotWriteApi(workflow, {
         ...(artifact.request || {}),
         confirmationId: artifact.confirmationId,
@@ -271,7 +332,9 @@ export function CopilotConfirmationCard({
         // Fall through to the original error.
       }
       setError(message);
-      await applyOutcome({ ...artifact, status: "failed" });
+      if (workflow !== "wallets.online_topup") {
+        await applyOutcome({ ...artifact, status: "failed" });
+      }
     } finally {
       actionRef.current = false;
       setBusy(false);
@@ -384,7 +447,7 @@ export function CopilotConfirmationCard({
         {sendPointsRows(artifact.progress, true).map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
       </dl> : null}
       {pending ? <>
-        {workflow !== 'swag.collection' && !departmentSetup ? <p className="sm-copilot-confirm__note">Review these details before confirming. Cancel dismisses this request.</p> : null}
+        {workflow !== 'swag.collection' && !departmentSetup ? <p className="sm-copilot-confirm__note">{workflow === "wallets.online_topup" ? "Confirm & pay opens Razorpay checkout. The wallet balance stays unchanged until finance approval." : "Review these details before confirming. Cancel dismisses this request."}</p> : null}
         {workflow === "shops.create" ? <p className="sm-copilot-confirm__note">Confirming creates and publishes this new store as Live.</p> : null}
         {workflow === "campaigns.points_draft" ? <p className="sm-copilot-confirm__note">Saving this draft does not debit funds or send invitations. Credit allocation and launch require separate confirmations.</p> : null}
         {workflow === "campaigns.allocate_credits" ? <p className="sm-copilot-confirm__note">This confirms INR-backed campaign credits. The wallet is debited only at launch, which requires a separate confirmation.</p> : null}
@@ -397,7 +460,7 @@ export function CopilotConfirmationCard({
         {workflow === 'swag.collection' && preview.action !== 'apply' && onEditSwag ? <button type="button" className="sm-copilot-confirm__cancel" disabled={busy} onClick={onEditSwag}>Back / Edit</button> : null}
         <button type="button" className="sm-copilot-confirm__cancel" onClick={() => void onCancel()} disabled={busy}>Cancel</button>
         <button type="button" className="sm-copilot-confirm__ok" onClick={() => void onConfirm()} disabled={busy}>
-          {busy ? <LoaderCircle size={16} className="sm-copilot-spin" aria-hidden="true" /> : null}{workflow === "swag.collection" ? preview.action === "publish" ? "Confirm & Publish" : preview.action === "apply" ? applyLabel : "Confirm & Save Design" : combined ? "Confirm & Send Points" : "Confirm"}
+          {busy ? <LoaderCircle size={16} className="sm-copilot-spin" aria-hidden="true" /> : null}{workflow === "swag.collection" ? preview.action === "publish" ? "Confirm & Publish" : preview.action === "apply" ? applyLabel : "Confirm & Save Design" : combined ? "Confirm & Send Points" : workflow === "wallets.online_topup" ? "Confirm & pay" : "Confirm"}
         </button>
       </div> : null}
       {resumable && !readOnly ? <div className="sm-copilot-confirm__actions">

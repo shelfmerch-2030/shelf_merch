@@ -97,12 +97,18 @@ import {
   budgetPrepareInputSchema,
 } from '../mcp/budgetsWrite.js';
 import {
-  WALLETS_PREPARE_TOPUP_DESCRIPTION,
   WALLETS_EXECUTE_TOPUP_DESCRIPTION,
   prepareWalletTopupForCaller,
   executeWalletTopupForCaller,
   walletsPrepareTopupInputSchema,
 } from '../mcp/walletsTopupWrite.js';
+import {
+  COPILOT_WALLETS_PREPARE_TOPUP_DESCRIPTION,
+  WALLETS_PREPARE_ONLINE_TOPUP_DESCRIPTION,
+  WALLETS_EXECUTE_ONLINE_TOPUP_DESCRIPTION,
+  prepareWalletOnlineTopupForCaller,
+  walletsPrepareOnlineTopupInputSchema,
+} from './copilotOnlineTopup.js';
 import {
   WALLETS_PREPARE_DOCUMENT_UPLOAD_DESCRIPTION,
   WALLETS_GET_DOCUMENT_UPLOAD_DESCRIPTION,
@@ -699,12 +705,25 @@ export function buildCopilotToolDefinitions() {
     prepareTool({
       name: 'wallets_prepare_topup',
       area: 'wallets',
-      description: WALLETS_PREPARE_TOPUP_DESCRIPTION,
+      description: COPILOT_WALLETS_PREPARE_TOPUP_DESCRIPTION,
       schema: walletsPrepareTopupInputSchema,
       run: prepareWalletTopupForCaller,
       operation: 'wallets.topup',
     }),
     executeGateTool({ name: 'wallets_execute_topup', area: 'wallets', description: WALLETS_EXECUTE_TOPUP_DESCRIPTION }),
+    prepareTool({
+      name: 'wallets_prepare_online_topup',
+      area: 'wallets',
+      description: WALLETS_PREPARE_ONLINE_TOPUP_DESCRIPTION,
+      schema: walletsPrepareOnlineTopupInputSchema,
+      run: prepareWalletOnlineTopupForCaller,
+      operation: 'wallets.online_topup',
+    }),
+    executeGateTool({
+      name: 'wallets_execute_online_topup',
+      area: 'wallets',
+      description: WALLETS_EXECUTE_ONLINE_TOPUP_DESCRIPTION,
+    }),
     uploadPrepareTool({
       name: 'wallets_prepare_document_upload',
       area: 'wallets',

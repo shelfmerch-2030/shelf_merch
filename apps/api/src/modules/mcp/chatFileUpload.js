@@ -64,8 +64,13 @@ export const CHAT_UPLOADS = {
     tool: 'wallets_store_chat_document',
     statusTool: 'wallets_get_document_upload',
     button: 'Upload document',
+<<<<<<< HEAD
     uri: 'ui://shelfmerch/upload-wallet-document-v24.html',
     legacyUris: ['ui://shelfmerch/upload-wallet-document.html', 'ui://shelfmerch/upload-wallet-document-v2.html', 'ui://shelfmerch/upload-wallet-document-v3.html', 'ui://shelfmerch/upload-wallet-document-v4.html', 'ui://shelfmerch/upload-wallet-document-v5.html', 'ui://shelfmerch/upload-wallet-document-v6.html', 'ui://shelfmerch/upload-wallet-document-v7.html', 'ui://shelfmerch/upload-wallet-document-v8.html', 'ui://shelfmerch/upload-wallet-document-v9.html', 'ui://shelfmerch/upload-wallet-document-v10.html', 'ui://shelfmerch/upload-wallet-document-v11.html', 'ui://shelfmerch/upload-wallet-document-v12.html', 'ui://shelfmerch/upload-wallet-document-v13.html', 'ui://shelfmerch/upload-wallet-document-v14.html', 'ui://shelfmerch/upload-wallet-document-v15.html', 'ui://shelfmerch/upload-wallet-document-v16.html', 'ui://shelfmerch/upload-wallet-document-v17.html', 'ui://shelfmerch/upload-wallet-document-v18.html', 'ui://shelfmerch/upload-wallet-document-v19.html', 'ui://shelfmerch/upload-wallet-document-v20.html', 'ui://shelfmerch/upload-wallet-document-v21.html', 'ui://shelfmerch/upload-wallet-document-v22.html', 'ui://shelfmerch/upload-wallet-document-v23.html'],
+=======
+    uri: 'ui://shelfmerch/upload-wallet-document-v23.html',
+    legacyUris: ['ui://shelfmerch/upload-wallet-document.html', 'ui://shelfmerch/upload-wallet-document-v2.html', 'ui://shelfmerch/upload-wallet-document-v3.html', 'ui://shelfmerch/upload-wallet-document-v4.html', 'ui://shelfmerch/upload-wallet-document-v5.html', 'ui://shelfmerch/upload-wallet-document-v6.html', 'ui://shelfmerch/upload-wallet-document-v7.html', 'ui://shelfmerch/upload-wallet-document-v8.html', 'ui://shelfmerch/upload-wallet-document-v9.html', 'ui://shelfmerch/upload-wallet-document-v10.html', 'ui://shelfmerch/upload-wallet-document-v11.html', 'ui://shelfmerch/upload-wallet-document-v12.html', 'ui://shelfmerch/upload-wallet-document-v13.html', 'ui://shelfmerch/upload-wallet-document-v14.html', 'ui://shelfmerch/upload-wallet-document-v15.html', 'ui://shelfmerch/upload-wallet-document-v16.html', 'ui://shelfmerch/upload-wallet-document-v17.html', 'ui://shelfmerch/upload-wallet-document-v18.html', 'ui://shelfmerch/upload-wallet-document-v19.html', 'ui://shelfmerch/upload-wallet-document-v20.html', 'ui://shelfmerch/upload-wallet-document-v21.html', 'ui://shelfmerch/upload-wallet-document-v22.html'],
+>>>>>>> staging
     scope: 'wallets:setup',
     title: 'Upload PO / Agreement',
     mime: 'application/pdf',
