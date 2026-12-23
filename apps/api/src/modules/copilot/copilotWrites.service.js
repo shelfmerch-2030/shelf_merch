@@ -58,6 +58,12 @@ import {
   walletsExecuteTopupInputSchema,
 } from '../mcp/walletsTopupWrite.js';
 import {
+  prepareWalletOnlineTopupForCaller,
+  executeWalletOnlineTopupForCaller,
+  walletsPrepareOnlineTopupInputSchema,
+  walletsExecuteOnlineTopupInputSchema,
+} from './copilotOnlineTopup.js';
+import {
   prepareWalletSetupForCaller,
   executeWalletSetupForCaller,
   prepareWalletPaymentOrderForCaller,
@@ -218,6 +224,16 @@ export const COPILOT_WRITE_WORKFLOWS = {
     prepare: prepareWalletTopupForCaller,
     execute: executeWalletTopupForCaller,
     validationMessage: 'Wallet top-up details are not valid',
+  },
+  'wallets.online_topup': {
+    writeFlag: 'walletTopup',
+    operation: 'wallets.online_topup',
+    entityTypeOnExecute: 'Wallet',
+    prepareSchema: walletsPrepareOnlineTopupInputSchema,
+    executeSchema: walletsExecuteOnlineTopupInputSchema,
+    prepare: prepareWalletOnlineTopupForCaller,
+    execute: executeWalletOnlineTopupForCaller,
+    validationMessage: 'Online top-up details are not valid',
   },
   'wallets.setup': {
     writeFlag: 'walletSetup',
@@ -420,9 +436,12 @@ export async function executeCopilotWrite(req, workflowId, body) {
   try {
     result = await wf.execute(toolCtxFromReq(req), parsed.data);
   } catch (error) {
-    await recordCopilotWriteOutcome({ tenantId: req.tenantId, userId: req.user.userId, workflow: workflowId,
-      confirmationId: parsed.data.confirmationId,
-      state: error?.code === 'CONFIRMATION_EXPIRED' ? 'expired' : 'failed', errorCode: error?.code || 'MCP_WRITE_FAILED' });
+    // Checkout can still be completed after this retryable miss; keep the confirmation pending.
+    if (error?.code !== 'PAYMENT_REQUIRED') {
+      await recordCopilotWriteOutcome({ tenantId: req.tenantId, userId: req.user.userId, workflow: workflowId,
+        confirmationId: parsed.data.confirmationId,
+        state: error?.code === 'CONFIRMATION_EXPIRED' ? 'expired' : 'failed', errorCode: error?.code || 'MCP_WRITE_FAILED' });
+    }
     throw error;
   }
   await recordCopilotWriteOutcome({ tenantId: req.tenantId, userId: req.user.userId, workflow: workflowId,

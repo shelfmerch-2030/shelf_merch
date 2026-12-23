@@ -13,11 +13,12 @@ describe('copilot MCP catalog', () => {
       new URL('../src/modules/mcp/createShelfMerchMcp.js', import.meta.url),
       'utf8',
     );
-    expect(COPILOT_MCP_CATALOG).toHaveLength(72);
-    expect(new Set(COPILOT_MCP_TOOL_NAMES).size).toBe(72);
+    expect(COPILOT_MCP_CATALOG).toHaveLength(74);
+    expect(new Set(COPILOT_MCP_TOOL_NAMES).size).toBe(74);
     expect(COPILOT_MCP_CATALOG.filter(row => row.embeddedOnly).map(row => row.name).sort()).toEqual([
       'campaigns_execute_send_points', 'campaigns_prepare_send_points',
       'swag_configure', 'swag_execute_collection', 'swag_prepare_collection',
+      'wallets_execute_online_topup', 'wallets_prepare_online_topup',
     ]);
     const publicTools = COPILOT_MCP_CATALOG.filter(row => !row.embeddedOnly);
     expect(publicTools).toHaveLength(67);
@@ -29,9 +30,9 @@ describe('copilot MCP catalog', () => {
     const counts = catalogCounts();
     // READ + upload_status = 23; PREPARE + upload_prepare = 23; EXECUTE = 21
     expect(counts.read + counts.upload_status).toBe(24);
-    expect(counts.prepare + counts.upload_prepare).toBe(25);
-    expect(counts.execute).toBe(23);
-    expect(counts.total).toBe(72);
+    expect(counts.prepare + counts.upload_prepare).toBe(26);
+    expect(counts.execute).toBe(24);
+    expect(counts.total).toBe(74);
   });
 
   it('never marks EXECUTE tools as model-visible', () => {
