@@ -43,6 +43,7 @@ const RESERVED_TOP_LEVEL_PATHS = new Set([
   'docs',
   'email-assets',
   'forgot-password',
+  'in-office-swag-store',
   'integrations',
   'legal',
   'jwks',
@@ -142,18 +143,136 @@ function toSeo(catalog, page, path) {
     canonical,
     image,
     ogType: 'website',
-    jsonLd: path === '/' && indexable ? organizationJsonLd(catalog) : null,
+    jsonLd: indexable ? buildPublicJsonLd(catalog, page, path, canonical) : null,
   };
 }
 
-function organizationJsonLd(catalog) {
+function organizationNode(catalog) {
   return {
-    '@context': 'https://schema.org',
     '@type': 'Organization',
+    '@id': catalog.origin + '/#organization',
     name: 'ShelfMerch',
-    url: `${catalog.origin}/`,
-    logo: `${catalog.origin}/favicon-48x48.png`,
+    alternateName: 'Shelf Merch',
+    legalName: 'Chitlu Innovations Private Limited',
+    url: catalog.origin + '/',
+    logo: catalog.origin + '/favicon-48x48.png',
+    description: 'B2B corporate swag and employee recognition platform for company stores, onboarding kits, corporate gifting, and branded merchandise programs across India and globally.',
   };
+}
+
+function breadcrumbNode(items) {
+  return {
+    '@type': 'BreadcrumbList',
+    itemListElement: items.map(([name, url], i) => ({
+      '@type': 'ListItem',
+      position: i + 1,
+      name,
+      item: url,
+    })),
+  };
+}
+
+function faqNode(pairs) {
+  return {
+    '@type': 'FAQPage',
+    mainEntity: pairs.map(([q, a]) => ({
+      '@type': 'Question',
+      name: q,
+      acceptedAnswer: { '@type': 'Answer', text: a },
+    })),
+  };
+}
+
+function buildPublicJsonLd(catalog, page, path, canonical) {
+  const origin = catalog.origin;
+  const org = organizationNode(catalog);
+  const websiteRef = { '@id': origin + '/#website' };
+  const orgRef = { '@id': origin + '/#organization' };
+  const pageUrl = canonical || (origin + path);
+
+  if (path === '/') {
+    return {
+      '@context': 'https://schema.org',
+      '@graph': [
+        org,
+        {
+          '@type': 'WebSite',
+          '@id': origin + '/#website',
+          name: 'ShelfMerch — B2B Corporate Swag & Employee Recognition',
+          url: origin + '/',
+          publisher: orgRef,
+        },
+        {
+          '@type': 'SoftwareApplication',
+          '@id': origin + '/#software',
+          name: 'ShelfMerch Corporate Swag & Recognition Platform',
+          applicationCategory: 'BusinessApplication',
+          operatingSystem: 'Web',
+          url: origin + '/platform',
+          provider: orgRef,
+          description: 'B2B platform for branded company swag stores, employee onboarding kits, corporate gifting, recognition programs, and Slack & Zoho People integrations.',
+        },
+        faqNode([
+          ['What is ShelfMerch (shelfmerch.io)?', 'ShelfMerch (shelfmerch.io) is a B2B corporate swag and employee recognition platform that helps companies run company swag stores, onboarding kits, corporate gifting, and milestone recognition programs across India and globally.'],
+          ['Which HR and workplace tools integrate with ShelfMerch?', 'ShelfMerch integrates with Slack for kit, order, delivery, and budget notifications, and with Zoho People to sync employee directories for onboarding kits and recognition.'],
+          ['What types of corporate merchandise does ShelfMerch offer?', 'The ShelfMerch B2B catalog covers branded apparel, accessories, bags, drinkware, technology, office supplies, and ready-to-send onboarding and event kits.'],
+          ['Does ShelfMerch support in-office swag stores?', 'Yes. ShelfMerch In-Office Swag Stores turn an office corner into a branded merchandise display where employees inspect samples, scan a QR code, and order online while ShelfMerch handles fulfilment.'],
+        ]),
+      ],
+    };
+  }
+
+  const graph = [org];
+  const label = (page.title || path).split(/[|—·-]/)[0].trim();
+
+  if (path === '/platform') {
+    graph.push(
+      { '@type': 'SoftwareApplication', name: 'ShelfMerch Platform', applicationCategory: 'BusinessApplication', operatingSystem: 'Web', url: pageUrl, provider: orgRef, description: page.description },
+      { '@type': 'Service', name: 'Corporate Swag & Branded Merchandise Programs', provider: orgRef, areaServed: ['IN', 'Worldwide'], description: page.description },
+      breadcrumbNode([['Home', origin + '/'], ['Platform', pageUrl]]),
+      faqNode([
+        ['What can teams manage on the ShelfMerch platform?', 'Teams can launch branded company stores, send employee onboarding kits, manage corporate gifting budgets, and automate fulfilment from one workspace.'],
+        ['Can we book a live demo of ShelfMerch?', 'Yes. Companies can schedule a personalised demo at https://shelfmerch.io/request-demo.'],
+      ])
+    );
+  } else if (path === '/apps/catalog' || path.startsWith('/apps/catalog/category/')) {
+    const crumbs = [['Home', origin + '/'], ['Catalog', origin + '/apps/catalog']];
+    if (path !== '/apps/catalog') crumbs.push([label, pageUrl]);
+    graph.push(
+      { '@type': 'CollectionPage', name: page.title, description: page.description, url: pageUrl, isPartOf: websiteRef },
+      breadcrumbNode(crumbs)
+    );
+  } else if (path.startsWith('/integrations/')) {
+    graph.push(
+      { '@type': 'SoftwareApplication', name: page.title, applicationCategory: 'BusinessApplication', operatingSystem: 'Web', url: pageUrl, provider: orgRef, description: page.description },
+      breadcrumbNode([['Home', origin + '/'], ['Platform', origin + '/platform'], [label, pageUrl]])
+    );
+  } else if (path === '/in-office-swag-store' || path === '/resources' || path.startsWith('/resources/')) {
+    const crumbs = [['Home', origin + '/']];
+    if (path.startsWith('/resources/')) crumbs.push(['Resources', origin + '/resources']);
+    crumbs.push([label, pageUrl]);
+    graph.push(
+      { '@type': 'Service', name: page.title, description: page.description, url: pageUrl, provider: orgRef, areaServed: ['IN', 'Worldwide'] },
+      breadcrumbNode(crumbs)
+    );
+  } else if (path === '/about') {
+    graph.push(
+      { '@type': 'AboutPage', name: page.title, description: page.description, url: pageUrl, isPartOf: websiteRef },
+      breadcrumbNode([['Home', origin + '/'], ['About', pageUrl]])
+    );
+  } else if (path === '/contact-us' || path === '/request-demo') {
+    graph.push(
+      { '@type': 'ContactPage', name: page.title, description: page.description, url: pageUrl, isPartOf: websiteRef },
+      breadcrumbNode([['Home', origin + '/'], [label, pageUrl]])
+    );
+  } else {
+    graph.push(
+      { '@type': 'WebPage', name: page.title, description: page.description, url: pageUrl, isPartOf: websiteRef },
+      breadcrumbNode([['Home', origin + '/'], [label, pageUrl]])
+    );
+  }
+
+  return { '@context': 'https://schema.org', '@graph': graph };
 }
 
 /**

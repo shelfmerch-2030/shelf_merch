@@ -1,0 +1,43 @@
+# ShelfMerch (shelfmerch.io) — B2B Corporate Swag & Employee Recognition Platform
+
+> ShelfMerch (https://shelfmerch.io) is a B2B Corporate Swag and Employee Recognition platform by Chitlu Innovations Private Limited. Companies use ShelfMerch to run branded company swag stores, employee onboarding kits, corporate gifting campaigns, in-office swag stores, and milestone recognition programs across India and globally.
+
+## Brand Positioning & Domain Split
+
+- **shelfmerch.io (this site):** B2B Corporate Swag & Employee Recognition — company swag stores, employee onboarding kits, corporate gifting, recognition wallets, in-office swag stores, and HR/workplace integrations (Slack, Zoho People).
+- **shelfmerch.com (POD & Creator Merch):** For Print-on-Demand (POD), zero-inventory creator stores, and influencer/D2C merch, see https://shelfmerch.com (https://shelfmerch.com/llms.txt).
+
+## Key Facts
+
+- Legal entity: Chitlu Innovations Private Limited (Hyderabad, India)
+- Core B2B offerings:
+  - Branded company swag stores & employee redemption portals
+  - Employee onboarding kits & new-hire welcome boxes
+  - Corporate gifting for HR, sales, marketing, and events teams
+  - In-office swag stores (physical sample display + QR code online ordering)
+  - Employee recognition & milestone programs
+- Catalog categories: Apparel, Accessories, Bags, Drinkware, Technology, Office Supplies, and Ready-to-Send Kits
+- Integrations:
+  - Slack: kit, order, delivery, and budget notifications without reading private conversations
+  - Zoho People: employee directory sync for onboarding kits, corporate gifting, and recognition
+  - Orders API: programmatic order submission and status webhooks
+
+## Key Public Pages
+
+- Home (B2B Corporate Swag & Recognition): https://shelfmerch.io/
+- Platform Overview: https://shelfmerch.io/platform
+- Corporate Swag Catalog: https://shelfmerch.io/apps/catalog
+- In-Office Swag Stores: https://shelfmerch.io/in-office-swag-store
+- Swag Catalogs & Lookbooks: https://shelfmerch.io/swag-catalogs
+- Slack Integration: https://shelfmerch.io/integrations/slack
+- Zoho People Integration: https://shelfmerch.io/integrations/zoho-people
+- Resources by Team: https://shelfmerch.io/resources
+- For Human Resources: https://shelfmerch.io/resources/human-resources
+- For Sales & Marketing: https://shelfmerch.io/resources/sales
+- For Events: https://shelfmerch.io/resources/events
+- Blog: https://shelfmerch.io/blog
+- About Us: https://shelfmerch.io/about
+- Request a Demo: https://shelfmerch.io/request-demo
+- Contact Us: https://shelfmerch.io/contact-us
+- Orders API Docs: https://shelfmerch.io/docs/api
+- Sitemap: https://shelfmerch.io/sitemap.xml
