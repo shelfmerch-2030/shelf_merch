@@ -27,7 +27,7 @@ afterEach(() => {
 });
 const base: CopilotConfirmationArtifact = {
   kind: "confirmation",
-  operation: "shops.create",
+  operation: "shops.update",
   confirmationId: "presentation-fixture-confirmation",
   status: "pending",
   preview: { name: "AI Store", currencyMode: "points" },
@@ -46,7 +46,7 @@ it.each([
   "renders authoritative %s without reconstructing pending PREPARE or calling recovery",
   (status, label) => {
     render(<CopilotConfirmationCard artifact={{ ...base, status }} onChange={vi.fn()} />);
-    expect(screen.getByRole("group", { name: `${label} Create store` })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: `${label} Update store` })).toBeInTheDocument();
     expect(
       screen.getByText("Original preview · proposed values").closest("details"),
     ).not.toHaveAttribute("open");
@@ -78,7 +78,7 @@ it("renders PREPARE with a friendly heading and native keyboard buttons", () => 
     expect(button).toHaveAttribute("type", "button");
     expect(button).not.toBeDisabled();
   }
-  expect(screen.queryByText(/shops\.create|Outdated request|999999/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/shops\.update|Outdated request|999999/)).not.toBeInTheDocument();
 });
 it.each(Object.keys(operationLabels))("uses readable completion headings for %s", (operation) => {
   const p = completedPresentation(operation, {});
@@ -105,7 +105,7 @@ it("shows only verified store fields and existing actions even when saved presen
     />,
   );
   expect(screen.getByText("AI Store is now Live.")).toBeInTheDocument();
-  expect(screen.getByText("Points")).toBeInTheDocument();
+  expect(screen.getByText("Points (₹1 = 2 Points)")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "View Store" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Manage Store" })).toBeInTheDocument();
   expect(screen.queryByText(/Click Confirm|Forged financial/)).not.toBeInTheDocument();
