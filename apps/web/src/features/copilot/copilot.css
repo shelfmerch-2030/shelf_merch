@@ -2035,6 +2035,162 @@
 .sm-copilot-bubble + .sm-copilot-financial-result,
 .sm-copilot-financial-result + .sm-copilot-financial-result { margin-top: .85em; }
 
+.sm-copilot-wallet-receipt-wrap,
+.sm-copilot-financial-result:has(.sm-copilot-wallet-receipt) {
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: min(100%, 38rem);
+  min-width: 0;
+  margin-top: 12px;
+}
+.sm-copilot-wallet-receipt {
+  display: grid;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: clamp(14px, 3vw, 20px);
+  border: 1px solid var(--cp-line);
+  border-radius: 16px;
+  background: var(--cp-surface);
+  color: var(--cp-ink);
+  text-align: left;
+}
+.sm-copilot-wallet-receipt__title {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.35;
+  font-weight: 700;
+  letter-spacing: -.015em;
+}
+.sm-copilot-wallet-receipt__wallet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sm-copilot-wallet-receipt__wallet h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.sm-copilot-wallet-receipt__status {
+  display: inline-block;
+  width: fit-content;
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: var(--cp-canvas);
+  color: var(--cp-ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+.sm-copilot-wallet-receipt__status[data-tone="pending"] {
+  color: #ffda8b;
+  background: #493414;
+}
+.sm-copilot-wallet-receipt__status[data-tone="failure"] {
+  color: #ffada7;
+  background: #4a2424;
+}
+.sm-copilot-wallet-receipt__muted {
+  color: var(--cp-muted);
+  font-size: 13px;
+}
+.sm-copilot-wallet-receipt__amount {
+  display: block;
+  margin: 0;
+  color: #5ce49a;
+  font-size: clamp(28px, 6vw, 44px);
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+}
+.sm-copilot-wallet-receipt__bar {
+  display: flex;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--cp-line);
+}
+.sm-copilot-wallet-receipt__bar .allocated { background: #a8bbdf; }
+.sm-copilot-wallet-receipt__bar .available { background: #37c57b; }
+.sm-copilot-wallet-receipt__rows {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding-block-start: 14px;
+  border-block-start: 1px solid var(--cp-line);
+}
+.sm-copilot-wallet-receipt__rows > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 10px 16px;
+}
+.sm-copilot-wallet-receipt__rows dt { color: var(--cp-muted); }
+.sm-copilot-wallet-receipt__rows dd {
+  margin: 0;
+  text-align: end;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.sm-copilot-wallet-receipt__note {
+  margin: 0;
+  color: var(--cp-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.sm-copilot-wallet-receipt__actions {
+  display: grid;
+  gap: 8px;
+}
+.sm-copilot-wallet-receipt__ok,
+.sm-copilot-wallet-receipt__cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 42px;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+}
+.sm-copilot-wallet-receipt__ok {
+  border: 1px solid transparent;
+  background: #ededed;
+  color: #171717;
+}
+.sm-copilot-wallet-receipt__cancel {
+  border: 1px solid var(--cp-line);
+  background: transparent;
+  color: var(--cp-ink);
+}
+.sm-copilot-wallet-receipt__ok:disabled,
+.sm-copilot-wallet-receipt__cancel:disabled {
+  cursor: wait;
+  opacity: .65;
+}
+.sm-copilot-wallet-receipt :is(button, a):focus-visible {
+  outline: 2px solid var(--cp-accent);
+  outline-offset: 3px;
+}
+@media (max-width: 520px) {
+  .sm-copilot-wallet-receipt__rows > div {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px 12px;
+  }
+}
+
 /* Assistant-associated Swag interactions share the transcript's flow. */
 .sm-swag-interaction { margin-top: 12px; min-width: 0; }
 .sm-swag-interaction fieldset { display: grid; gap: 10px; border: 0; padding: 8px 0; }

@@ -18,6 +18,11 @@ import { tenantPath } from "@/lib/workspaceSlug";
 import { openRazorpayCheckout } from "@/lib/razorpay";
 import { createRazorpayOrderApi, verifyRazorpayPaymentApi } from "@/services/mutations-api";
 import { rememberCopilotOnlineTopup } from "./copilotOnlineTopupReturn";
+import {
+  CopilotWalletReceipt,
+  onlineTopupPreviewRows,
+  onlineTopupResultRows,
+} from "./CopilotWalletReceipt";
 
 const budgetAndFundingOperations = new Set([
   "budget.allocate", "wallets.allocate", "wallets.topup", "wallets.online_topup", "wallets.payment_order", "wallets.payment_verify",
@@ -402,6 +407,26 @@ export function CopilotConfirmationCard({
   const previewContent = departmentSetup ? <DepartmentSetupPreview preview={preview} request={artifact.request} /> : rows.length ? <dl className="sm-copilot-confirm__preview">
     {rows.map((row, index) => <div key={`${row.label}-${index}`}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
   </dl> : <p className="sm-copilot-confirm__note">Preview details are unavailable.</p>;
+  if (terminal && workflow === "wallets.online_topup") {
+    const failed = Boolean(error) || artifact.status === "failed";
+    return <div className="sm-copilot-financial-result">
+      <CopilotWalletReceipt
+        title="Review top-up request"
+        walletName={String(preview.walletName || "Organisation wallet")}
+        amount={preview.amount}
+        currency={preview.currency}
+        status={stateLabel}
+        statusTone={failed ? "failure" : "neutral"}
+        rows={onlineTopupPreviewRows(preview)}
+        source={preview}
+        showBar
+        note={error || artifact.message || (artifact.status === "cancelled" ? "This confirmation was cancelled."
+          : artifact.status === "completed" ? "The backend reports this confirmation as completed."
+            : "Check the operation status before preparing another change.")}
+        noteRole={failed ? "alert" : "status"}
+      />
+    </div>;
+  }
   if (terminal && budgetAndFundingOperations.has(workflow)) {
     return <div className="sm-copilot-md sm-copilot-financial-result">
       <p role={error || artifact.status === "failed" ? "alert" : "status"}>
@@ -438,6 +463,28 @@ export function CopilotConfirmationCard({
         </button>
       </div>}
       {!readOnly && swagUnverified && <button type="button" className="sm-copilot-confirm__cancel" disabled={busy} onClick={() => void onCheckStatus()}>Check publication status</button>}
+    </div>;
+  }
+  if (workflow === "wallets.online_topup") {
+    return <div className="sm-copilot-wallet-receipt-wrap" data-tone={tone} aria-busy={busy} role="group" aria-label={`${pending ? "Confirm" : stateLabel} Review top-up request`}>
+      <CopilotWalletReceipt
+        title="Review top-up request"
+        walletName={String(preview.walletName || "Organisation wallet")}
+        amount={preview.amount}
+        currency={preview.currency}
+        rows={onlineTopupPreviewRows(preview)}
+        source={preview}
+        showBar
+        note="Confirm & pay opens Razorpay checkout. The wallet balance stays unchanged until finance approval."
+      >
+        {error ? <p className="sm-copilot-attach-error" role="alert">{error}</p> : null}
+        {pending && !readOnly ? <div className="sm-copilot-wallet-receipt__actions">
+          <button type="button" className="sm-copilot-wallet-receipt__cancel" onClick={() => void onCancel()} disabled={busy}>Cancel</button>
+          <button type="button" className="sm-copilot-wallet-receipt__ok" onClick={() => void onConfirm()} disabled={busy}>
+            {busy ? <LoaderCircle size={16} className="sm-copilot-spin" aria-hidden="true" /> : null}{busy ? "Opening checkout…" : "Confirm & pay"}
+          </button>
+        </div> : null}
+      </CopilotWalletReceipt>
     </div>;
   }
   return (
@@ -522,6 +569,32 @@ export function CopilotWriteSuccess({ artifact, onContinueSwag, onApplyLogo }: {
     ...(storefront ? [{ label: "View Store", href: storefront, external: true }] : []),
     ...(isStore && shopId ? [{ label: "Manage Store", href: tenantPath(`/shops/${shopId}`) }] : []),
   ];
+  if (artifact.operation === "wallets.online_topup") {
+    const pendingApproval = entity.fundingPending === true
+      || entity.fundingApprovalStatus === "pending"
+      || entity.nextStep === "finance_approval"
+      || String(entity.status || "").toLowerCase() === "pending_approval";
+    return <div className="sm-copilot-financial-result" data-tone={pendingApproval ? "pending" : presentation.tone} role="status">
+      <CopilotWalletReceipt
+        title={pendingApproval ? "Payment received" : presentation.title}
+        walletName={String(entity.name || entity.walletName || "Organisation wallet")}
+        amount={entity.requestedAmount ?? entity.amount}
+        currency={entity.currency}
+        status={pendingApproval ? String(entity.fundingApprovalStatus || "pending") : undefined}
+        statusTone={pendingApproval ? "pending" : undefined}
+        rows={onlineTopupResultRows(entity)}
+        source={entity}
+        showBar
+        note={pendingApproval
+          ? "Finance approval is pending. The wallet balance stays unchanged until finance approval."
+          : presentation.message}
+      />
+      {actions.length ? <div className="sm-copilot-wallet-receipt__actions">
+        {actions.map(action => <a key={action.label} className="sm-copilot-wallet-receipt__cancel" href={action.href}
+          target={action.external ? "_blank" : undefined} rel={action.external ? "noreferrer noopener" : undefined}>{action.label}</a>)}
+      </div> : null}
+    </div>;
+  }
   if (budgetAndFundingOperations.has(artifact.operation)) {
     return <div className="sm-copilot-md sm-copilot-financial-result" data-tone={presentation.tone} role="status">
       <p><strong>{presentation.title}.</strong> {presentation.message}</p>
