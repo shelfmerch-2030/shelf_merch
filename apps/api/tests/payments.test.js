@@ -222,6 +222,52 @@ describe('Razorpay checkout callback', () => {
     expect(funded.balance).toBe(0);
   });
 
+  it('returns checkout to the site origin when CLIENT_URL is the Google OAuth SPA route', async () => {
+    const previous = {
+      CLIENT_URL: env.CLIENT_URL,
+      APP_URL: env.APP_URL,
+      BASE_URL: env.BASE_URL,
+    };
+    env.APP_URL = 'https://shelfmerch.io';
+    env.BASE_URL = 'https://shelfmerch.io';
+    env.CLIENT_URL = 'https://shelfmerch.io/auth/google';
+
+    try {
+      await Payment.create({
+        tenantId: tenant._id,
+        relatedType: 'wallet_funding',
+        relatedId: wallet._id,
+        userId: adminUser._id,
+        provider: 'razorpay',
+        providerRefId: 'order_callback_google_client',
+        razorpayOrderId: 'order_callback_google_client',
+        amount: 1000,
+        currency: 'INR',
+        status: 'pending',
+        checkoutReturn: 'copilot',
+      });
+
+      const res = await request(app)
+        .post('/api/v1/payments/razorpay/callback')
+        .type('form')
+        .send({
+          razorpay_order_id: 'order_callback_google_client',
+          razorpay_payment_id: 'pay_callback_google_client',
+          razorpay_signature: signCheckout('order_callback_google_client', 'pay_callback_google_client'),
+        });
+
+      expect(res.status).toBe(303);
+      expect(res.headers.location).toBe(
+        `https://shelfmerch.io/rubix/copilot?wallet=${wallet._id}&payment=received`,
+      );
+      expect(res.headers.location).not.toContain('/auth/google');
+    } finally {
+      env.CLIENT_URL = previous.CLIENT_URL;
+      env.APP_URL = previous.APP_URL;
+      env.BASE_URL = previous.BASE_URL;
+    }
+  });
+
   it('rejects an invalid callback signature without creating a finance request', async () => {
     await Payment.create({
       tenantId: tenant._id,
