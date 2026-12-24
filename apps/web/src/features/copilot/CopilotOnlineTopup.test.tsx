@@ -35,6 +35,8 @@ const artifact = {
     currency: "INR",
     fundingMethod: "online",
     currentBalance: 50000,
+    unallocatedAmount: 30000,
+    allocatedAmount: 20000,
     financeApprovalRequired: true,
     balanceUnchangedUntilFinanceApproval: true,
   },
@@ -69,6 +71,18 @@ describe("Copilot online top-up confirmation", () => {
     render(<CopilotConfirmationCard artifact={artifact} onChange={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Confirm & pay" })).toBeInTheDocument();
     expect(screen.getByText("Org budget")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Review top-up request" })).toBeInTheDocument();
+    expect(screen.getByText("Top-up amount")).toBeInTheDocument();
+    expect(screen.getByText("₹10,000")).toHaveClass("sm-copilot-wallet-receipt__amount");
+    expect(screen.getByText("Current wallet balance")).toBeInTheDocument();
+    expect(screen.getByText("₹50,000")).toBeInTheDocument();
+    expect(screen.getByText("Available budget")).toBeInTheDocument();
+    expect(screen.getByText("₹30,000")).toBeInTheDocument();
+    expect(screen.getByText("Online payment")).toBeInTheDocument();
+    expect(screen.getByText("Finance approval required")).toBeInTheDocument();
+    expect(screen.queryByText("Currency")).not.toBeInTheDocument();
+    expect(screen.queryByText("Original preview · proposed values")).not.toBeInTheDocument();
+    expect(screen.queryByText("Yes")).not.toBeInTheDocument();
     await waitFor(() => expect(api.resolveCopilotWriteApi).toHaveBeenCalled());
     expect(createRazorpayOrderApi).not.toHaveBeenCalled();
     expect(api.executeCopilotWriteApi).not.toHaveBeenCalled();
@@ -106,6 +120,21 @@ describe("Copilot online top-up confirmation", () => {
     expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
   });
 
+  it("shows the ChatGPT-style receipt after an expired online top-up confirmation", () => {
+    render(
+      <CopilotConfirmationCard
+        artifact={{ ...artifact, status: "expired", message: "This confirmation expired. Ask Copilot to prepare it again." }}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "Review top-up request" })).toBeInTheDocument();
+    expect(screen.getByText("Expired")).toBeInTheDocument();
+    expect(screen.getByText("₹10,000")).toHaveClass("sm-copilot-wallet-receipt__amount");
+    expect(screen.getByText("This confirmation expired. Ask Copilot to prepare it again.")).toBeInTheDocument();
+    expect(screen.queryByText("Original preview · proposed values")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm & pay" })).not.toBeInTheDocument();
+  });
+
   it("shows a finance-pending receipt after online payment", () => {
     render(
       <CopilotWriteSuccess
@@ -121,14 +150,22 @@ describe("Copilot online top-up confirmation", () => {
             status: "pending_approval",
             nextStep: "finance_approval",
             balance: 50000,
+            allocatedAmount: 20000,
+            unallocatedAmount: 30000,
             currency: "INR",
           },
         }}
       />,
     );
+    expect(screen.getByRole("heading", { name: "Payment received" })).toBeInTheDocument();
+    expect(screen.getByText("Org budget")).toBeInTheDocument();
+    expect(screen.getByText("pending")).toBeInTheDocument();
+    expect(screen.getByText("₹10,000")).toHaveClass("sm-copilot-wallet-receipt__amount");
+    expect(screen.getByText("Current wallet balance")).toBeInTheDocument();
+    expect(screen.getByText("₹50,000")).toBeInTheDocument();
     expect(screen.getByText(/Finance approval is pending/)).toBeInTheDocument();
-    expect(screen.getAllByText(/Payment received/i).length).toBeGreaterThan(0);
     expect(screen.getByText(/wallet balance stays unchanged until finance approval/i)).toBeInTheDocument();
     expect(screen.queryByText("Funds credited")).not.toBeInTheDocument();
+    expect(screen.getByRole("status").querySelector(".sm-copilot-wallet-receipt")).toBeTruthy();
   });
 });
