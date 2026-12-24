@@ -1,6 +1,7 @@
 import * as paymentsService from './payments.service.js';
 import { writeAudit } from '../../services/audit.service.js';
 import { env } from '../../config/env.js';
+import { Tenant } from '../tenants/tenant.model.js';
 
 export async function createRazorpayOrder(req, res) {
   const result = await paymentsService.createRazorpayOrder({
@@ -9,6 +10,7 @@ export async function createRazorpayOrder(req, res) {
     walletId: req.body.walletId,
     amountInr: req.body.amount,
     purpose: req.body.purpose,
+    checkoutReturn: req.body.checkoutReturn,
   });
   writeAudit({
     req,
@@ -45,7 +47,16 @@ export async function razorpayCheckoutCallback(req, res) {
     razorpaySignature: req.body?.razorpay_signature,
   });
   const client = (env.CLIENT_URL || env.APP_URL || env.BASE_URL || '').replace(/\/$/, '');
-  const location = `${client}/dashboard/wallets?wallet=${encodeURIComponent(result.walletId)}&payment=received`;
+  let location = `${client}/dashboard/wallets?wallet=${encodeURIComponent(result.walletId)}&payment=received`;
+  if (result.checkoutReturn === 'copilot') {
+    const tenant = result.tenantId
+      ? await Tenant.findById(result.tenantId).select('slug').lean()
+      : null;
+    const slug = String(tenant?.slug || '').trim();
+    if (slug) {
+      location = `${client}/${encodeURIComponent(slug)}/copilot?wallet=${encodeURIComponent(result.walletId)}&payment=received`;
+    }
+  }
   res.redirect(303, location);
 }
 

@@ -17,6 +17,7 @@ import { shopStorefrontHref } from "@/lib/shopRedeemUrl";
 import { tenantPath } from "@/lib/workspaceSlug";
 import { openRazorpayCheckout } from "@/lib/razorpay";
 import { createRazorpayOrderApi, verifyRazorpayPaymentApi } from "@/services/mutations-api";
+import { rememberCopilotOnlineTopup } from "./copilotOnlineTopupReturn";
 
 const budgetAndFundingOperations = new Set([
   "budget.allocate", "wallets.allocate", "wallets.topup", "wallets.online_topup", "wallets.payment_order", "wallets.payment_verify",
@@ -257,7 +258,24 @@ export function CopilotConfirmationCard({
       throw new Error("This online top-up preview is incomplete. Ask Copilot to prepare it again.");
     }
     try {
-      const order = await createRazorpayOrderApi(walletId, amount, "wallet_funding");
+      const order = await createRazorpayOrderApi(walletId, amount, "wallet_funding", { checkoutReturn: "copilot" });
+      if (order.callbackUrl) {
+        if (conversationId) {
+          rememberCopilotOnlineTopup({
+            conversationId,
+            confirmationId: artifact.confirmationId,
+          });
+        }
+        await openRazorpayCheckout({
+          order,
+          walletName,
+          confirmClose: true,
+          callbackUrl: order.callbackUrl,
+          redirect: true,
+          onSuccess: async () => {},
+        });
+        return;
+      }
       await openRazorpayCheckout({
         order,
         walletName,

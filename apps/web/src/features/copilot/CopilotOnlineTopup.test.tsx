@@ -74,52 +74,25 @@ describe("Copilot online top-up confirmation", () => {
     expect(api.executeCopilotWriteApi).not.toHaveBeenCalled();
   });
 
-  it("opens the dashboard Razorpay checkout, verifies payment, then records the Copilot receipt", async () => {
-    vi.mocked(createRazorpayOrderApi).mockResolvedValue(order);
-    vi.mocked(openRazorpayCheckout).mockImplementation(async ({ onSuccess }) => {
-      await onSuccess({
-        razorpay_order_id: "order_test",
-        razorpay_payment_id: "payment_test",
-        razorpay_signature: "sig_test",
-      });
+  it("opens Razorpay as a redirect checkout so Copilot does not depend on a payment popup", async () => {
+    vi.mocked(createRazorpayOrderApi).mockResolvedValue({
+      ...order,
+      callbackUrl: "https://api.example.test/api/v1/payments/razorpay/callback",
     });
-    vi.mocked(verifyRazorpayPaymentApi).mockResolvedValue({
-      verified: true,
-      paymentId: "pay_local",
-      walletId,
-      amount: 10000,
-      status: "pending_approval",
-      pendingApproval: true,
-    });
-    vi.mocked(api.executeCopilotWriteApi).mockResolvedValue({
-      name: "Org budget",
-      amount: 10000,
-      fundingPending: true,
-      fundingApprovalStatus: "pending",
-      status: "pending_approval",
-      nextStep: "finance_approval",
-      balance: 50000,
-      currency: "INR",
-    });
+    vi.mocked(openRazorpayCheckout).mockResolvedValue(undefined);
     const onChange = vi.fn();
     render(<CopilotConfirmationCard artifact={artifact} conversationId="conv-1" onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: "Confirm & pay" }));
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
-      kind: "success",
-      operation: "wallets.online_topup",
-    })));
-    expect(createRazorpayOrderApi).toHaveBeenCalledWith(walletId, 10000, "wallet_funding");
-    expect(verifyRazorpayPaymentApi).toHaveBeenCalledWith({
-      razorpay_order_id: "order_test",
-      razorpay_payment_id: "payment_test",
-      razorpay_signature: "sig_test",
-    });
-    expect(api.executeCopilotWriteApi).toHaveBeenCalledWith("wallets.online_topup", expect.objectContaining({
-      walletId,
-      amount: 10000,
-      confirmationId: artifact.confirmationId,
+    await waitFor(() => expect(openRazorpayCheckout).toHaveBeenCalled());
+    expect(createRazorpayOrderApi).toHaveBeenCalledWith(walletId, 10000, "wallet_funding", { checkoutReturn: "copilot" });
+    expect(openRazorpayCheckout).toHaveBeenCalledWith(expect.objectContaining({
+      order: expect.objectContaining({ orderId: "order_test" }),
+      callbackUrl: "https://api.example.test/api/v1/payments/razorpay/callback",
+      redirect: true,
     }));
-    expect(vi.mocked(api.executeCopilotWriteApi).mock.calls[0][1]).not.toHaveProperty("razorpay_signature");
+    expect(verifyRazorpayPaymentApi).not.toHaveBeenCalled();
+    expect(api.executeCopilotWriteApi).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "success" }));
   });
 
   it("keeps the confirmation pending when Razorpay checkout is cancelled", async () => {
