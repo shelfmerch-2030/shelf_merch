@@ -124,6 +124,8 @@ describe('SPA document SEO', () => {
     expect(documentKind('/apps/catalog/category/apparel')).toBe('shell');
     expect(documentKind('/wipro')).toBe('workspace');
     expect(documentKind('/wipro/shops')).toBe('workspace');
+    expect(documentKind('/wipro/developers/playground')).toBe('workspace');
+    expect(documentKind('/wipro/copilot')).toBe('workspace');
     expect(documentKind('/wipro/campaigns/send-points')).toBe('workspace');
     expect(documentKind('/wipro/not-a-workspace-route')).toBe('not-found');
     expect(documentKind('/legal/privacy-policy')).toBe('not-found');

@@ -86,6 +86,8 @@ const WORKSPACE_CHILD_PATHS = new Set([
   'support',
   'integrations',
   'settings',
+  'developers',
+  'copilot',
   'billing',
   'catalog',
 ]);
