@@ -23,6 +23,11 @@ import {
   onlineTopupPreviewRows,
   onlineTopupResultRows,
 } from "./CopilotWalletReceipt";
+import {
+  CopilotStoreReceipt,
+  storeCreatePreviewRows,
+  storeCreateResultRows,
+} from "./CopilotStoreReceipt";
 
 const budgetAndFundingOperations = new Set([
   "budget.allocate", "wallets.allocate", "wallets.topup", "wallets.online_topup", "wallets.payment_order", "wallets.payment_verify",
@@ -407,6 +412,33 @@ export function CopilotConfirmationCard({
   const previewContent = departmentSetup ? <DepartmentSetupPreview preview={preview} request={artifact.request} /> : rows.length ? <dl className="sm-copilot-confirm__preview">
     {rows.map((row, index) => <div key={`${row.label}-${index}`}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
   </dl> : <p className="sm-copilot-confirm__note">Preview details are unavailable.</p>;
+  if (workflow === "shops.create") {
+    const failed = Boolean(error) || artifact.status === "failed";
+    const note = pending
+      ? "Default categories and banner are included automatically. Confirm to publish your store live."
+      : error || artifact.message || (artifact.status === "cancelled" ? "This confirmation was cancelled."
+        : artifact.status === "completed" ? "The backend reports this confirmation as completed."
+          : "Check the operation status before preparing another change.");
+    return <div className="sm-copilot-store-receipt-wrap" data-tone={tone} aria-busy={busy} role="group" aria-label={`${pending ? "Confirm" : stateLabel} Review & publish store`}>
+      <CopilotStoreReceipt
+        title="Review & publish store"
+        subtitle="Default categories and banner are included automatically. Confirm to publish your store live."
+        status={pending ? undefined : stateLabel}
+        statusTone={failed ? "failure" : pending ? undefined : "neutral"}
+        rows={storeCreatePreviewRows(preview)}
+        note={pending ? undefined : note}
+        noteRole={failed ? "alert" : pending ? undefined : "status"}
+      >
+        {error && pending ? <p className="sm-copilot-attach-error" role="alert">{error}</p> : null}
+        {pending && !readOnly ? <div className="sm-copilot-store-receipt__actions">
+          <button type="button" className="sm-copilot-store-receipt__cancel" onClick={() => void onCancel()} disabled={busy}>Cancel</button>
+          <button type="button" className="sm-copilot-store-receipt__ok" onClick={() => void onConfirm()} disabled={busy}>
+            {busy ? <LoaderCircle size={16} className="sm-copilot-spin" aria-hidden="true" /> : null}{busy ? "Publishing store…" : "Confirm & publish store"}
+          </button>
+        </div> : null}
+      </CopilotStoreReceipt>
+    </div>;
+  }
   if (terminal && workflow === "wallets.online_topup") {
     const failed = Boolean(error) || artifact.status === "failed";
     return <div className="sm-copilot-financial-result">
@@ -569,6 +601,27 @@ export function CopilotWriteSuccess({ artifact, onContinueSwag, onApplyLogo }: {
     ...(storefront ? [{ label: "View Store", href: storefront, external: true }] : []),
     ...(isStore && shopId ? [{ label: "Manage Store", href: tenantPath(`/shops/${shopId}`) }] : []),
   ];
+  if (artifact.operation === "shops.create") {
+    const live = String(entity.status || "").toLowerCase() === "live";
+    const result = {
+      ...entity,
+      storefrontUrl: storefront || (typeof entity.storefrontUrl === "string" ? entity.storefrontUrl : ""),
+    };
+    return <div className="sm-copilot-financial-result" data-tone={presentation.tone} role="status">
+      <CopilotStoreReceipt
+        title="Store published"
+        subtitle={live ? "Published successfully" : presentation.message}
+        published={live}
+        rows={storeCreateResultRows(result)}
+        note={live ? (String(entity.name || "").trim() ? `${String(entity.name).trim()} is now Live.` : "Your store is now Live.") : presentation.message}
+      >
+        {actions.length ? <div className="sm-copilot-store-receipt__actions">
+          {actions.map(action => <a key={action.label} className={action.external ? "sm-copilot-store-receipt__ok" : "sm-copilot-store-receipt__cancel"} href={action.href}
+            target={action.external ? "_blank" : undefined} rel={action.external ? "noreferrer noopener" : undefined}>{action.label}</a>)}
+        </div> : null}
+      </CopilotStoreReceipt>
+    </div>;
+  }
   if (artifact.operation === "wallets.online_topup") {
     const pendingApproval = entity.fundingPending === true
       || entity.fundingApprovalStatus === "pending"

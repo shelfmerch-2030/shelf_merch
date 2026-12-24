@@ -2191,6 +2191,180 @@
   }
 }
 
+.sm-copilot-store-receipt-wrap,
+.sm-copilot-financial-result:has(.sm-copilot-store-receipt) {
+  grid-column: 1 / -1;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: min(100%, 38rem);
+  min-width: 0;
+  margin-top: 12px;
+}
+.sm-copilot-store-receipt {
+  display: grid;
+  gap: 14px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: clamp(14px, 3vw, 20px);
+  border: 1px solid var(--cp-line);
+  border-radius: 16px;
+  background: var(--cp-surface);
+  color: var(--cp-ink);
+  text-align: left;
+}
+.sm-copilot-store-receipt__heading {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--cp-line);
+}
+.sm-copilot-store-receipt__heading.is-success {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.sm-copilot-store-receipt__icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--cp-canvas);
+  border: 1px solid var(--cp-line);
+  color: var(--cp-ink);
+}
+.sm-copilot-store-receipt__heading.is-success .sm-copilot-store-receipt__icon {
+  border-radius: 999px;
+  border: 0;
+  background: #16c656;
+  color: #0b0b0b;
+}
+.sm-copilot-store-receipt__copy { min-width: 0; }
+.sm-copilot-store-receipt__copy h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -.015em;
+}
+.sm-copilot-store-receipt__copy p {
+  margin: 2px 0 0;
+  color: var(--cp-muted);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.sm-copilot-store-receipt__copy p.is-positive {
+  color: #5ce49a;
+  font-weight: 650;
+}
+.sm-copilot-store-receipt__status,
+.sm-copilot-store-receipt__badge {
+  display: inline-block;
+  width: fit-content;
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: var(--cp-canvas);
+  color: var(--cp-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.sm-copilot-store-receipt__badge {
+  color: #5ce49a;
+  background: #19372a;
+}
+.sm-copilot-store-receipt__status[data-tone="failure"] {
+  color: #ffada7;
+  background: #4a2424;
+}
+.sm-copilot-store-receipt__rows {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+.sm-copilot-store-receipt.is-published .sm-copilot-store-receipt__rows {
+  padding-block-start: 14px;
+  border-block-start: 1px solid var(--cp-line);
+}
+.sm-copilot-store-receipt__rows > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 10px 16px;
+}
+.sm-copilot-store-receipt__rows dt { color: var(--cp-muted); }
+.sm-copilot-store-receipt__rows dd {
+  margin: 0;
+  text-align: end;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sm-copilot-store-receipt__rows a {
+  color: var(--cp-ink);
+  text-underline-offset: 3px;
+}
+.sm-copilot-store-receipt__note {
+  margin: 0;
+  color: var(--cp-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.sm-copilot-store-receipt__actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.sm-copilot-store-receipt .sm-copilot-store-receipt__actions {
+  margin-top: 0;
+}
+.sm-copilot-store-receipt__ok,
+.sm-copilot-store-receipt__cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 42px;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+}
+.sm-copilot-store-receipt__ok {
+  border: 1px solid transparent;
+  background: #ededed;
+  color: #171717;
+}
+.sm-copilot-store-receipt__cancel {
+  border: 1px solid var(--cp-line);
+  background: transparent;
+  color: var(--cp-ink);
+}
+.sm-copilot-store-receipt__ok:disabled,
+.sm-copilot-store-receipt__cancel:disabled {
+  cursor: wait;
+  opacity: .65;
+}
+.sm-copilot-store-receipt :is(button, a):focus-visible,
+.sm-copilot-financial-result:has(.sm-copilot-store-receipt) :is(a):focus-visible {
+  outline: 2px solid var(--cp-accent);
+  outline-offset: 3px;
+}
+@media (max-width: 520px) {
+  .sm-copilot-store-receipt__heading {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+  .sm-copilot-store-receipt__status {
+    grid-column: 2;
+  }
+  .sm-copilot-store-receipt__rows > div {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px 12px;
+  }
+}
+
 /* Assistant-associated Swag interactions share the transcript's flow. */
 .sm-swag-interaction { margin-top: 12px; min-width: 0; }
 .sm-swag-interaction fieldset { display: grid; gap: 10px; border: 0; padding: 8px 0; }

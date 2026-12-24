@@ -27,7 +27,8 @@ describe("Copilot store UX polish", () => {
     render(<MemoryRouter><CopilotWriteSuccess artifact={artifact} /></MemoryRouter>);
     expect(screen.getByText("Rewards is now Live.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View Store" })).toBeInTheDocument();
-    expect(screen.queryByText(/draft|setup|publish/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/draft|setup/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /publish/i })).not.toBeInTheDocument();
   });
   it("shows friendly stock labels without exact counts", () => {
     expect(stockLabel({ variants: [{ stock: 34999996 }] })).toBe("In stock");
