@@ -87,7 +87,7 @@ export default function SwagCatalogs() {
                 Want to check the fabric, colours or print finish before a larger order? Ask our
                 team about sample options.
               </p>
-              <Link to="/contact-us">
+              <Link to="/request-demo">
                 Request a sample <ArrowRight />
               </Link>
             </div>

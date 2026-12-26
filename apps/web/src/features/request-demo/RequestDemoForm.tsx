@@ -367,7 +367,7 @@ export function RequestDemoForm({
             inputMode="tel"
             placeholder="Mobile number"
             pattern="[0-9+() -]{7,20}"
-            title="Enter a valid mobile number"
+            title={catalogId || isLandingVariant ? "Enter a valid mobile number" : undefined}
             required
             disabled={isSubmitting}
           />
@@ -478,7 +478,7 @@ export function RequestDemoForm({
           </p>
         ) : null}
 
-        <p className="request-demo__consent">{consentText}</p>
+        {consentText && <p className="request-demo__consent">{consentText}</p>}
 
         {!catalogId && (
           <>
@@ -497,9 +497,11 @@ export function RequestDemoForm({
               {whatsAppLabel}
             </button>
 
-            <p className="request-demo__commitment">
-              <Check size={14} aria-hidden="true" /> {commitmentText}
-            </p>
+            {commitmentText && (
+              <p className="request-demo__commitment">
+                <Check size={14} aria-hidden="true" /> {commitmentText}
+              </p>
+            )}
           </>
         )}
       </form>
