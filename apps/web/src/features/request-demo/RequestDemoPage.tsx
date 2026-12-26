@@ -90,20 +90,27 @@ export function RequestDemoPage() {
         <div className="request-demo__shell">
           <section className="request-demo__intro" aria-labelledby="request-demo-title">
             <h1 id="request-demo-title">
-              <span>Manage every</span>
-              <span>swag moment with</span>
-              <em>one merch platform</em>
+              Talk to a <span>Swag Expert</span>
             </h1>
-
             <p className="request-demo__lead">
-              Run company stores, onboarding kits, employee rewards and bulk gifting from one Shelf
-              Merch workspace without switching vendors or spreadsheets.
+              Tell us what you need. Our team will get in touch to answer your questions and
+              walk you through Shelf Merch.
             </p>
+            <RequestDemoForm
+              titleId="demo-form-title"
+              showHeading={false}
+              whatsAppLabel="WhatsApp Chat"
+              commitmentText=""
+              consentText=""
+            />
           </section>
-
-          <section className="request-demo__form-card" aria-labelledby="demo-form-title">
-            <RequestDemoForm titleId="demo-form-title" />
-          </section>
+          <img
+            className="request-demo__portrait"
+            src="/images/landing/contact-team.jpg"
+            alt=""
+            width={1402}
+            height={1122}
+          />
         </div>
       </section>
 

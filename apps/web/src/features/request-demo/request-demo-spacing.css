@@ -3,17 +3,8 @@
   --demo-section-half: calc(var(--demo-section-space) / 2);
 }
 
-.request-demo .request-demo__hero {
-  padding-bottom: 32px;
-}
-
 .request-demo .request-demo__shell {
-  min-height: 0;
   padding-top: 32px;
-}
-
-.request-demo .request-demo__lead {
-  margin-top: 24px;
 }
 
 .request-demo .request-demo__plans {

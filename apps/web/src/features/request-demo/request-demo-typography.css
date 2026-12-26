@@ -18,15 +18,19 @@
 }
 
 .request-demo .request-demo__intro h1 {
-  width: auto;
-  font-size: clamp(48px, 4.6vw, 80px);
+  font-family: var(--font-family-public-sans);
+  font-size: 48px;
+  font-weight: 700;
   line-height: 1.08;
-  letter-spacing: -0.04em;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
 }
 
-.request-demo .request-demo__intro h1 :is(span, em) {
-  display: block;
-  white-space: normal;
+.request-demo__intro h1 span {
+  font-family: var(--font-family-public-serif);
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: -0.03em;
 }
 
 .request-demo :is(h1, h2) em {
@@ -38,9 +42,11 @@
 }
 
 .request-demo .request-demo__lead {
-  max-width: 620px;
+  max-width: 50ch;
+  font-family: var(--font-family-public-sans);
+  font-weight: 400;
   font-size: 19px;
-  line-height: 1.65;
+  line-height: 1.6;
   letter-spacing: normal;
 }
 
@@ -123,15 +129,15 @@
 }
 
 @media (max-width: 640px) {
+  .request-demo .request-demo__intro h1 {
+    font-size: 32px;
+  }
+
   .request-demo {
     --demo-text-md: 18px;
     --demo-text-lg: 18px;
     --demo-text-xl: 24px;
     font-size: 18px;
-  }
-
-  .request-demo .request-demo__intro h1 {
-    font-size: clamp(34px, 8vw, 48px);
   }
 
   .request-demo :is(.request-demo__lead, .request-demo__feature-card p, .request-demo__plan > span, .request-demo__plan li, .request-demo__compare li, .request-demo__faq p, .request-demo__faq summary) {
