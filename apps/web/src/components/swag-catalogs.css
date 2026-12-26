@@ -15,20 +15,23 @@
   overflow: hidden;
   text-align: center;
   background: linear-gradient(125deg, #fff 14%, #e5e2ff 78%, #fff);
-  padding: 7vw 0 0;
+  padding: clamp(44px, 6vw, 108px) 0 0;
 }
 .lb-hero h1 {
   max-width: 66%;
   margin-inline: auto;
-  font-size: clamp(32px, 4.4vw, 64px);
+  font-family: var(--font-family-public-sans);
+  font-size: clamp(26px, 3.85vw, 68px);
   font-weight: 700;
-  line-height: 1.08;
+  line-height: 1.48;
+  letter-spacing: -0.035em;
 }
 .lb-hero h1 em {
   font-family: var(--font-family-public-serif);
   font-style: italic;
   font-weight: 400;
   letter-spacing: -0.03em;
+  color: var(--blue);
 }
 .lookbooks p {
   line-height: 1.65;
@@ -39,34 +42,36 @@
   margin: 1.4em 0;
 }
 .lb-hero p {
-  width: 46%;
-  margin: 2vw auto 5vw;
-  font-size: clamp(20px, 1.6vw, 24px);
+  width: min(43%, 740px);
+  margin: clamp(16px, 1.3vw, 24px) auto clamp(48px, 7.8vw, 136px);
+  font-family: var(--font-family-public-sans);
+  font-size: clamp(17px, 1.6vw, 28px);
+  color: #60656b;
   line-height: 1.6;
 }
 .lb-hero img {
   position: absolute;
   border: 5px solid white;
-  border-radius: 2vw;
+  border-radius: clamp(12px, 1.25vw, 24px);
   object-fit: cover;
   box-shadow: 0 15px 50px #27264b1a;
 }
 .lb-hero .lb-left {
   width: 21%;
-  left: -6%;
-  top: 13%;
-  height: 73%;
+  left: -7.3%;
+  top: 10%;
+  height: 58%;
 }
 .lb-hero .lb-right {
   width: 23%;
-  right: -5%;
-  bottom: -4%;
-  height: 58%;
+  right: -6.5%;
+  bottom: -2%;
+  height: 65%;
 }
 .lb-hero .lb-cap {
-  width: 15%;
+  width: min(13%, 210px);
   right: 1%;
-  top: 5%;
+  top: 8%;
   border: none;
   box-shadow: none;
   transform: rotate(10deg);
@@ -74,8 +79,8 @@
 }
 .lb-hero .lb-center {
   position: relative;
-  width: 39%;
-  margin: 0 auto 2vw;
+  width: min(35%, 620px);
+  margin: 0 auto clamp(16px, 1.5vw, 28px);
   display: block;
 }
 .lb-wrap {
@@ -97,57 +102,108 @@
   font-weight: 700;
   margin: 24px 0;
 }
-.lb-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 24px;
-  margin: 5vw 0 8vw;
-}
 .lookbooks button,
 .lookbooks summary {
   cursor: pointer;
 }
-.lb-grid button {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  container-type: inline-size;
-  background: transparent;
-  border: 0;
-  text-align: left;
-  padding: 0;
-  color: #191919;
-  font: inherit;
+.lb-feature {
+  display: grid;
+  grid-template-columns: 42% 1fr;
+  margin: 0 auto 8vw;
+  border: 1px solid #dde1f3;
+  border-radius: 28px;
+  overflow: hidden;
 }
-.lb-grid img {
+.lb-cover {
+  position: relative;
+  overflow: hidden;
+}
+.lb-cover img {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  aspect-ratio: 1.63;
+  /* Only the top 336 of 400 cover units contain artwork. */
+  height: calc(100% * 400 / 336);
   object-fit: cover;
-  border-radius: 6cqw;
+  object-position: left top;
 }
-.lb-caption {
-  display: flex;
-  flex: 1;
-  width: 100%;
-  justify-content: space-between;
-  align-items: center;
-  gap: 5cqw;
-  padding: 6cqw 8.7cqw;
-  min-height: max(96px, 27.7cqw);
-  background: #eff1ff;
-  border-radius: 6cqw;
-  font-size: clamp(16px, 3.8cqw, 22px);
-  font-weight: 400;
-  line-height: 1.4;
+.lb-preview {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #eff1ff, #d8deff);
+  border-radius: 20px;
+  padding: 24px;
 }
-.lb-caption svg {
-  flex: none;
-  width: clamp(44px, 12cqw, 72px);
+.lb-preview img {
+  width: min(100%, 36dvh, 340px);
   height: auto;
-  padding: clamp(10px, 3cqw, 18px);
-  border-radius: 50%;
-  background: #bfcbff;
-  color: #303342;
+  /* Keep the cover artwork above the PDF's printed footer. */
+  aspect-ratio: 320 / 336;
+  object-fit: cover;
+  object-position: top;
+  border-radius: 6px;
+  box-shadow: 0 14px 30px #16255630;
+}
+.lb-copy {
+  align-self: center;
+  padding: clamp(28px, 4vw, 64px);
+}
+.lb-copy small {
+  color: var(--blue);
+  font-size: 13px;
+}
+.lb-copy h2 {
+  margin: 14px 0;
+  line-height: 1.08;
+}
+.lb-copy h2 em {
+  font-family: var(--font-family-public-serif);
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: -0.03em;
+  color: var(--blue);
+}
+.lb-copy p {
+  margin: 0;
+  font-size: clamp(18px, 1.6vw, 22px);
+  line-height: 1.6;
+  color: #161c2a;
+  text-wrap: pretty;
+}
+.lb-copy ul {
+  display: grid;
+  gap: 12px;
+  margin: 24px 0 32px;
+  padding: 0;
+}
+.lb-copy li,
+.lb-copy button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  line-height: 1.5;
+}
+.lb-copy li {
+  font-size: clamp(16px, 1.35vw, 19px);
+  line-height: 1.65;
+  letter-spacing: normal;
+}
+.lb-copy li svg {
+  flex: none;
+  color: var(--blue);
+}
+.lb-copy button {
+  justify-content: center;
+  background: var(--blue);
+  color: white;
+  border: 0;
+  border-radius: 32px;
+  padding: 15px 28px;
+  font-size: 17px;
+  font-weight: 700;
+}
+.lb-copy button:hover {
+  background: #233ddc;
 }
 .lb-row,
 .lookbooks summary {
@@ -156,20 +212,9 @@
   justify-content: space-between;
   gap: 12px;
 }
-.lb-grid button:focus-visible {
+.lb-copy button:focus-visible {
   outline: 3px solid var(--blue);
   outline-offset: 5px;
-}
-.lb-grid button:is(:hover, :focus-visible) svg {
-  background: var(--blue);
-  color: white;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .lb-caption svg {
-    transition:
-      background-color 0.2s,
-      color 0.2s;
-  }
 }
 .lookbooks summary svg {
   width: clamp(44px, 3.6vw, 60px);
@@ -277,26 +322,6 @@ body:has(.lb-download):has(.lookbooks dialog[open]) {
   overscroll-behavior: contain;
   padding: 4px 16px 8px 4px;
 }
-.lb-preview {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 60% 36%;
-  gap: 4%;
-  height: min(65dvh, 510px);
-  background: #eff1ff;
-  padding: 4%;
-  border-radius: 20px;
-}
-.lb-preview img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 12px;
-}
-.lb-preview img:first-child {
-  grid-column: 1/-1;
-}
 .lb-download h2 {
   font-size: clamp(26px, 2.6vw, 36px);
   margin: 0;
@@ -326,34 +351,41 @@ body:has(.lb-download):has(.lookbooks dialog[open]) {
   max-height: 160px;
   overflow: auto;
 }
+@media (max-width: 1200px) {
+  .lb-feature {
+    grid-template-columns: 46% 1fr;
+  }
+  .lb-copy {
+    padding: 28px;
+  }
+}
+@media (max-width: 950px) {
+  .lb-feature {
+    grid-template-columns: 1fr;
+    margin-bottom: 50px;
+  }
+  .lb-cover {
+    aspect-ratio: 320 / 336;
+  }
+}
 @media (max-width: 760px) {
   .lb-form {
     max-height: none;
     overflow: visible;
     padding: 0;
   }
-  .lb-preview {
-    height: auto;
-  }
-  .lb-preview img:not(:first-child) {
-    display: none;
-  }
   .lb-download {
     display: block;
     padding: 52px 6% 30px;
   }
   .lb-preview {
-    position: static;
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 12px;
-    margin-bottom: 24px;
+    display: none;
   }
-  .lb-preview img {
+  .lb-copy {
+    padding: 24px;
+  }
+  .lb-copy button {
     width: 100%;
-    max-height: 160px;
-    margin: 0;
   }
 }
 @media (max-width: 540px) {
@@ -365,9 +397,6 @@ body:has(.lb-download):has(.lookbooks dialog[open]) {
   }
 }
 @media (max-width: 950px) {
-  .lb-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
   .lb-hero p {
     font-size: 18px;
     width: 55%;
@@ -380,34 +409,35 @@ body:has(.lb-download):has(.lookbooks dialog[open]) {
 }
 @media (max-width: 680px) {
   .lb-hero {
-    padding: 48px 5% 0;
+    padding: 32px 5% 0;
   }
   .lb-hero h1 {
     max-width: 100%;
-    font-size: clamp(32px, 8vw, 44px);
+    font-size: clamp(28px, 7.4vw, 40px);
+    line-height: 1.2;
   }
   .lb-hero p {
     width: 100%;
-    margin: 20px auto 54px;
+    margin: 14px auto 36px;
+    font-size: 17px;
   }
   .lb-hero .lb-center {
-    width: 68%;
+    width: 62%;
     margin-bottom: 4vw;
   }
   .lb-hero .lb-left,
   .lb-hero .lb-right {
-    height: 34vw;
+    height: 30vw;
     width: 26%;
     top: auto;
     bottom: 0;
   }
   .lb-hero .lb-cap {
     top: auto;
-    bottom: 26vw;
+    bottom: 23vw;
     width: 20%;
     z-index: 1;
   }
-  .lb-grid,
   .lb-sample {
     grid-template-columns: 1fr;
     margin-bottom: 50px;

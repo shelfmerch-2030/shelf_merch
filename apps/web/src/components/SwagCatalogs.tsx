@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router";
-import { ArrowRight, Plus, X } from "lucide-react";
+import { ArrowRight, Check, Download, Plus, X } from "lucide-react";
 import { Header } from "./landing/Header";
 import { Footer } from "./landing/Footer";
 import "./landing-page.css";
@@ -11,22 +11,22 @@ import { RequestDemoForm } from "@/features/request-demo/RequestDemoForm";
 
 const questions = [
   [
-    "What’s inside each lookbook?",
-    "Each guide pairs a theme with product ideas and branding tips. Open a card and complete the enquiry form to download its PDF.",
+    "Who is the playbook for?",
+    "It’s designed for HR and marketing teams planning employee gifts, events and customer campaigns in India.",
   ],
   [
-    "Are the lookbooks free to browse?",
-    "Yes. Each PDF is free. Fill out the form for the guide you want. No account is required.",
+    "Is the playbook free?",
+    "Yes. Complete the download form to get the PDF. You don’t need an account.",
   ],
   [
-    "How do I order items from a lookbook?",
-    "Follow the product link in your downloaded PDF. For a custom kit, contact ShelfMerch with your quantity, budget and delivery date.",
+    "How do I order a custom kit?",
+    "Contact ShelfMerch with your quantity, budget and delivery date. Our team can help you choose products and branding options.",
   ],
 ];
 const photo = (id: string) => `/images/lookbooks/${id}.jpg`;
 export default function SwagCatalogs() {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [{ id, title }, select] = useState(books[0]);
+  const [{ id, title, accent }, select] = useState(books[0]);
   return (
     <div className="shelf-landing">
       <title>Swag Catalogs & Lookbooks | ShelfMerch</title>
@@ -37,13 +37,13 @@ export default function SwagCatalogs() {
           <img className="lb-cap" src="/images/lookbooks/cap.png" alt="" />
           <img className="lb-right" src={photo("right")} alt="" />
           <h1>
-            Swag for every occasion.
+            Swag for Every Occasion –
             <br />
-            Explore <em>ShelfMerch lookbooks.</em>
+            Explore the <em>2027 Swag Playbook</em>
           </h1>
           <p>
-            From a new teammate’s first day to your biggest event, find branded gifts people will
-            use long after the occasion.
+            From welcome kits for new teammates to giveaways for your biggest events, find branded
+            gifts people will keep using long after the occasion.
           </p>
           <img
             className="lb-center"
@@ -52,28 +52,33 @@ export default function SwagCatalogs() {
           />
         </section>
         <div className="lb-wrap">
-          <small>All catalogs</small>
-          <h2>Explore all lookbooks</h2>
-          <div className="lb-grid">
-            {books.map((book) => (
-              <button
-                key={book.id}
-                onClick={() => {
-                  select(book);
-                  dialog.current?.showModal();
-                }}
-              >
-                <img loading="lazy" src={photo(book.id)} alt="" />
-                <span className="lb-caption">
-                  <span>
-                    {book.title}
-                    {book.id === "team" ? " Swag Catalog" : " Catalog"}
-                  </span>
-                  <ArrowRight strokeWidth={1.4} aria-hidden="true" />
-                </span>
-              </button>
-            ))}
-          </div>
+          {books.map((book) => (
+            <article className="lb-feature" key={book.id}>
+              <div className="lb-cover">
+                <img src={photo(book.id)} width="960" height="1200" alt="" />
+              </div>
+              <div className="lb-copy">
+                <small>{book.edition} · {book.pages} pages · PDF</small>
+                <h2>{book.title} <em>{book.accent}</em></h2>
+                <p>{book.description}</p>
+                <ul>
+                  {book.highlights.map((item) => (
+                    <li key={item}><Check size={19} aria-hidden="true" />{item}</li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    select(book);
+                    dialog.current?.showModal();
+                  }}
+                >
+                  <Download size={20} aria-hidden="true" /> Download PDF
+                </button>
+              </div>
+            </article>
+          ))}
           <section className="lb-sample">
             <div>
               <small>Sample pack</small>
@@ -125,14 +130,12 @@ export default function SwagCatalogs() {
             <X />
           </button>
           <div className="lb-download">
-            <section className="lb-preview">
+            <div className="lb-preview">
               <img src={photo(id)} alt="" />
-              <img src={photo("left")} alt="" />
-              <img src={photo("welcome-kit")} alt="" />
-            </section>
+            </div>
             <section className="lb-form" key={id}>
-              <h2 id="lb-title">Download catalog <span aria-hidden="true">✨</span></h2>
-              <p>Enter your details to get the {title} PDF.</p>
+              <h2 id="lb-title">Download playbook</h2>
+              <p>Enter your details to get the {title} {accent} PDF.</p>
               <RequestDemoForm
                 key={id}
                 catalogId={id}

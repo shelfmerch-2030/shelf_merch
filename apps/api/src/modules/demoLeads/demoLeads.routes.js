@@ -97,8 +97,7 @@ router.post(
       ),
     }),
     params: z.object({
-      catalogId: z.enum(['team', 'winter-lounge', 'welcome-aboard', 'sustainable-cover',
-        'event', 'small', 'conference', 'packs', 'legal', 'print', 'summer']),
+      catalogId: z.literal('2027-swag-playbook'),
     }),
   }),
   asyncHandler(async (req, res) => {

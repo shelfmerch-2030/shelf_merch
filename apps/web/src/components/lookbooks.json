@@ -1,123 +1,15 @@
 [
   {
-    "id": "team",
-    "title": "Employee Engagement",
-    "idea": "Celebrate a team win with matching crewnecks and insulated bottles. Add a personal thank-you card to each pack.",
-    "category": "drinkware",
-    "picks": [
-      "Crewneck",
-      "Insulated bottle",
-      "Team thank-you card"
-    ]
-  },
-  {
-    "id": "winter-lounge",
-    "title": "Holiday Gifts",
-    "idea": "Pair a fleece pullover with a knit beanie and a travel mug for chilly mornings.",
-    "category": "apparel",
-    "picks": [
-      "Fleece pullover",
-      "Knit beanie",
-      "Travel mug"
-    ]
-  },
-  {
-    "id": "welcome-aboard",
-    "title": "New Hire Kits",
-    "idea": "Pack a cotton tote with a team cap, a notebook and a welcome note from the new hire’s manager.",
-    "category": "bags",
-    "picks": [
-      "Canvas tote",
-      "Team cap",
-      "Welcome notebook"
-    ]
-  },
-  {
-    "id": "sustainable-cover",
-    "title": "Sustainable Swag",
-    "idea": "Choose reusable cups and long-wearing layers. Ask about fabric composition and recycled content before ordering.",
-    "category": "drinkware",
-    "picks": [
-      "Reusable cup",
-      "Organic cotton tee",
-      "Recycled fleece"
-    ]
-  },
-  {
-    "id": "event",
-    "title": "Event Express",
-    "idea": "Give staff bright lanyards and matching shirts so guests can spot them across the room. Confirm production dates before printing.",
-    "category": "apparel",
-    "picks": [
-      "Staff T-shirt",
-      "Colour-coded lanyard",
-      "Name badge"
-    ]
-  },
-  {
-    "id": "small",
-    "title": "Low Minimum Orders",
-    "idea": "Start with one duffel design for your pilot group. Check the minimum quantity for your preferred print method.",
-    "category": "bags",
-    "picks": [
-      "Weekend duffel",
-      "Classic tee",
-      "Zip pouch"
-    ]
-  },
-  {
-    "id": "conference",
-    "title": "Conference Swag",
-    "idea": "Turn a tote into a walking poster with bold artwork. Leave room inside for a notebook and event materials.",
-    "category": "bags",
-    "picks": [
-      "Printed tote",
-      "Pocket notebook",
-      "Conference pen"
-    ]
-  },
-  {
-    "id": "packs",
-    "title": "Curated Packs",
-    "idea": "Build a desk kit around a bottle, pen and notebook in a coordinated colour palette.",
-    "category": "drinkware",
-    "picks": [
-      "Desk bottle",
-      "Hardcover journal",
-      "Metal pen"
-    ]
-  },
-  {
-    "id": "legal",
-    "title": "Legal Team Gifts",
-    "idea": "Choose a structured work bag and a matching document folio. Keep the firm’s mark small and discreet.",
-    "category": "bags",
-    "picks": [
-      "Laptop bag",
-      "Document folio",
-      "Engraved pen"
-    ]
-  },
-  {
-    "id": "print",
-    "title": "Decoration Guide",
-    "idea": "Try raised embroidery on caps, screen printing on cotton tees and woven patches on jackets. Review a sample at actual size.",
-    "category": "apparel",
-    "picks": [
-      "Embroidered cap",
-      "Screen-printed tee",
-      "Woven patch"
-    ]
-  },
-  {
-    "id": "summer",
-    "title": "Summer Swag",
-    "idea": "Fill a bright beach bag with sunglasses, a striped towel and a cold water bottle for your next team outing.",
-    "category": "bags",
-    "picks": [
-      "Beach bag",
-      "Sunglasses",
-      "Cold water bottle"
+    "id": "2027-swag-playbook",
+    "title": "2027 Swag",
+    "accent": "Playbook",
+    "edition": "India edition",
+    "pages": 12,
+    "description": "Find gifts your team and customers will use, and see how AI can help you narrow down the options.",
+    "highlights": [
+      "Welcome kits and milestone gifts",
+      "Event giveaways and festive gifts",
+      "A checklist to plan your next order"
     ]
   }
 ]
