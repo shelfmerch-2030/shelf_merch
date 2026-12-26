@@ -29,11 +29,8 @@
 }
 
 .request-demo__hero {
-  width: min(100% - 16px, 1860px);
-  margin: 4px auto 0;
-  padding: 14px clamp(24px, 3vw, 46px) clamp(24px, 3vw, 46px);
-  border-radius: 22px;
-  background: var(--demo-sky);
+  padding: 24px max(5%, (100% - 1380px) / 2) 48px;
+  background: white;
 }
 
 .request-demo__header {
@@ -49,48 +46,197 @@
 }
 
 .request-demo__shell {
-  min-height: calc(100svh - 150px);
-  padding: clamp(34px, 5.5vh, 84px) 0 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(500px, 0.78fr);
-  gap: clamp(48px, 6vw, 120px);
-  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(40px, 6vw, 96px);
+  align-items: center;
 }
 
-.request-demo__intro {
-  max-width: 980px;
+.request-demo__portrait {
+  order: -1;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: clamp(20px, 2.3vw, 36px);
 }
 
 .request-demo__intro h1 {
-  width: max-content;
-  max-width: 100%;
   margin: 0;
   color: #111;
-  font-size: clamp(56px, 5.35vw, 104px);
-  font-weight: var(--font-weight-bold);
-  line-height: 0.96;
-  letter-spacing: -0.06em;
 }
 
 .request-demo__intro h1 span {
-  white-space: nowrap;
+  color: #3155ff;
 }
 
 .request-demo__lead {
-  max-width: 850px;
-  margin: clamp(28px, 3vw, 48px) 0 0;
-  color: rgba(18, 18, 18, 0.78);
-  font-size: clamp(21px, 1.55vw, 30px);
-  line-height: 1.42;
+  margin: 16px 0 0;
+  color: var(--demo-soft-ink);
 }
 
-.request-demo__form-card {
-  width: 100%;
-  padding: clamp(22px, 2.35vw, 38px);
-  border-radius: 22px;
-  background: var(--demo-card);
-  box-shadow: 0 26px 80px rgba(33, 61, 101, 0.16);
-  font-family: var(--font-family-public-sans);
+.request-demo__hero .request-demo__form {
+  margin-top: 32px;
+  row-gap: 18px;
+}
+
+.request-demo__hero .request-demo__field input:not([type="hidden"]) {
+  padding-inline: 0;
+  border: 0;
+  border-bottom: 1px solid #dedfe2;
+  border-radius: 0;
+  background: white;
+}
+
+.request-demo__hero .request-demo__field input:focus {
+  border-color: #1677ff;
+  box-shadow: none;
+}
+
+.request-demo__hero .request-demo__field:not(.request-demo__field--wide) label {
+  /* Keep the accessible name without floating a second copy above the field. */
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.request-demo__hero .request-demo__field :is(select, .request-demo__select-button) {
+  background: white;
+  border-radius: 24px;
+}
+
+@supports (appearance: base-select) {
+  .request-demo__hero .request-demo__field select,
+  .request-demo__hero select::picker(select) {
+    appearance: base-select;
+  }
+
+  .request-demo__hero .request-demo__field select {
+    align-items: center;
+    cursor: pointer;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .request-demo__hero select::picker-icon {
+    display: none;
+  }
+
+  .request-demo__hero select:open + svg {
+    transform: translateY(-50%) rotate(180deg);
+  }
+
+  .request-demo__hero select::picker(select) {
+    margin-block: 6px;
+    width: anchor-size(width);
+    max-height: min(300px, 45dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 6px;
+    border: 1px solid #dce1ed;
+    border-radius: 16px;
+    background: white;
+    box-shadow: 0 10px 32px #14244c1c;
+    scrollbar-width: thin;
+  }
+
+  .request-demo__hero select option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 42px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    font: 15px/1.4 var(--font-family-public-sans);
+    white-space: normal;
+    color: #202637;
+    cursor: pointer;
+  }
+
+  .request-demo__hero select option::checkmark {
+    order: 1;
+    margin-left: auto;
+  }
+
+  .request-demo__hero select option[value=""] {
+    color: #697184;
+  }
+
+  .request-demo__hero select option:checked:not([value=""]) {
+    background: #edf1ff;
+    color: #2444d8;
+  }
+
+  .request-demo__hero select option:is(:hover, :focus-visible) {
+    background: #e5ebff;
+    color: #1839bf;
+  }
+
+  .request-demo__hero select option:focus-visible {
+    outline: 2px solid #3155ff;
+    outline-offset: -2px;
+  }
+}
+
+.request-demo__hero :is(.request-demo__submit, .request-demo__whatsapp-button) {
+  grid-column: auto;
+  margin: 0;
+  padding: 10px 12px;
+  min-height: 50px;
+  gap: 7px;
+  font-size: 15px;
+}
+
+.request-demo__hero .request-demo__submit {
+  background: #3155ff;
+}
+
+.request-demo__hero .request-demo__submit:hover {
+  background: #213ec9;
+}
+
+.request-demo__hero :is(.request-demo__form-status, .request-demo__consent) {
+  order: 2;
+}
+
+.request-demo__hero .request-demo__consent {
+  margin-top: -12px;
+  text-wrap: balance;
+}
+
+.request-demo__hero .request-demo__whatsapp-divider {
+  display: none;
+}
+
+.request-demo__hero .request-demo__whatsapp-button {
+  border: 1px solid #a7d8c1;
+  color: #087943;
+  background: #f4fcf7;
+}
+
+.request-demo__hero .request-demo__whatsapp-button:hover {
+  background: #e0f6e9;
+}
+
+.request-demo__hero .request-demo__commitment {
+  order: 1;
+  color: #505966;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+@media (max-width: 880px) {
+  .request-demo__shell {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+
+  .request-demo__portrait {
+    order: 0;
+    aspect-ratio: 4 / 3;
+  }
 }
 
 .request-demo__form-heading {
@@ -1209,15 +1355,6 @@
 }
 
 @media (max-width: 1080px) {
-  .request-demo__shell {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .request-demo__intro,
-  .request-demo__form-card {
-    min-width: 0;
-  }
-
   .request-demo__compare,
   .request-demo__cards,
   .request-demo__plan-grid,
@@ -1225,10 +1362,6 @@
   .request-demo__steps-grid,
   .request-demo__steps {
     grid-template-columns: 1fr;
-  }
-
-  .request-demo__form-card {
-    max-width: 620px;
   }
 
   .request-demo__team-card {
@@ -1248,37 +1381,6 @@
     --demo-text-md: 15px;
     --demo-text-lg: 16px;
     --demo-text-xl: 20px;
-  }
-
-  .request-demo__hero {
-    width: min(100% - 16px, 1860px);
-    margin-top: 8px;
-    padding: 22px 18px;
-    border-radius: 18px;
-  }
-
-  .request-demo__shell {
-    min-height: 0;
-    padding-top: 28px;
-    gap: 28px;
-  }
-
-  .request-demo__intro h1 {
-    width: auto;
-    font-size: clamp(38px, 11.2vw, 54px);
-  }
-
-  .request-demo__intro h1 span {
-    white-space: normal;
-  }
-
-  .request-demo__lead {
-    font-size: 18px;
-  }
-
-  .request-demo__form-card {
-    padding: 22px;
-    border-radius: 16px;
   }
 
   .request-demo__form-heading h2 {
