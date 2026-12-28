@@ -172,35 +172,37 @@ export function DevelopersPanel({ canWrite }: { canWrite: boolean }) {
         ) : !keys.length ? (
           <p className="muted">No API keys yet.</p>
         ) : (
-          <table className="tbl">
-            <thead>
-              <tr><th>Name</th><th>Key</th><th>Access</th><th>Last used</th><th>Restrictions</th><th /></tr>
-            </thead>
-            <tbody>
-              {keys.map((k) => (
-                <tr key={k.id}>
-                  <td>
-                    {k.name}{" "}
-                    <span className={`tag ${k.mode === "live" ? "tag-live" : "tag-draft"}`}>{k.mode === "live" ? "Live" : "Test"}</span>
-                  </td>
-                  <td><code>{k.prefix}</code></td>
-                  <td style={{ fontSize: 12.5 }}>{k.scopes.map((s) => SCOPE_LABEL[s]).join(", ")}</td>
-                  <td>{when(k.lastUsedAt)}</td>
-                  <td style={{ fontSize: 12.5 }}>
-                    {k.expiresAt && <div>Expires {when(k.expiresAt)}</div>}
-                    <div>{k.allowedIps?.length ? `IPs: ${k.allowedIps.join(", ")}` : "Any IP"}</div>
-                  </td>
-                  <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setIpsFor(k)}>IPs</button>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRolling(k)}>Roll</button>
-                    <button type="button" className="btn btn-ghost btn-sm" style={{ color: "var(--danger)" }} onClick={() => revoke(k)}>
-                      Revoke
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="tbl">
+              <thead>
+                <tr><th>Name</th><th>Key</th><th>Access</th><th>Last used</th><th>Restrictions</th><th /></tr>
+              </thead>
+              <tbody>
+                {keys.map((k) => (
+                  <tr key={k.id}>
+                    <td>
+                      {k.name}{" "}
+                      <span className={`tag ${k.mode === "live" ? "tag-live" : "tag-draft"}`}>{k.mode === "live" ? "Live" : "Test"}</span>
+                    </td>
+                    <td><code>{k.prefix}</code></td>
+                    <td style={{ fontSize: 12.5 }}>{k.scopes.map((s) => SCOPE_LABEL[s]).join(", ")}</td>
+                    <td>{when(k.lastUsedAt)}</td>
+                    <td style={{ fontSize: 12.5 }}>
+                      {k.expiresAt && <div>Expires {when(k.expiresAt)}</div>}
+                      <div>{k.allowedIps?.length ? `IPs: ${k.allowedIps.join(", ")}` : "Any IP"}</div>
+                    </td>
+                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setIpsFor(k)}>IPs</button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRolling(k)}>Roll</button>
+                      <button type="button" className="btn btn-ghost btn-sm" style={{ color: "var(--danger)" }} onClick={() => revoke(k)}>
+                        Revoke
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 
@@ -224,22 +226,24 @@ export function DevelopersPanel({ canWrite }: { canWrite: boolean }) {
         ) : !mappings.length ? (
           <p className="muted">No SKU mappings yet.</p>
         ) : (
-          <table className="tbl">
-            <thead><tr><th>Your SKU</th><th>ShelfMerch product</th><th>Variant</th><th /></tr></thead>
-            <tbody>
-              {mappings.map((m) => (
-                <tr key={m._id}>
-                  <td><code>{m.externalSku}</code></td>
-                  <td>{m.product ? `${m.product.name} · ${m.product.sku}` : <span style={{ color: "var(--danger)" }}>Product removed</span>}</td>
-                  <td>{[m.variant?.size, m.variant?.color].filter(Boolean).join(" / ") || <span className="muted">From each order</span>}</td>
-                  <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setMappingDraft(m)}>Edit</button>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeMapping(m)}>Remove</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="tbl">
+              <thead><tr><th>Your SKU</th><th>ShelfMerch product</th><th>Variant</th><th /></tr></thead>
+              <tbody>
+                {mappings.map((m) => (
+                  <tr key={m._id}>
+                    <td><code>{m.externalSku}</code></td>
+                    <td>{m.product ? `${m.product.name} · ${m.product.sku}` : <span style={{ color: "var(--danger)" }}>Product removed</span>}</td>
+                    <td>{[m.variant?.size, m.variant?.color].filter(Boolean).join(" / ") || <span className="muted">From each order</span>}</td>
+                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setMappingDraft(m)}>Edit</button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeMapping(m)}>Remove</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 

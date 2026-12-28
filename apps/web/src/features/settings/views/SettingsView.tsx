@@ -46,7 +46,7 @@ export function SettingsView(vm: SettingsVm) {
           ))}
         </div>
 
-        <div className="settings-main">
+        <div className={`settings-main${vm.tab === "developers" ? " settings-main--developers" : ""}`}>
           {vm.tab === "workspace" ? (
             <WorkspaceSettingsView {...vm} />
           ) : vm.tab === "developers" ? (
