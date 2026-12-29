@@ -1,12 +1,17 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { mediaUrlForCanvas, resolveMediaUrl } from "@/lib/mediaUrl";
-import { TintedGarment } from "@/components/store/TintedGarment";
+import { canTintSavedMockup, TintedGarment } from "@/components/store/TintedGarment";
 import {
   defaultPlacement,
+  designImgUrlForView,
+  mockupPrintLayout,
   pickPrintArea,
   printAreaStableKey,
+  printAreaViewKey,
+  type ProductViewKey,
   type Placement,
 } from "@/features/swag/mockup-bake";
+import { hasPrintRelativePlacement } from "@/lib/printCoords";
 import type { UiProduct } from "@/services/mappers";
 import { methodLabel } from "@/lib/decorationPricing";
 import type { OrderItemProduct, PrintArea, ProductVariant } from "../model";
@@ -35,6 +40,7 @@ type AssetPreview = {
   title: string;
   downloadUrl?: string;
   downloadName: string;
+  downloadLabel?: string;
   /** Full-size preview rendered in the modal. */
   body: ReactNode;
 };
@@ -49,6 +55,7 @@ export type OrderItem = {
   /** Public API: decoration priced per print area (method × printed size). */
   decoration?: Array<{ key?: string; method?: string; widthIn?: number; heightIn?: number; priceInr?: number; sizedBy?: string }>;
   imageUrl?: string;
+  mockupBackUrl?: string;
   artworkUrl?: string;
   /** Saved Konva placement from the design wizard (collection/kit productRef). */
   placement?: Placement | null;
@@ -57,10 +64,23 @@ export type OrderItem = {
   /** The client's own line reference (public API). */
   reference?: string;
   /** Per print-area artwork/placements snapshotted from the selected listing. */
-  placements?: Array<{ key?: string; artworkUrl?: string } & Partial<Placement> & PlacedSpec>;
+  placements?: AreaPlacement[];
   variant?: { size?: string; color?: string };
   product?: OrderItemProduct | null;
 };
+
+type AreaPlacement = { key?: string; artworkUrl?: string } & Partial<Placement> & PlacedSpec;
+
+export function mediaAssetKey(url: string) {
+  const resolved = resolveMediaUrl(url);
+  if (!resolved) return "";
+  try {
+    const parsed = new URL(resolved, "https://local.invalid");
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return resolved;
+  }
+}
 
 export function matchVariantHex(
   product: OrderItemProduct | null | undefined,
@@ -111,11 +131,13 @@ export function DownloadAssetButton({
   filename,
   block = false,
   stopPropagation = false,
+  label = "Download",
 }: {
   url: string;
   filename: string;
   block?: boolean;
   stopPropagation?: boolean;
+  label?: string;
 }) {
   const [busy, setBusy] = useState(false);
 
@@ -137,7 +159,7 @@ export function DownloadAssetButton({
       ) : (
         <DownloadIcon />
       )}
-      <span>{busy ? "Downloading…" : "Download"}</span>
+      <span>{busy ? "Downloading…" : label}</span>
     </button>
   );
 }
@@ -182,31 +204,19 @@ export async function downloadArtwork(url: string, filename: string) {
   window.open(resolved, "_blank", "noopener,noreferrer");
 }
 
-/** Minimal UiProduct so mockup-bake helpers can resolve print-area defaults. */
-function toUiProduct(product: OrderItemProduct | null | undefined, areas: PrintArea[]): UiProduct {
+/** Catalog inputs shared by the wizard and fulfillment mockup renderers. */
+export function toUiProduct(product: OrderItemProduct | null | undefined, areas = product?.printAreas ?? []): UiProduct {
   return {
+    ...product,
     id: product?._id,
     g: "",
     brand: "",
     nm: product?.name ?? "",
     price: "",
     sw: 0,
-    maskImageUrl: product?.maskImageUrl,
-    baseImageUrl: product?.baseImageUrl,
-    printAreas: areas.map((a) => ({
-      key: a.key,
-      label: a.label,
-      mockupImageUrl: a.mockupImageUrl,
-      xIn: a.xIn,
-      yIn: a.yIn,
-      widthIn: a.widthIn,
-      heightIn: a.heightIn,
-      box: a.box,
-      maxWidthCm: a.maxWidthCm,
-      maxHeightCm: a.maxHeightCm,
-      dpi: a.dpi,
-      methods: a.methods,
-    })),
+    placement: product?.placement ?? undefined,
+    photoUrl: product?.primaryImageUrl,
+    printAreas: areas,
   };
 }
 
@@ -246,190 +256,189 @@ function artworkFabricFx(tintHex?: string): {
   const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
   const warm = (r - b) / 255 > 0.1;
   if (lum >= 0.62) return { opacity: 0.96, mixBlendMode: "multiply" };
-  if (lum <= 0.32) return { opacity: warm ? 0.94 : 0.9, mixBlendMode: "normal" };
-  return { opacity: warm ? 0.94 : 0.92, mixBlendMode: "multiply" };
+  return { opacity: warm ? 0.94 : 0.92, mixBlendMode: "normal" };
 }
 
-function isPlacement(value: Partial<Placement> | null | undefined): value is Placement {
+function artworkPlacement(value: AreaPlacement, area?: PrintArea): Placement | null {
+  if (hasPrintRelativePlacement(value) && value.printWPct > 0) return value;
+  if (Number.isFinite(value.xPct) && Number.isFinite(value.yPct) && Number(value.wPct) > 0) {
+    return value as Placement;
+  }
+  // Older API records can have the physical placement without mirrored canvas coordinates.
+  const { widthIn, heightIn, leftIn, topIn, rot } = value;
+  if (!area?.widthIn || !area.heightIn || !widthIn || !heightIn) return null;
+  return {
+    xPct: 0, yPct: 0, wPct: 0, rot: rot ?? 0,
+    printCxPct: leftIn == null ? 50 : ((leftIn + widthIn / 2) / area.widthIn) * 100,
+    printCyPct: topIn == null ? 50 : ((topIn + heightIn / 2) / area.heightIn) * 100,
+    printWPct: (widthIn / area.widthIn) * 100,
+  };
+}
+
+type PreviewArea = { key: string; area: PrintArea };
+type ArtworkEntry = { key: string; label: string; artworkUrl: string; placement: Placement | null; area?: PreviewArea };
+type ReferenceView = { angle: ProductViewKey; url: string; baked: string; areas: PreviewArea[] };
+
+function areaArtworkEntries(
+  placements: AreaPlacement[],
+  areas: PreviewArea[],
+  primary: PreviewArea | undefined,
+  artworkUrl: string,
+  placement: Placement | null,
+): ArtworkEntry[] {
+  const hasAreaArtwork = placements.some((entry) => entry.artworkUrl);
+  const primaryPlacement = placement ? artworkPlacement(placement, primary?.area) : null;
+  const entries = placements.flatMap((entry, index) => {
+    const area = entry.key
+      ? areas.find((candidate) => candidate.key.toLowerCase() === entry.key?.toLowerCase())
+      : areas[index];
+    const url = resolveMediaUrl(entry.artworkUrl) ||
+      (!hasAreaArtwork && (area === primary || placements.length === 1) ? artworkUrl : "");
+    if (!url) return [];
+    const key = area?.key ?? entry.key ?? `area_${index + 1}`;
+    return [{
+      key,
+      label: area?.area.label || key.replace(/_/g, " "),
+      artworkUrl: url,
+      placement: artworkPlacement(entry, area?.area) ?? (area && area === primary ? primaryPlacement : null),
+      area,
+    }];
+  });
+  if (entries.length || !artworkUrl) return entries;
+  return [{ key: primary?.key || "artwork", label: "to print", artworkUrl, placement: primaryPlacement, area: primary }];
+}
+
+function referenceViews(
+  product: UiProduct,
+  areas: PreviewArea[],
+  front: string,
+  bakedFront: string,
+  bakedBack: string,
+) {
+  const views = new Map<string, ReferenceView>();
+  const register = (angle: ProductViewKey, url: string) => {
+    const baked = angle === "front" ? bakedFront : angle === "back" ? bakedBack : "";
+    if (!url && !baked) return undefined;
+    const key = `${angle}:${mediaAssetKey(baked || url)}`;
+    const existing = views.get(key);
+    if (existing) return existing;
+    const view: ReferenceView = { angle, url, baked, areas: [] };
+    views.set(key, view);
+    return view;
+  };
+  const mainView = register("front", front);
+  if (bakedBack) register("back", designImgUrlForView(product, "back"));
+  const byArea = new Map<string, ReferenceView>();
+  for (const area of areas) {
+    const inferred = printAreaViewKey(product, area.area);
+    const dedicated = designImgUrlForView(product, inferred);
+    const explicit = resolveMediaUrl(area.area.mockupImageUrl);
+    const angle = (inferred === "left" || inferred === "right") && !dedicated && !explicit ? "front" : inferred;
+    const url = explicit || (angle === "front" ? front : dedicated);
+    const view = register(angle, url);
+    if (!view) continue;
+    view.areas.push(area);
+    byArea.set(area.key, view);
+  }
+  return { views: [...views.values()], byArea, mainView };
+}
+
+/** Draw on the same print-area geometry used by the design wizard's bake. */
+function ArtworkOverlay({
+  area, entry, product, width, height, tintHex, guides,
+}: {
+  area: PreviewArea;
+  entry?: ArtworkEntry;
+  product: UiProduct;
+  width: number;
+  height: number;
+  tintHex?: string;
+  guides?: boolean;
+}) {
+  const [aspect, setAspect] = useState(1);
+  const placement = entry?.placement ?? defaultPlacement(product, aspect, area.key);
+  const { printRect, rel } = mockupPrintLayout(product, area.key, placement, width, height);
   return (
-    typeof value?.xPct === "number" &&
-    typeof value.yPct === "number" &&
-    typeof value.wPct === "number"
+    <div
+      style={{
+        position: "absolute",
+        left: `${(100 - width) / 2 + printRect.x}%`,
+        top: `${(100 - height) / 2 + printRect.y}%`,
+        width: `${printRect.w}%`,
+        height: `${printRect.h}%`,
+        transform: `rotate(${printRect.rotationDeg}deg)`,
+        transformOrigin: "top left",
+        outline: guides ? "1.5px dashed rgba(46,160,103,.85)" : undefined,
+        pointerEvents: "none",
+      }}
+    >
+      {entry && (
+        <div style={{ position: "absolute", inset: 0, overflow: "hidden", ...artworkFabricFx(tintHex) }}>
+          <img
+            src={entry.artworkUrl}
+            alt={`${area.area.label} artwork`}
+            style={artworkPlacementStyle({ xPct: rel.cx * 100, yPct: rel.cy * 100, wPct: rel.w * 100, rot: rel.rot }, aspect)}
+            onLoad={({ currentTarget: image }) => {
+              if (image.naturalWidth && image.naturalHeight) setAspect(image.naturalHeight / image.naturalWidth);
+            }}
+          />
+        </div>
+      )}
+      {guides && (
+        <span style={{
+          position: "absolute", bottom: "100%", left: 0, marginBottom: 2,
+          fontSize: 10, fontWeight: "var(--font-weight-bold)", color: "var(--ink)",
+          background: "rgba(255,255,255,.92)", padding: "1px 5px", borderRadius: 4, whiteSpace: "nowrap",
+        }}>
+          {area.area.label}
+        </span>
+      )}
+    </div>
   );
 }
 
-function areaArtworkEntries(
-  placements: Array<{ key?: string; artworkUrl?: string } & Partial<Placement>> | undefined,
-  areas: PrintArea[],
-) {
-  if (!Array.isArray(placements)) return [];
-  return placements
-    .map((placement, index) => {
-      const artworkUrl = resolveMediaUrl(placement.artworkUrl);
-      if (!artworkUrl) return null;
-      const key = String(placement.key || areas[index]?.key || `area_${index + 1}`);
-      const area =
-        areas.find((a) => String(a.key || "") === String(placement.key || "")) ?? areas[index];
-      return {
-        key,
-        label: area?.label || key.replace(/_/g, " "),
-        artworkUrl,
-        placement: isPlacement(placement) ? placement : null,
-      };
-    })
-    .filter(Boolean) as Array<{
-      key: string;
-      label: string;
-      artworkUrl: string;
-      placement: Placement | null;
-    }>;
-}
-
-export function PrintAreaPreview({
-  mockup,
-  areas,
-  tintHex,
-  artworkUrl,
-  placement,
-  placements,
-  product,
-  onOpen,
-  large,
+function PrintAreaPreview({
+  view, artwork, product, tintHex, guides, large,
 }: {
-  mockup: string;
-  areas: PrintArea[];
+  view: ReferenceView;
+  artwork: ArtworkEntry[];
+  product: UiProduct;
   tintHex?: string;
-  artworkUrl?: string;
-  /** Saved wizard placement; falls back to centering in the print-area box. */
-  placement?: Placement | null;
-  placements?: Array<{ key?: string; artworkUrl?: string } & Partial<Placement>>;
-  product?: OrderItemProduct | null;
-  /** When set, the preview is clickable (e.g. open lightbox). */
-  onOpen?: () => void;
-  /** Larger stage for the lightbox. */
+  guides?: boolean;
   large?: boolean;
 }) {
-  const resolvedMockup = resolveMediaUrl(mockup);
-  const resolvedArtwork = artworkUrl ? resolveMediaUrl(artworkUrl) : "";
-  const [artAspect, setArtAspect] = useState(1);
+  const [aspect, setAspect] = useState(1);
+  const [knockoutSrc, setKnockoutSrc] = useState("");
+  useEffect(() => {
+    if (!view.baked || !tintHex) return;
+    let active = true;
+    void canTintSavedMockup(view.baked).then((result) => {
+      if (active && result) setKnockoutSrc(view.baked);
+    });
+    return () => { active = false; };
+  }, [view.baked, tintHex]);
 
-  const uiProduct = toUiProduct(product, areas);
-  const primaryArea = pickPrintArea(uiProduct);
-  const areaArtwork = areaArtworkEntries(placements, areas);
-  const visible = areas.filter((a) => {
-    if (!a.mockupImageUrl) return true;
-    return resolveMediaUrl(a.mockupImageUrl) === resolvedMockup;
-  });
-
-  const artPlacement =
-    areaArtwork.find((entry) => entry.placement)?.placement ??
-    placement ??
-    product?.placement ??
-    (resolvedArtwork ? defaultPlacement(uiProduct, artAspect) : null);
-  const primaryArtworkUrl = areaArtwork[0]?.artworkUrl || resolvedArtwork;
-  const artFx = artworkFabricFx(tintHex);
-
+  const alt = `${view.angle[0].toUpperCase()}${view.angle.slice(1)} mockup`;
+  const width = 100 * Math.min(1, aspect);
+  const height = 100 * Math.min(1, 1 / aspect);
+  const style = { width: "100%", height: "100%", objectFit: "contain", display: "block" } as const;
   return (
-    <div
-      role={onOpen ? "button" : undefined}
-      tabIndex={onOpen ? 0 : undefined}
-      onClick={onOpen}
-      onKeyDown={
-        onOpen
-          ? (e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onOpen();
-              }
-            }
-          : undefined
-      }
-      aria-label={onOpen ? "Open reference mockup full view" : undefined}
-      style={{
-        position: "relative",
-        width: "100%",
-        aspectRatio: "1 / 1",
-        maxWidth: large ? 560 : undefined,
-        margin: large ? "0 auto" : undefined,
-        background: "var(--surface-2)",
-        border: "1px solid var(--line)",
-        borderRadius: 10,
-        overflow: "hidden",
-        isolation: "isolate",
-        cursor: onOpen ? "zoom-in" : undefined,
-      }}
-    >
-      <div style={{ position: "absolute", inset: 0 }}>
-        <TintedGarment
-          src={mockup}
-          hex={tintHex}
-          alt="Design mockup"
-          style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
-        />
-      </div>
-
-      {/* Artwork on the square stage (Konva centre + width %), not stretched to the box. */}
-      {primaryArtworkUrl && artPlacement && (
-        <img
-          src={primaryArtworkUrl}
-          alt="Artwork"
-          style={{
-            ...artworkPlacementStyle(artPlacement, artAspect),
-            opacity: artFx.opacity,
-            mixBlendMode: artFx.mixBlendMode,
-          }}
-          onLoad={(e) => {
-            const img = e.currentTarget;
-            const aspect = (img.naturalHeight || 1) / (img.naturalWidth || 1);
-            if (aspect > 0) setArtAspect(aspect);
-          }}
-        />
-      )}
-
-      {/* Print-area placeholders — outline only so vendors see the printable zone. */}
-      {visible.map((a, i) => {
-        const isPrimary = primaryArea && (a.key ? a.key === primaryArea.key : i === 0);
-        return (
-          <div
-            key={a.key ?? i}
-            style={{
-              position: "absolute",
-              left: `${a.box.xPct}%`,
-              top: `${a.box.yPct}%`,
-              width: `${a.box.widthPct}%`,
-              height: `${a.box.heightPct}%`,
-              // Match Konva's top-left rotation origin so the editor and this
-              // preview show the print area at the same angle.
-              transform: a.rotationDeg ? `rotate(${a.rotationDeg}deg)` : undefined,
-              transformOrigin: "top left",
-              border: isPrimary
-                ? "1.5px dashed rgba(46,160,103,.85)"
-                : "1.5px dashed rgba(46,160,103,.45)",
-              background: "transparent",
-              boxSizing: "border-box",
-              pointerEvents: "none",
-              zIndex: 3,
-            }}
-          >
-            <span
-              style={{
-                position: "absolute",
-                top: 2,
-                left: 2,
-                fontSize: 10,
-                fontWeight: "var(--font-weight-bold)",
-                color: "var(--ink)",
-                background: "rgba(255,255,255,.92)",
-                padding: "1px 5px",
-                borderRadius: 4,
-                whiteSpace: "nowrap",
-              }}
-            >
-              {a.label}
-            </span>
+    <div style={{ position: "relative", width: "100%", aspectRatio: 1, maxWidth: large ? 560 : undefined, isolation: "isolate" }}>
+      {view.baked ? (
+        <img src={view.baked} alt={alt} style={{ ...style, backgroundColor: knockoutSrc === view.baked ? tintHex : undefined }} />
+      ) : (
+        <>
+          <div style={{ position: "absolute", inset: 0 }}>
+            <TintedGarment src={view.url} hex={tintHex} alt={alt} style={style} onAspectRatioChange={setAspect} />
           </div>
-        );
-      })}
+          {view.areas.map((area) => {
+            const entry = artwork.find((candidate) => candidate.area === area);
+            if (!entry && !guides) return null;
+            return <ArtworkOverlay key={area.key} area={area} entry={entry} product={product}
+              width={width} height={height} tintHex={tintHex} guides={guides} />;
+          })}
+        </>
+      )}
     </div>
   );
 }
@@ -514,12 +523,14 @@ export function FulfillmentAssetModal({
   title,
   downloadUrl,
   downloadName,
+  downloadLabel,
   onClose,
   children,
 }: {
   title: string;
   downloadUrl?: string;
   downloadName: string;
+  downloadLabel?: string;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -579,7 +590,7 @@ export function FulfillmentAssetModal({
         </div>
         <div className="row" style={{ gap: 8, marginTop: 14, justifyContent: "flex-end" }}>
           {downloadUrl ? (
-            <DownloadAssetButton url={downloadUrl} filename={downloadName} />
+            <DownloadAssetButton url={downloadUrl} filename={downloadName} label={downloadLabel} />
           ) : null}
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
             Close
@@ -603,7 +614,7 @@ export function FulfillmentAssetStrip({
   placements,
   product,
   designedMockupUrl,
-  referenceArtworkUrl,
+  designedBackMockupUrl,
   sku,
   decoration,
 }: {
@@ -615,10 +626,10 @@ export function FulfillmentAssetStrip({
   mockup: string;
   printAreas: PrintArea[];
   placement?: Placement | null;
-  placements?: Array<{ key?: string; artworkUrl?: string } & Partial<Placement>>;
+  placements?: AreaPlacement[];
   product?: OrderItemProduct | null;
   designedMockupUrl?: string;
-  referenceArtworkUrl?: string;
+  designedBackMockupUrl?: string;
   sku?: string;
   /** API lines priced without a placement (artwork_url only): the method charged per area. */
   decoration?: OrderItem["decoration"];
@@ -626,25 +637,33 @@ export function FulfillmentAssetStrip({
   const [preview, setPreview] = useState<AssetPreview | null>(null);
   const fileBase = sku || "asset";
   const resolvedMask = maskUrl ? resolveMediaUrl(maskUrl) : "";
-  const resolvedDesigned = designedMockupUrl ? resolveMediaUrl(designedMockupUrl) : "";
-  const areaArtwork = areaArtworkEntries(placements, printAreas);
-  const primaryArtworkUrl = artworkUrl || areaArtwork[0]?.artworkUrl || "";
-  const overlayArtworkUrl = referenceArtworkUrl ?? artworkUrl;
-  const hasReferenceMockup = Boolean(primaryArtworkUrl || resolvedDesigned);
-  // Artwork sent without any placement (API line with artwork_url only): the mockup can only show a
-  // default centred guess, and the real printed size is unknown — say so instead of looking exact.
-  const placementUnspecified = Boolean(artworkUrl) && !placement && !(placements?.length) && !resolvedDesigned;
-  const mockupTitle = hasReferenceMockup
-    ? placementUnspecified
-      ? "Reference mockup · default placement"
-      : "Reference mockup"
-    : "Print areas";
-  const referencePlacements = resolvedDesigned ? undefined : placements;
-  const artworkTiles = areaArtwork.length
-    ? areaArtwork
-    : primaryArtworkUrl
-      ? [{ key: "artwork", label: "to print", artworkUrl: primaryArtworkUrl, placement: null }]
-      : [];
+  const uiProduct = toUiProduct(product, printAreas);
+  const areas = printAreas.map((area, index) => ({ key: printAreaStableKey(area, index, printAreas), area }));
+  const primaryArea = pickPrintArea(uiProduct);
+  const { views, byArea, mainView } = referenceViews(
+    uiProduct, areas, mockup, resolveMediaUrl(designedMockupUrl), resolveMediaUrl(designedBackMockupUrl),
+  );
+  const artworkTiles = areaArtworkEntries(
+    placements ?? [], areas, areas.find(({ area }) => area === primaryArea),
+    resolveMediaUrl(artworkUrl), placement ?? product?.placement ?? null,
+  );
+  const viewFor = (entry: ArtworkEntry) =>
+    entry.area ? byArea.get(entry.area.key) : mainView?.baked ? mainView : undefined;
+  const placementUnspecified = artworkTiles.some((entry) => {
+    const view = viewFor(entry);
+    return view && !view.baked && !entry.placement;
+  });
+  const renderView = (view: ReferenceView, artwork: ArtworkEntry[], large = false, guides = false) => (
+    <PrintAreaPreview
+      key={view.baked || view.url}
+      view={view}
+      artwork={artwork}
+      product={uiProduct}
+      tintHex={tintHex}
+      large={large}
+      guides={guides}
+    />
+  );
 
   return (
     <>
@@ -656,40 +675,30 @@ export function FulfillmentAssetStrip({
           marginBottom: printAreas.length ? 16 : 0,
         }}
       >
-        {artworkTiles.map((entry) => (
-          <FulfillmentTile
-            key={entry.key}
-            label={areaArtwork.length > 1 ? `Logo / artwork: ${entry.label}` : "Logo / artwork to print"}
-            onOpen={() =>
-              setPreview({
-                title: areaArtwork.length > 1 ? `Logo / artwork: ${entry.label}` : "Logo / artwork to print",
-                downloadUrl: entry.artworkUrl,
-                downloadName: `${fileBase}-${entry.key}-logo`,
-                body: (
-                  <img
-                    src={entry.artworkUrl}
-                    alt="Artwork"
-                    style={{ maxWidth: "100%", maxHeight: "70vh", objectFit: "contain" }}
-                  />
-                ),
-              })
-            }
-            footer={
-              <DownloadAssetButton
-                url={entry.artworkUrl}
-                filename={`${fileBase}-${entry.key}-logo`}
-                block
-                stopPropagation
-              />
-            }
-          >
+        {artworkTiles.map((entry) => {
+          const label = entry.label === "to print" ? "Logo / artwork to print" : `Logo / artwork: ${entry.label}`;
+          const view = viewFor(entry);
+          const downloadName = `${fileBase}-${entry.key}-logo`;
+          const renderArtwork = (large: boolean) => view ? renderView(view, [entry], large) : (
             <img
               src={entry.artworkUrl}
               alt="Artwork"
-              style={{ maxWidth: "82%", maxHeight: "82%", objectFit: "contain" }}
+              style={{ maxWidth: large ? "100%" : "82%", maxHeight: large ? "70vh" : "82%", objectFit: "contain" }}
             />
-          </FulfillmentTile>
-        ))}
+          );
+          return (
+            <FulfillmentTile
+              key={entry.key}
+              label={label}
+              onOpen={() => setPreview({
+                title: label, downloadUrl: entry.artworkUrl, downloadName, body: renderArtwork(true),
+              })}
+              footer={<DownloadAssetButton url={entry.artworkUrl} filename={downloadName} block stopPropagation />}
+            >
+              {renderArtwork(false)}
+            </FulfillmentTile>
+          );
+        })}
         {mockup && printAreas.length === 0 && (
           <FulfillmentTile
             label={variantColor ? `Variant: ${variantColor}` : "Variant image"}
@@ -783,48 +792,35 @@ export function FulfillmentAssetStrip({
             alt={`${variantColor ?? "Garment"} mask`}
           />
         </FulfillmentTile>
-        {printAreas.length > 0 && mockup && (
-          <div>
-            <div className="lbl" style={{ marginBottom: 6, fontSize: 10.5, letterSpacing: ".05em" }}>
-              {mockupTitle}
-            </div>
-            <PrintAreaPreview
-              mockup={mockup}
-              areas={printAreas}
-              tintHex={tintHex}
-              artworkUrl={overlayArtworkUrl || undefined}
-              placements={referencePlacements}
-              placement={placement}
-              product={product}
-              onOpen={() =>
-                setPreview({
-                  title: mockupTitle,
-                  downloadUrl: resolvedDesigned || primaryArtworkUrl || mockup,
-                  downloadName: `${fileBase}-mockup`,
-                  body: (
-                    <PrintAreaPreview
-                      mockup={mockup}
-                      areas={printAreas}
-                      tintHex={tintHex}
-                      artworkUrl={overlayArtworkUrl || undefined}
-                      placements={referencePlacements}
-                      placement={placement}
-                      product={product}
-                      large
-                    />
-                  ),
-                })
-              }
-            />
-          </div>
-        )}
+        {views.filter((view) => view.angle !== "front" || printAreas.length > 0).map((view) => {
+          const artwork = artworkTiles.filter((entry) => viewFor(entry) === view);
+          const hasDesign = artwork.length > 0 || Boolean(view.baked);
+          const usesDefaultPlacement = !view.baked && artwork.some((entry) => !entry.placement);
+          const viewLabel = view === mainView ? "" : view.areas.map(({ area }) => area.label).join(", ") || "Back";
+          const title = `${hasDesign ? "Reference mockup" : "Print areas"}${viewLabel ? `: ${viewLabel}` : ""}${usesDefaultPlacement ? " · default placement" : ""}`;
+          const sourceArtwork = !view.baked && artwork.length === 1 ? artwork[0] : undefined;
+          return (
+            <FulfillmentTile
+              key={`${view.angle}:${view.baked || view.url}`}
+              label={title}
+              onOpen={() => setPreview({
+                title,
+                downloadUrl: view.baked || sourceArtwork?.artworkUrl || (!artwork.length ? view.url : undefined),
+                downloadName: sourceArtwork ? `${fileBase}-${sourceArtwork.key}-logo` : `${fileBase}-${view.angle}-mockup`,
+                downloadLabel: sourceArtwork ? "Download artwork" : undefined,
+                body: renderView(view, artwork, true, true),
+              })}
+            >
+              {renderView(view, artwork, false, !hasDesign)}
+            </FulfillmentTile>
+          );
+        })}
       </div>
 
       {printAreas.length > 0 && placementUnspecified && (
         <p className="mut3" style={{ fontSize: 12.5, margin: "0 0 8px", color: "var(--warning, #b45309)" }}>
-          The client sent only the artwork file — no print size or position. The mockup shows a default centred
-          placement and the table lists the print area's maximum size, not the artwork's. Confirm the intended size
-          with the client before printing.
+          Artwork without a saved position uses a default centred placement. Confirm its print size
+          and position before production.
         </p>
       )}
       {printAreas.length > 0 && (
@@ -843,6 +839,7 @@ export function FulfillmentAssetStrip({
           title={preview.title}
           downloadUrl={preview.downloadUrl}
           downloadName={preview.downloadName}
+          downloadLabel={preview.downloadLabel}
           onClose={() => setPreview(null)}
         >
           {preview.body}

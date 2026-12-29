@@ -154,7 +154,7 @@ export async function getPlatformOrderDetail(orderId) {
   ];
   const catalogProducts = catalogIds.length
     ? await CatalogProduct.find({ _id: { $in: catalogIds } })
-        .select('name baseImageUrl maskImageUrl primaryImageUrl imageUrls printAreas physicalDimensions dpi variants')
+        .select('name baseImageUrl maskImageUrl baseBackImageUrl maskBackImageUrl baseLeftImageUrl maskLeftImageUrl baseRightImageUrl maskRightImageUrl primaryImageUrl imageUrls printAreas physicalDimensions dpi variants')
         .lean()
     : [];
   const productById = Object.fromEntries(catalogProducts.map((p) => [String(p._id), p]));
@@ -167,9 +167,15 @@ export async function getPlatformOrderDetail(orderId) {
   const placementsByListingKey = {};
   const designedMockupByProductId = {};
   const designedMockupByListingKey = {};
-  if (campaign?.shopId) {
+  const backMockupRefByListingKey = {};
+  const kitRefByProductId = {};
+  const collectionIds = (order.items ?? []).map((item) => item.collectionId).filter(Boolean);
+  if (campaign?.shopId || collectionIds.length) {
     const collections = await Collection.find({
-      $or: [{ shopId: campaign.shopId }, { shopIds: campaign.shopId }],
+      $or: [
+        ...(campaign?.shopId ? [{ shopId: campaign.shopId }, { shopIds: campaign.shopId }] : []),
+        ...(collectionIds.length ? [{ _id: { $in: collectionIds } }] : []),
+      ],
       tenantId: order.tenantId,
       status: { $ne: 'archived' },
     })
@@ -194,6 +200,7 @@ export async function getPlatformOrderDetail(orderId) {
         if (listingKey && ref.mockupUrl) {
           designedMockupByListingKey[listingKey] = ref.mockupUrl;
         }
+        if (listingKey && ref.mockupBackUrl) backMockupRefByListingKey[listingKey] = ref;
         if (refArtworkUrl && !artworkByProductId[pid]) {
           artworkByProductId[pid] = refArtworkUrl;
         }
@@ -221,6 +228,7 @@ export async function getPlatformOrderDetail(orderId) {
     }
     for (const ref of kit?.productRefs ?? []) {
       const pid = String(ref.catalogProductId);
+      kitRefByProductId[pid] = ref;
       if (ref.placement && !placementByProductId[pid]) {
         placementByProductId[pid] = ref.placement;
       }
@@ -246,26 +254,39 @@ export async function getPlatformOrderDetail(orderId) {
       (pid ? placementByProductId[pid] ?? null : null);
     const placements =
       (Array.isArray(item.placements) && item.placements.length ? item.placements : null) ||
-      (listingKey ? placementsByListingKey[listingKey] ?? [] : []);
+      (listingKey ? placementsByListingKey[listingKey] : kitRefByProductId[pid]?.placements) || [];
     const designedMockupUrl =
       item.imageUrl ||
       (listingKey ? designedMockupByListingKey[listingKey] ?? '' : '') ||
       (pid ? designedMockupByProductId[pid] ?? '' : '') ||
       (!pid && item.imageUrl ? item.imageUrl : '');
+    const backMockupRef = listingKey ? backMockupRefByListingKey[listingKey] : kitRefByProductId[pid];
+    // A listing may have been redesigned since a legacy order was placed.
+    const mockupBackUrl = item.mockupBackUrl ||
+      (backMockupRef?.mockupUrl === designedMockupUrl ? backMockupRef?.mockupBackUrl : '') ||
+      '';
     return {
       ...item,
       artworkUrl,
       placement,
       placements,
+      mockupBackUrl,
       product: product
         ? {
             _id: product._id,
             name: product.name,
             baseImageUrl: product.baseImageUrl ?? '',
             maskImageUrl: product.maskImageUrl ?? '',
+            baseBackImageUrl: product.baseBackImageUrl ?? '',
+            maskBackImageUrl: product.maskBackImageUrl ?? '',
+            baseLeftImageUrl: product.baseLeftImageUrl ?? '',
+            maskLeftImageUrl: product.maskLeftImageUrl ?? '',
+            baseRightImageUrl: product.baseRightImageUrl ?? '',
+            maskRightImageUrl: product.maskRightImageUrl ?? '',
             primaryImageUrl: product.primaryImageUrl ?? '',
             imageUrls: product.imageUrls ?? [],
             printAreas: product.printAreas ?? [],
+            physicalDimensions: product.physicalDimensions,
             variants: product.variants ?? [],
             artworkUrl,
             placement,

@@ -144,6 +144,8 @@ const orderSchema = new mongoose.Schema(
         gstRate: { type: Number, default: 18 },
         hsnCode: { type: String, default: '' },
         imageUrl: { type: String, default: '' },
+        /** Baked back view frozen with the ordered branded design. */
+        mockupBackUrl: { type: String, default: '' },
         /** Client's own line reference (public API `items[].reference`), echoed back. */
         reference: { type: String, default: undefined },
         /** What the client asked for, before resolution — shown when it differs from what is produced. */

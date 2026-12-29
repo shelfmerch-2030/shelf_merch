@@ -265,6 +265,7 @@ export async function resolveLineItems({ tenantId, connectionId = null, lines, r
       gstRate: product.gstRate ?? 18,
       hsnCode: product.hsnCode ?? '',
       imageUrl: listingSnap?.mockupUrl || product.primaryImageUrl || product.imageUrls?.[0] || '',
+      mockupBackUrl: listingSnap?.mockupBackUrl || '',
       artworkUrl: line.artworkUrl || mapping?.artworkUrl || listingSnap?.artworkUrl || firstPlacementArtwork(placements) || '',
       placement: listingSnap?.placement || placementWithoutArtwork(placements[0]) || null,
       placements,

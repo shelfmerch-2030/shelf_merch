@@ -1225,6 +1225,7 @@ export async function submitRedemption(
         artworkUrl: listingArtworkUrl,
         placement: listingPlacement,
         placements: listingSnap.placements,
+        mockupBackUrl: listingSnap.mockupBackUrl || kitRef?.mockupBackUrl || '',
         imageUrl:
           listingSnap.mockupUrl ||
           mockupUrlFromCollections(shopCollections, listing.collectionId, listing.catalogProductId) ||

@@ -224,7 +224,9 @@ export function TintedGarment({
     );
   }
   if (!hex) {
-    return <img src={resolved} alt={alt} style={{ ...contain, ...style }} />;
+    return <img src={resolved} alt={alt} style={{ ...contain, ...style }} onLoad={({ currentTarget }) => {
+      if (currentTarget.naturalHeight) onAspectRatioChange?.(currentTarget.naturalWidth / currentTarget.naturalHeight);
+    }} />;
   }
   if (failed) {
     return <MaskShadedTint src={tintSrc || resolved} hex={hex} alt={alt} style={style} />;

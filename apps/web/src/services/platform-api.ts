@@ -188,6 +188,13 @@ export type OrderItemProduct = {
   name: string;
   baseImageUrl?: string;
   maskImageUrl?: string;
+  baseBackImageUrl?: string;
+  maskBackImageUrl?: string;
+  baseLeftImageUrl?: string;
+  maskLeftImageUrl?: string;
+  baseRightImageUrl?: string;
+  maskRightImageUrl?: string;
+  physicalDimensions?: PhysicalDimensions;
   primaryImageUrl?: string;
   imageUrls?: string[];
   printAreas?: PrintArea[];

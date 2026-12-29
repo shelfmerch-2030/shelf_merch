@@ -173,7 +173,7 @@ describe('platform vendor assignment', () => {
 
 describe('platform order detail fulfillment assets', () => {
   it('keeps artwork and mockups scoped to the ordered branded listing', async () => {
-    const campaign = await Campaign.findById(order.campaignId);
+    const campaign = await Campaign.findOne({ _id: order.campaignId, tenantId: tenant._id });
     const product = await CatalogProduct.create({
       sku: 'APPT-1053',
       name: 'Corporate Polo',
@@ -182,6 +182,7 @@ describe('platform order detail fulfillment assets', () => {
       basePriceInr: 610,
       baseImageUrl: '/uploads/base-polo.png',
       maskImageUrl: '/uploads/mask-polo.png',
+      maskBackImageUrl: '/uploads/mask-polo-back.png',
       printAreas: [
         {
           key: 'left',
@@ -209,6 +210,7 @@ describe('platform order detail fulfillment assets', () => {
             catalogProductId: product._id,
             name: 'Corporate Polo',
             mockupUrl: '/uploads/apple-polo-mockup.png',
+            mockupBackUrl: '/uploads/apple-polo-back.png',
             placement: { xPct: 10, yPct: 20, wPct: 15, rot: 0 },
           },
         ],
@@ -225,6 +227,7 @@ describe('platform order detail fulfillment assets', () => {
             catalogProductId: product._id,
             name: 'Corporate Polo',
             mockupUrl: '/uploads/google-polo-mockup.png',
+            mockupBackUrl: '/uploads/google-polo-back.png',
             placement: { xPct: 35, yPct: 45, wPct: 18, rot: 0 },
           },
         ],
@@ -264,6 +267,17 @@ describe('platform order detail fulfillment assets', () => {
     expect(res.body.items[0].artworkUrl).toBe('/uploads/google-logo.png');
     expect(res.body.items[0].placement.xPct).toBe(35);
     expect(res.body.items[0].product.designedMockupUrl).toBe('/uploads/google-polo-mockup.png');
+    expect(res.body.items[0].product.maskBackImageUrl).toBe('/uploads/mask-polo-back.png');
+    expect(res.body.items[0].mockupBackUrl).toBe('/uploads/google-polo-back.png');
+
+    const frozenBack = '/uploads/google-polo-back-at-order.png';
+    ordered.items[0].mockupBackUrl = frozenBack;
+    await ordered.save();
+    const frozen = await request(app)
+      .get(`/api/v1/platform/orders/${ordered._id}`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(200);
+    expect(frozen.body.items[0].mockupBackUrl).toBe(frozenBack);
   });
 });
 

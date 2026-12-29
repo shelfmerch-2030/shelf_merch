@@ -210,6 +210,7 @@ export function resolveBrandedListingSnapshot(collections, listing, { product = 
     name: ref?.name || '',
     brand: ref?.brand || '',
     mockupUrl: ref?.mockupUrl || '',
+    mockupBackUrl: ref?.mockupBackUrl || '',
     artworkUrl: productArtworkUrl(col, ref),
     placement: ref?.placement ?? null,
     placements,

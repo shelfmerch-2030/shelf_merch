@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import { resolveColorHex } from "@/lib/colorMap";
 import { hasSingleCatalogColor } from "@/lib/variantColors";
 import { resolveMediaUrl } from "@/lib/mediaUrl";
+import { designImgUrlForView, printAreaViewKey } from "@/features/swag/mockup-bake";
 import {
   inr,
   PlatformError,
@@ -14,25 +15,13 @@ import {
   Chip,
   FulfillmentAssetStrip,
   matchVariantHex,
+  mediaAssetKey,
+  toUiProduct,
   type OrderItem,
 } from "./fulfillment-parts";
 import { OrderFulfillmentActions } from "./OrderFulfillmentActions";
 import { qcLabel, type QcInspection } from "@/services/production-qc";
 import { QcInspectionHistory } from "../../production/views/QcInspectionHistory";
-
-function mediaAssetKey(url: string) {
-  const resolved = resolveMediaUrl(url);
-  if (!resolved) return "";
-  try {
-    const parsed = new URL(
-      resolved,
-      typeof window === "undefined" ? "https://local.invalid" : window.location.origin,
-    );
-    return `${parsed.pathname}${parsed.search}`;
-  } catch {
-    return resolved;
-  }
-}
 
 /** Platform order fulfilment page: summary, production line items, timeline, actions. */
 export function OrderFulfillmentView({
@@ -186,11 +175,18 @@ export function OrderFulfillmentView({
                 const rawArtworkUrl = item.artworkUrl || product?.artworkUrl || "";
                 const artworkUrl = rawArtworkUrl ? resolveMediaUrl(rawArtworkUrl) : "";
                 const printAreas = product?.printAreas ?? [];
-                const rawDesignedMockupUrl = item.imageUrl || product?.designedMockupUrl || "";
+                const lineImage = item.imageUrl || "";
+                const catalogViews = toUiProduct(product);
                 const productAssetUrls = new Set(
                   [
                     product?.baseImageUrl,
                     product?.maskImageUrl,
+                    product?.baseBackImageUrl,
+                    product?.maskBackImageUrl,
+                    product?.baseLeftImageUrl,
+                    product?.maskLeftImageUrl,
+                    product?.baseRightImageUrl,
+                    product?.maskRightImageUrl,
                     product?.primaryImageUrl,
                     ...(product?.imageUrls ?? []),
                     ...printAreas.map((area) => area.mockupImageUrl),
@@ -198,23 +194,17 @@ export function OrderFulfillmentView({
                     .filter(Boolean)
                     .map((url) => mediaAssetKey(String(url))),
                 );
-                const designedMockupUrl =
-                  rawDesignedMockupUrl &&
-                  !productAssetUrls.has(mediaAssetKey(rawDesignedMockupUrl))
-                    ? rawDesignedMockupUrl
-                    : "";
-                // Prefer the production mask — print-area % coords are authored
-                // against it in the product wizard (same stage as Konva bake).
+                const hasClientPlacement = item.placements?.some((entry) => Number(entry.widthIn) > 0);
+                const designedMockupUrl = hasClientPlacement ? "" : [lineImage, product?.designedMockupUrl].find(
+                  (url) => url && !productAssetUrls.has(mediaAssetKey(url)),
+                );
+                const frontAreaImage = printAreas.find((area) =>
+                  area.mockupImageUrl && printAreaViewKey(catalogViews, area) === "front"
+                )?.mockupImageUrl;
                 const mockup = resolveMediaUrl(
-                  // Prefer frozen line image (selected curated variant / order snapshot).
-                  designedMockupUrl ||
-                    product?.maskImageUrl ||
-                    printAreas[0]?.mockupImageUrl ||
-                    product?.baseImageUrl ||
-                    product?.primaryImageUrl ||
-                    product?.imageUrls?.[0] ||
-                    rawDesignedMockupUrl ||
-                    "",
+                  printAreas.length
+                    ? product?.maskImageUrl || frontAreaImage || designImgUrlForView(catalogViews) || lineImage
+                    : lineImage || designImgUrlForView(catalogViews),
                 );
                 const placement = item.placement ?? null;
 
@@ -285,7 +275,7 @@ export function OrderFulfillmentView({
                         placements={item.placements}
                         product={product}
                         designedMockupUrl={designedMockupUrl}
-                        referenceArtworkUrl={designedMockupUrl ? "" : artworkUrl}
+                        designedBackMockupUrl={hasClientPlacement ? undefined : item.mockupBackUrl}
                         sku={item.sku || item.name || "kit"}
                         decoration={item.decoration}
                       />
