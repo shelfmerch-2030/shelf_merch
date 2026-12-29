@@ -4,6 +4,8 @@ import request from 'supertest';
 import { exportJWK, importPKCS8, SignJWT } from 'jose';
 import { clearTestDb, connectTestDb, disconnectTestDb } from './setup.js';
 import { createApp } from '../src/app.js';
+import { logger } from '../src/config/logger.js';
+import { logTokenRejection } from '../src/modules/oauth/oauthTokenDiagnostics.js';
 import { makeTenant, makeUser } from './helpers.js';
 import { CatalogProduct } from '../src/modules/catalog/catalogProduct.model.js';
 import { mcpResourceUrl, oauthIssuer } from '../src/modules/oauth/oauth.config.js';
@@ -444,7 +446,79 @@ describe('ChatGPT OAuth client compatibility', () => {
     expect(redirectTarget(legacy.headers.location).searchParams.get('error')).toBe('invalid_target');
   });
 
+  it('records only allowlisted diagnostics when the registered method requires an assertion', async () => {
+    const clientId = 'https://chatgpt.com/oauth/diagnostic/client.json';
+    const redirect = 'https://chatgpt.com/connector/oauth/diagnostic';
+    installFetch(new Map([[clientId, jsonResponse(metadataDocument({
+      clientId, redirectUris: [redirect], method: 'private_key_jwt',
+    }))]]));
+    const warn = vi.spyOn(logger, 'warn');
+    const res = await request(app).post('/token').type('form').set('Cookie', 'sm=secret-cookie').send({
+      client_id: clientId, grant_type: 'authorization_code', code: 'secret-code',
+      redirect_uri: redirect, code_verifier: 'secret-verifier', state: 'secret-state',
+      refresh_token: 'secret-refresh', access_token: 'secret-access', client_secret: 'secret-password',
+    });
+    expect(res.status).toBe(401);
+    expect(res.body.error).toBe('invalid_client');
+    expect(warn.mock.calls).toEqual([[{
+      requestId: res.headers['x-request-id'],
+      oauthError: 'invalid_client', description: 'Client authentication method mismatch',
+      grantType: 'authorization_code', clientAuthMethod: 'private_key_jwt',
+      hasClientId: true, hasClientAssertion: false, hasClientAssertionType: false,
+      hasAuthorizationHeader: false, hasCodeVerifier: true, hasResource: false, hasRedirectUri: true,
+      clientMetadata: 'validated', jwtFailure: 'not_observed',
+      jwksRetrieval: 'not_observed', jwksValidation: 'not_observed',
+    }, 'OAuth token request rejected']]);
+  });
+
+  it('does not forward headers, unknown error text, causes, IDs or arbitrary form values', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    const res = await request(app).post('/token').type('form')
+      .set('Authorization', 'Bearer secret-header').set('X-Request-Id', 'secret-id')
+      .send({ grant_type: 'secret-grant', client_assertion: 'secret-jwt', client_assertion_type: 'secret-type' });
+    expect(res.status).toBe(400);
+    expect(warn.mock.calls[0][0]).toMatchObject({
+      hasAuthorizationHeader: true, hasClientAssertion: true, hasClientAssertionType: true, grantType: 'unknown',
+    });
+    const ctx = { oidc: { route: 'token' }, req: {}, headers: {} };
+    const error = { error: 'secret-error', error_description: 'secret-description', error_detail: 'secret-detail',
+      cause: new Error('secret-cause') };
+    logTokenRejection(ctx, error);
+    expect(warn.mock.calls[1][0]).toMatchObject({ oauthError: 'unknown', description: 'Token request rejected' });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('secret-');
+  });
+
+  it('distinguishes CIMD rejection, JWT audience, JWKS retrieval and key validation failures', async () => {
+    const clientId = 'https://chatgpt.com/oauth/keys/client.json';
+    const routes = new Map([[clientId, jsonResponse(metadataDocument({
+      clientId, redirectUris: ['https://chatgpt.com/connector/oauth/keys'], method: 'private_key_jwt',
+    }))]]);
+    installFetch(routes);
+    const warn = vi.spyOn(logger, 'warn');
+    const submit = async (options = {}) => {
+      const result = await tokenForm({
+        grant_type: 'refresh_token', refresh_token: 'secret-refresh', client_id: clientId,
+        client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+        client_assertion: await assertionFor(clientId, options),
+      });
+      expect(result.status).toBe(401);
+      return warn.mock.calls.at(-1)[0];
+    };
+    expect(await submit({ audience: 'secret-audience' })).toMatchObject({
+      jwtFailure: 'audience', jwksRetrieval: 'not_observed', grantType: 'refresh_token',
+    });
+    expect(await submit()).toMatchObject({ jwtFailure: 'jwks', jwksRetrieval: 'http_error', jwksValidation: 'unavailable' });
+    routes.set(JWKS_URL, jsonResponse({ keys: 'secret-jwks' }));
+    expect(await submit()).toMatchObject({ jwtFailure: 'jwks', jwksRetrieval: 'http_200', jwksValidation: 'read_or_validation_failed' });
+    routes.set(JWKS_URL, jsonResponse({ keys: [] }));
+    expect(await submit()).toMatchObject({ jwtFailure: 'no_matching_key', jwksValidation: 'no_matching_key' });
+    await tokenForm({ client_id: 'https://evil.example/oauth/client.json', grant_type: 'authorization_code' });
+    expect(warn.mock.calls.at(-1)[0]).toMatchObject({ clientMetadata: 'fetch_denied', jwksRetrieval: 'not_observed' });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('secret-');
+  });
+
   it('accepts a signed client assertion and rejects a bad, expired, or replayed one', async () => {
+    const warn = vi.spyOn(logger, 'warn');
     const clientId = 'https://chatgpt.com/oauth/signed/client.json';
     const redirectUri = 'https://chatgpt.com/connector/oauth/signed';
     installFetch(new Map([
@@ -480,6 +554,7 @@ describe('ChatGPT OAuth client compatibility', () => {
       client_assertion: clientAssertion,
     });
     expect(issued.status).toBe(200);
+    expect(warn.mock.calls.some(([, message]) => message === 'OAuth token request rejected')).toBe(false);
     const listed = await mcpCall(issued.accessToken, 'tools/list');
     expect(listed.status).toBe(200);
 
@@ -498,6 +573,7 @@ describe('ChatGPT OAuth client compatibility', () => {
     });
     expect(badSignature.status).toBe(401);
     expect(badSignature.error).toBe('invalid_client');
+    expect(warn.mock.calls.at(-1)[0]).toMatchObject({ jwtFailure: 'signature', jwksValidation: 'loaded' });
 
     const third = await codeFor();
     const expired = await tokenForm({
@@ -511,6 +587,7 @@ describe('ChatGPT OAuth client compatibility', () => {
       client_assertion: await assertionFor(clientId, { expiresInSec: -120 }),
     });
     expect(expired.status).toBe(401);
+    expect(warn.mock.calls.at(-1)[0].jwtFailure).toBe('expired');
 
     const fourth = await codeFor();
     const replay = await request(replica).post('/token').type('form').send({
@@ -525,6 +602,11 @@ describe('ChatGPT OAuth client compatibility', () => {
     });
     expect(replay.status).toBe(401);
     expect(replay.body.error).toBe('invalid_client');
+    expect(warn.mock.calls.at(-1)[0].jwtFailure).toBe('replay');
+    const logs = JSON.stringify(warn.mock.calls);
+    for (const value of [clientAssertion, first.code, first.verifier, issued.accessToken, issued.refreshToken, clientId]) {
+      expect(logs.includes(value)).toBe(false);
+    }
     delete replay.body.access_token;
 
     const disconnected = await request(app)

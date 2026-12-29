@@ -1,4 +1,5 @@
 import { logger } from '../../config/logger.js';
+import { setRequestContext } from '../../config/requestContext.js';
 import { oauthMetadataFetch } from './oauthMetadataFetch.js';
 
 const HOST = 'chatgpt.com';
@@ -62,6 +63,7 @@ export async function fetchChatGptOAuthDocument(url, options) {
   try {
     // Keep oidc-provider's timeout and SSRF dispatcher, and fetch with the same Undici.
     const response = await oauthMetadataFetch(url, { ...options, headers, redirect: 'manual' });
+    if (!metadata) setRequestContext({ oauthJwksFetch: response.status === 200 ? 'http_200' : 'http_error' });
     if (response.status !== 200) {
       logger.warn({ document, upstreamStatus: response.status }, 'ChatGPT OAuth document fetch returned an unexpected status');
       return response;
@@ -90,6 +92,7 @@ export async function fetchChatGptOAuthDocument(url, options) {
     responseHeaders.delete('content-encoding');
     return Response.json(properties, { headers: responseHeaders });
   } catch (error) {
+    if (!metadata) setRequestContext({ oauthJwksFetch: 'fetch_failed' });
     logger.warn({
       document,
       errorName: error.name,
