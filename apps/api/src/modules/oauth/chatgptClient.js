@@ -1,5 +1,6 @@
+import { errors } from 'oidc-provider';
 import { logger } from '../../config/logger.js';
-import { setRequestContext } from '../../config/requestContext.js';
+import { getRequestContext, setRequestContext } from '../../config/requestContext.js';
 import { oauthMetadataFetch } from './oauthMetadataFetch.js';
 
 const HOST = 'chatgpt.com';
@@ -82,6 +83,11 @@ export async function fetchChatGptOAuthDocument(url, options) {
       chunks.push(chunk);
     }
     const properties = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    // Avoid the provider's client_secret_basic default for plural-only CIMDs.
+    const methods = properties?.token_endpoint_auth_methods_supported;
+    if (Array.isArray(methods) && properties.token_endpoint_auth_method === undefined) {
+      properties.token_endpoint_auth_method = methods.includes('private_key_jwt') ? 'private_key_jwt' : 'none';
+    }
     // ChatGPT also advertises this grant for other products. ShelfMerch only
     // registers the authorization-code and refresh-token portion of its metadata.
     if (Array.isArray(properties?.grant_types) && properties.grant_types.includes(JWT_BEARER_GRANT)) {
@@ -103,7 +109,39 @@ export async function fetchChatGptOAuthDocument(url, options) {
   }
 }
 
-export async function allowChatGptClient(_ctx, client) {
+// 9.13.3 normally discards this field. Its optional RP choices feature also
+// resolves to a single method. Keep the validated list on each CIMD instance.
+export const chatGptAuthMetadata = {
+  properties: ['token_endpoint_auth_methods_supported'],
+  validator(_ctx, _key, methods, metadata) {
+    if (methods === undefined) return;
+    const preferred = metadata.token_endpoint_auth_method;
+    if (!Array.isArray(methods) || !methods.length || new Set(methods).size !== methods.length
+        || methods.some(method => !['none', 'private_key_jwt'].includes(method))
+        || (preferred !== undefined && !methods.includes(preferred))) {
+      throw new errors.InvalidClientMetadata('Invalid token endpoint authentication methods');
+    }
+    // Validate signing material even when the public method is listed first.
+    metadata.token_endpoint_auth_method = methods.includes('private_key_jwt') ? 'private_key_jwt' : 'none';
+  },
+};
+
+function selectTokenMethod(ctx, client) {
+  const { body } = ctx.oidc;
+  // Never reinterpret an attempted authentication (even an empty assertion)
+  // as a public request. The provider performs all signed JWT checks.
+  if (Object.hasOwn(ctx.headers, 'authorization') || Object.hasOwn(body, 'client_secret')
+      || Object.hasOwn(body, 'client_assertion') || Object.hasOwn(body, 'client_assertion_type')) return;
+  if (body.client_id !== client.clientId) return;
+  if (body.grant_type === 'authorization_code') {
+    if (typeof body.code_verifier !== 'string' || !body.code_verifier
+        || !isChatGptCallbackClient(client, body.redirect_uri)) return;
+  } else if (body.grant_type !== 'refresh_token') return;
+  // oidc-provider constructs a fresh Client even for cached metadata.
+  client.tokenEndpointAuthMethod = 'none';
+}
+
+export async function allowChatGptClient(ctx, client) {
   const redirects = client.redirectUris;
   if (!Array.isArray(redirects) || redirects.length === 0 || !redirects.every(isChatGptRedirectUri)) {
     return false;
@@ -120,6 +158,22 @@ export async function allowChatGptClient(_ctx, client) {
   if (method === 'private_key_jwt') {
     if (client.tokenEndpointAuthSigningAlg !== 'RS256') return false;
     if (!isChatGptJwksUri(client.jwksUri)) return false;
+  }
+  const dual = method === 'private_key_jwt' && client.token_endpoint_auth_methods_supported?.includes('none')
+    && redirects.some(uri => isChatGptCallbackClient(client, uri));
+  const route = ctx?.oidc?.route;
+  if (dual && route === 'token') {
+    if (!getRequestContext()) return false;
+    selectTokenMethod(ctx, client);
+  }
+  if (['authorization', 'resume', 'token'].includes(route)) {
+    setRequestContext({
+      cimdAuth: {
+        clientId: client.clientId,
+        method: client.tokenEndpointAuthMethod,
+        dual: Boolean(dual),
+      },
+    });
   }
   return true;
 }

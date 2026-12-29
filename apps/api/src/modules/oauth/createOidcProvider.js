@@ -13,7 +13,13 @@ import {
   oidcCookieKeys,
   oidcJwks,
 } from './oauth.config.js';
-import { allowChatGptClient, allowChatGptMetadataFetch, fetchChatGptOAuthDocument, isChatGptCallbackClient } from './chatgptClient.js';
+import {
+  allowChatGptClient,
+  allowChatGptMetadataFetch,
+  chatGptAuthMetadata,
+  fetchChatGptOAuthDocument,
+  isChatGptCallbackClient,
+} from './chatgptClient.js';
 
 const DAY = 24 * 60 * 60;
 
@@ -77,6 +83,7 @@ export function getOidcProvider() {
     jwks: oidcJwks(),
     clients: localOauthClients(),
     fetch: fetchChatGptOAuthDocument,
+    extraClientMetadata: chatGptAuthMetadata,
     cookies: {
       keys: oidcCookieKeys(),
       names: {
@@ -111,7 +118,7 @@ export function getOidcProvider() {
       const client = ctx.oidc.entities.Client || ctx.oidc.client;
       if (!refreshToken) return true;
       if (refreshToken.totalLifetime() >= 365.25 * DAY) return false;
-      // Public clients rotate on every use. ChatGPT uses private_key_jwt.
+      // Public clients rotate on every use. Signed ChatGPT exchanges use private_key_jwt.
       // Rotating that client on every refresh consumes the token, and the
       // next in-flight refresh revokes the grant.
       if (client?.clientAuthMethod === 'none' && !refreshToken.isSenderConstrained()) return true;

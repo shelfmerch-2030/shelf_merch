@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { errors } from 'oidc-provider';
+import { getRequestContext } from '../../config/requestContext.js';
 
 /**
  * One collection for every oidc-provider model. The payload is the provider's
@@ -45,6 +46,7 @@ export class OidcMongoAdapter {
 
   async upsert(id, payload, expiresIn) {
     await ensureIndexes();
+    const auth = getRequestContext()?.cimdAuth;
     const expiresAt = typeof expiresIn === 'number'
       ? new Date(Date.now() + expiresIn * 1000)
       : undefined;
@@ -56,6 +58,12 @@ export class OidcMongoAdapter {
       ...(payload?.userCode ? { userCode: payload.userCode } : {}),
       ...(payload?.grantId ? { grantId: payload.grantId } : {}),
     };
+    // Keep the authorization-time policy on codes and pin the actual method
+    // on each refresh token, including rotations, across workers and restarts.
+    if (auth && auth.clientId === payload.clientId) {
+      if (this.name === 'AuthorizationCode') $set.cimdMethod = auth.dual ? 'dual' : auth.method;
+      if (this.name === 'RefreshToken') $set.cimdMethod = auth.method;
+    }
     const update = expiresAt
       ? { $set: { ...$set, expiresAt } }
       : { $set, $unset: { expiresAt: '' } };
@@ -64,6 +72,18 @@ export class OidcMongoAdapter {
 
   async find(id) {
     const doc = await collection().findOne({ ...visibleQuery(id), model: this.name });
+    const auth = getRequestContext()?.cimdAuth;
+    if (auth && doc?.payload.clientId === auth.clientId
+        && (this.name === 'AuthorizationCode' || this.name === 'RefreshToken')) {
+      // Unmarked dual-client tokens predate negotiation and required a signature.
+      const bound = doc.cimdMethod ?? (auth.dual ? 'private_key_jwt' : auth.method);
+      const dualCode = this.name === 'AuthorizationCode' && bound === 'dual';
+      if (!dualCode && bound !== auth.method) throw new errors.InvalidGrant('Client authentication method mismatch');
+      if (this.name === 'AuthorizationCode' && auth.method === 'none'
+          && (!doc.payload.codeChallenge || doc.payload.codeChallengeMethod !== 'S256')) {
+        throw new errors.InvalidGrant('Public authorization code requires S256');
+      }
+    }
     return doc?.payload;
   }
 
