@@ -87,7 +87,7 @@ async function adminSession(tenant) {
   return { ...made, token };
 }
 
-async function authorizeAndApprove({ clientId, redirectUri, scope = 'catalog:read' }) {
+async function authorizeAndApprove({ clientId, redirectUri, scope = 'catalog:read', omitDefaults = false }) {
   const tenant = await makeTenant({ slug: `cg-${randomBytes(3).toString('hex')}` });
   const session = await adminSession(tenant);
   const agent = request.agent(app);
@@ -96,8 +96,7 @@ async function authorizeAndApprove({ clientId, redirectUri, scope = 'catalog:rea
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope,
-    resource: mcpResourceUrl(),
+    ...(omitDefaults ? {} : { scope, resource: mcpResourceUrl() }),
     state: 'chatgpt-state',
     code_challenge: s256(verifier),
     code_challenge_method: 'S256',
@@ -446,6 +445,81 @@ describe('ChatGPT OAuth client compatibility', () => {
     expect(redirectTarget(legacy.headers.location).searchParams.get('error')).toBe('invalid_target');
   });
 
+  it('negotiates public S256 only for the matching dual-method callback and pins rotated refresh tokens', async () => {
+    const clientId = 'https://chatgpt.com/oauth/dashboard/client.json';
+    const redirectUri = 'https://chatgpt.com/connector/oauth/dashboard';
+    const other = 'https://chatgpt.com/oauth/another/client.json';
+    const otherRedirect = 'https://chatgpt.com/connector/oauth/another';
+    const routes = new Map([[JWKS_URL, jsonResponse({ keys: [publicJwk] })]]);
+    for (const [id, uri] of [[clientId, redirectUri], [other, otherRedirect]]) {
+      routes.set(id, jsonResponse(metadataDocument({
+        clientId: id, redirectUris: [uri], method: 'private_key_jwt',
+        extra: { token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'] },
+      })));
+    }
+    installFetch(routes);
+    for (const pkce of [{}, { code_challenge: s256('verifier'), code_challenge_method: 'plain' }]) {
+      const rejected = await request(app).get('/auth').query({
+        client_id: clientId, redirect_uri: redirectUri, response_type: 'code', ...pkce,
+      });
+      expect(redirectTarget(rejected.headers.location).searchParams.get('error')).toBe('invalid_request');
+    }
+    const pending = await authorizeAndApprove({ clientId, redirectUri, omitDefaults: true });
+    const { code, verifier } = await finishConsent({ ...pending, redirectUri });
+    const form = {
+      grant_type: 'authorization_code', client_id: clientId, redirect_uri: redirectUri,
+      code, code_verifier: verifier,
+    };
+    for (const invalid of [
+      { code_verifier: undefined }, { code_verifier: randomBytes(32).toString('base64url') },
+      { redirect_uri: otherRedirect }, { client_id: other, redirect_uri: otherRedirect },
+      { client_assertion: '' }, { client_assertion_type: 'unexpected' },
+      { client_assertion: 'malformed' }, { client_secret: 'invalid' },
+    ]) {
+      const denied = await tokenForm({ ...form, ...invalid });
+      expect([400, 401]).toContain(denied.status);
+      expect(denied.accessToken).toBeNull();
+    }
+    const issued = await tokenForm(form);
+    expect(issued.status).toBe(200);
+    expect((await mcpCall(issued.accessToken, 'tools/list')).status).toBe(200);
+    const refresh = { grant_type: 'refresh_token', client_id: clientId, refresh_token: issued.refreshToken };
+    expect((await tokenForm({ ...refresh, client_id: other })).error).toBe('invalid_grant');
+    const signed = await tokenForm({
+      ...refresh, client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+      client_assertion: await assertionFor(clientId),
+    });
+    expect(signed.error).toBe('invalid_grant');
+    const renewed = await tokenForm(refresh);
+    expect(renewed.status).toBe(200);
+    expect(Boolean(renewed.refreshToken) && renewed.refreshToken !== issued.refreshToken).toBe(true);
+    expect((await mcpCall(renewed.accessToken, 'tools/list')).status).toBe(200);
+    expect((await tokenForm(refresh)).error).toBe('invalid_grant');
+    expect((await tokenForm({ ...refresh, refresh_token: renewed.refreshToken })).error).toBe('invalid_grant');
+  });
+
+  it('rejects inconsistent or unsafe method declarations and untrusted signing keys', async () => {
+    const routes = new Map();
+    installFetch(routes);
+    for (const [index, extra] of [
+      { token_endpoint_auth_methods_supported: ['none'] },
+      { token_endpoint_auth_methods_supported: 'none' },
+      { token_endpoint_auth_methods_supported: ['private_key_jwt', 'client_secret_post'] },
+      { token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'], jwks_uri: 'https://evil.example/jwks' },
+    ].entries()) {
+      const clientId = `https://chatgpt.com/oauth/methods-${index}/client.json`;
+      const redirectUri = `https://chatgpt.com/connector/oauth/methods-${index}`;
+      routes.set(clientId, jsonResponse(metadataDocument({
+        clientId, redirectUris: [redirectUri], method: 'private_key_jwt', extra,
+      })));
+      const res = await request(app).get('/auth').query({
+        client_id: clientId, redirect_uri: redirectUri, response_type: 'code',
+        code_challenge: s256('verifier'), code_challenge_method: 'S256',
+      });
+      expect(res.status).toBe(400);
+    }
+  });
+
   it('records only allowlisted diagnostics when the registered method requires an assertion', async () => {
     const clientId = 'https://chatgpt.com/oauth/diagnostic/client.json';
     const redirect = 'https://chatgpt.com/connector/oauth/diagnostic';
@@ -469,6 +543,12 @@ describe('ChatGPT OAuth client compatibility', () => {
       clientMetadata: 'validated', jwtFailure: 'not_observed',
       jwksRetrieval: 'not_observed', jwksValidation: 'not_observed',
     }, 'OAuth token request rejected']]);
+    const spoofed = await tokenForm({
+      grant_type: 'authorization_code', client_id: clientId, redirect_uri: redirect,
+      code: 'invalid', code_verifier: randomBytes(32).toString('base64url'),
+      token_endpoint_auth_method: 'none', token_endpoint_auth_methods_supported: ['none'],
+    });
+    expect(spoofed.status).toBe(401);
   });
 
   it('does not forward headers, unknown error text, causes, IDs or arbitrary form values', async () => {

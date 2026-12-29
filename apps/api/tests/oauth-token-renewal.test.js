@@ -1,6 +1,7 @@
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import mongoose from 'mongoose';
 import { exportJWK, importJWK, importPKCS8, SignJWT } from 'jose';
 import { clearTestDb, connectTestDb, disconnectTestDb } from './setup.js';
 import { createApp } from '../src/app.js';
@@ -171,6 +172,7 @@ describe('OAuth token renewal', () => {
         grant_types: ['authorization_code', 'refresh_token'],
         response_types: ['code'],
         token_endpoint_auth_method: 'private_key_jwt',
+        token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
         token_endpoint_auth_signing_alg: 'RS256',
         jwks_uri: JWKS_URL,
       })],
@@ -274,6 +276,19 @@ describe('OAuth token renewal', () => {
       return { status: res.status, error: res.body?.error, scope: res.body?.scope, accessToken: nextAccess, refreshToken: nextRefresh };
     }
 
+    if (mode === 'explicit') {
+      // Simulate a signed refresh token issued before method binding existed.
+      const result = await mongoose.connection.db.collection('oidc_payloads').updateOne(
+        { model: 'RefreshToken', grantId: claims.grant_id, cimdMethod: 'private_key_jwt' },
+        { $unset: { cimdMethod: '' } },
+      );
+      expect(result.modifiedCount).toBe(1);
+    }
+    const unsigned = await request(app).post('/token').type('form').send({
+      grant_type: 'refresh_token', refresh_token: refreshToken, client_id: CLIENT_ID,
+    });
+    expect(unsigned.body.error).toBe('invalid_grant');
+    expect(unsigned.body.access_token).toBeUndefined();
     const first = await refresh(refreshToken);
     expect(first.status).toBe(200);
     expect(first.refreshToken).toBe(refreshToken);
