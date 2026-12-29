@@ -7,6 +7,7 @@ import { createApp } from '../src/app.js';
 import { makeTenant, makeUser } from './helpers.js';
 import { OauthGrantBinding } from '../src/modules/oauth/oauthGrantBinding.model.js';
 import { getOidcProvider } from '../src/modules/oauth/createOidcProvider.js';
+import { RESOURCE_SCOPES } from '../src/modules/oauth/oauthScopes.js';
 import * as metadataFetch from '../src/modules/oauth/oauthMetadataFetch.js';
 import {
   LOCAL_OAUTH_CLIENT_ID,
@@ -156,7 +157,12 @@ describe('OAuth token renewal', () => {
     expect(metadata.body.scopes_supported).not.toContain('offline_access');
   });
 
-  it('renews a ChatGPT private_key_jwt grant without treating offline_access as data access', async () => {
+  it.each([
+    { mode: 'explicit', reads: ['catalog:read'] },
+    { mode: 'omitted', reads: RESOURCE_SCOPES },
+  ])('renews a ChatGPT private_key_jwt grant with $mode resource and scope', async ({ mode, reads }) => {
+    const target = mode === 'explicit' ? { resource: mcpResourceUrl() } : {};
+    const responseScopes = [...reads, 'offline_access'].sort();
     installFetch(new Map([
       [CLIENT_ID, jsonResponse({
         client_id: CLIENT_ID,
@@ -179,19 +185,28 @@ describe('OAuth token renewal', () => {
       client_id: CLIENT_ID,
       redirect_uri: REDIRECT_URI,
       response_type: 'code',
-      scope: 'catalog:read offline_access',
-      resource: mcpResourceUrl(),
+      ...(mode === 'explicit' ? { scope: 'catalog:read offline_access' } : {}),
+      ...target,
+      ui_locales: 'en-US',
       state: 'renew',
       code_challenge: s256(verifier),
       code_challenge_method: 'S256',
     });
     expect([302, 303]).toContain(started.status);
+    expect(started.headers.location).toBe('/oauth/consent');
+    expect(await OauthGrantBinding.countDocuments()).toBe(0);
 
     const consent = await agent
       .get('/oauth/consent/session')
       .set('Authorization', `Bearer ${session.token}`);
     expect(consent.status).toBe(200);
-    expect(consent.body.scope).toBe('catalog:read');
+    expect(consent.body.scope).toBe(reads.join(' '));
+    const foreign = await makeTenant({ slug: 'foreign-renewal' });
+    const denied = await agent.post('/oauth/consent/decision')
+      .set('Authorization', `Bearer ${session.token}`)
+      .send({ decision: 'allow', tenantId: String(foreign._id) });
+    expect(denied.status).toBe(403);
+    expect(await OauthGrantBinding.countDocuments()).toBe(0);
 
     const decision = await agent
       .post('/oauth/consent/decision')
@@ -206,13 +221,13 @@ describe('OAuth token renewal', () => {
       redirect_uri: REDIRECT_URI,
       client_id: CLIENT_ID,
       code_verifier: verifier,
-      resource: mcpResourceUrl(),
+      ...target,
       client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
       client_assertion: await assertionFor(CLIENT_ID),
     });
     expect(exchanged.status).toBe(200);
     expect(exchanged.body.expires_in).toBe(15 * 60);
-    expect(exchanged.body.scope.split(/\s+/).sort()).toEqual(['catalog:read', 'offline_access']);
+    expect(exchanged.body.scope.split(/\s+/).sort()).toEqual(responseScopes);
     const accessToken = exchanged.body.access_token;
     const refreshToken = exchanged.body.refresh_token;
     expect(accessToken).toBeTruthy();
@@ -221,9 +236,11 @@ describe('OAuth token renewal', () => {
     delete exchanged.body.refresh_token;
 
     const claims = claimsOf(accessToken);
-    expect(claims.scope).toBe('catalog:read');
+    expect(claims.aud).toBe(mcpResourceUrl());
+    expect(claims.scope.split(' ').sort()).toEqual([...reads].sort());
     const binding = await OauthGrantBinding.findOne({ grantId: claims.grant_id }).lean();
-    expect(binding.scopes).toEqual(['catalog:read']);
+    expect(binding.scopes).toEqual(reads);
+    expect(String(binding.tenantId)).toBe(String(tenant._id));
     const grant = await getOidcProvider().Grant.find(claims.grant_id);
     expect(grant.getOIDCScope().split(/\s+/)).toContain('offline_access');
     expect(grant.getResourceScope(mcpResourceUrl()).split(/\s+/)).not.toContain('offline_access');
@@ -231,7 +248,7 @@ describe('OAuth token renewal', () => {
     const listed = await mcpCall(accessToken, 'tools/list');
     expect(listed.status).toBe(200);
     const gifts = await mcpCall(accessToken, 'tools/call', { name: 'gifts_search', arguments: {} });
-    expect(gifts.status).toBe(403);
+    expect(gifts.status).toBe(reads.includes('gifts:read') ? 200 : 403);
 
     const expired = await mcpCall(
       await expiredAccessToken({ sub: claims.sub, grantId: claims.grant_id, clientId: CLIENT_ID }),
@@ -239,12 +256,12 @@ describe('OAuth token renewal', () => {
     );
     expect(expired.status).toBe(401);
 
-    async function refresh(token) {
+    async function refresh(token, resourceParams = target) {
       const res = await request(app).post('/token').type('form').send({
         grant_type: 'refresh_token',
         refresh_token: token,
         client_id: CLIENT_ID,
-        resource: mcpResourceUrl(),
+        ...resourceParams,
         client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
         client_assertion: await assertionFor(CLIENT_ID),
       });
@@ -260,7 +277,14 @@ describe('OAuth token renewal', () => {
     const first = await refresh(refreshToken);
     expect(first.status).toBe(200);
     expect(first.refreshToken).toBe(refreshToken);
-    expect(first.scope.split(/\s+/).sort()).toEqual(['catalog:read', 'offline_access']);
+    expect(first.scope.split(/\s+/).sort()).toEqual(responseScopes);
+    expect(claimsOf(first.accessToken).aud).toBe(mcpResourceUrl());
+    expect(claimsOf(first.accessToken).scope).toBe(claims.scope);
+    for (const resource of ['', 'https://evil.example/mcp', [mcpResourceUrl(), mcpResourceUrl()]]) {
+      const invalid = await refresh(refreshToken, { resource });
+      expect(invalid.status).toBe(400);
+      expect(invalid.accessToken).toBeNull();
+    }
     const second = await refresh(refreshToken);
     expect(second.status).toBe(200);
     expect(second.refreshToken).toBe(refreshToken);

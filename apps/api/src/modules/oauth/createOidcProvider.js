@@ -1,5 +1,7 @@
 import Provider, { errors } from 'oidc-provider';
 import { env } from '../../config/env.js';
+import { logger } from '../../config/logger.js';
+import { OFFLINE_ACCESS_SCOPE, RESOURCE_SCOPES, scopeList } from './oauthScopes.js';
 import { OidcMongoAdapter } from './oidcMongoAdapter.js';
 import { findOauthAccount } from './oauthAccount.js';
 import { shelfMerchInteractionPolicy } from './oauthInteraction.js';
@@ -10,20 +12,48 @@ import {
   oidcCookieKeys,
   oidcJwks,
 } from './oauth.config.js';
-import { allowChatGptClient, allowChatGptMetadataFetch, fetchChatGptOAuthDocument } from './chatgptClient.js';
+import { allowChatGptClient, allowChatGptMetadataFetch, fetchChatGptOAuthDocument, isChatGptCallbackClient } from './chatgptClient.js';
 
 const DAY = 24 * 60 * 60;
 
-async function defaultResource(_ctx, _client, oneOf) {
+function isCallbackAuthorization(ctx, client) {
+  return ctx.oidc.route === 'authorization' && ctx.method === 'GET'
+    && ctx.oidc.params.response_type === 'code'
+    && isChatGptCallbackClient(client, ctx.oidc.params.redirect_uri);
+}
+
+async function defaultResource(ctx, client, oneOf) {
   const canonical = mcpResourceUrl();
   if (Array.isArray(oneOf) && oneOf.length === 1 && oneOf[0] === canonical) return canonical;
+  // Params normalizes empty strings to undefined. Only default a true omission.
+  if (oneOf === undefined && isCallbackAuthorization(ctx, client) && !Object.hasOwn(ctx.query, 'resource')) {
+    return canonical;
+  }
   throw new errors.InvalidTarget('resource indicator is missing, or unknown');
 }
 
-async function getResourceServerInfo(_ctx, resourceIndicator) {
+async function getResourceServerInfo(ctx, resourceIndicator, client) {
   const canonical = mcpResourceUrl();
-  if (resourceIndicator !== canonical) {
+  if (resourceIndicator !== canonical || Array.isArray(ctx.oidc.params.resource)) {
     throw new errors.InvalidTarget('resource indicator is missing, or unknown');
+  }
+  if (isCallbackAuthorization(ctx, client)) {
+    const resourceDefaulted = !Object.hasOwn(ctx.query, 'resource');
+    const scopeDefaulted = ctx.oidc.params.scope === undefined && !Object.hasOwn(ctx.query, 'scope');
+    if (scopeDefaulted) {
+      // Provider scope checks ran before resource resolution. Respect any CIMD limit.
+      const allowed = client.scope ? new Set(scopeList(client.scope)) : null;
+      const scopes = RESOURCE_SCOPES.filter(scope => !allowed || allowed.has(scope));
+      if (!scopes.length) throw new errors.InvalidScope('No initial read scopes allowed');
+      if (client.grantTypeAllowed('refresh_token') && !ctx.oidc.prompts.has('none')
+          && (!allowed || allowed.has(OFFLINE_ACCESS_SCOPE))) {
+        scopes.push(OFFLINE_ACCESS_SCOPE);
+      }
+      ctx.oidc.params.scope = scopes.join(' ');
+    }
+    if (resourceDefaulted || scopeDefaulted) {
+      logger.info({ resourceDefaulted, scopeDefaulted }, 'Applied ChatGPT OAuth authorization defaults');
+    }
   }
   return {
     scope: 'catalog:read orders:read campaigns:read wallets:read employees:read gifts:read entities:read employees:write campaigns:draft shops:write shops:catalog wallets:allocate wallets:setup campaigns:send campaigns:merchandise shops:publish entities:write',
@@ -131,7 +161,9 @@ export function getOidcProvider() {
         enabled: true,
         defaultResource,
         getResourceServerInfo,
-        useGrantedResource() {
+        useGrantedResource(ctx) {
+          // Do not treat an explicitly empty token request as an omitted resource.
+          if (ctx.oidc.body?.resource === '') throw new errors.InvalidTarget('Empty resource indicator');
           return true;
         },
       },

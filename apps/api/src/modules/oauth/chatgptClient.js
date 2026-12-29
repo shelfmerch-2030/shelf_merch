@@ -5,6 +5,7 @@ const HOST = 'chatgpt.com';
 const METADATA_LIMIT = 5 * 1024;
 const JWT_BEARER_GRANT = 'urn:ietf:params:oauth:grant-type:jwt-bearer';
 const CALLBACK_ID = '[A-Za-z0-9_-]{1,128}';
+const CALLBACK_METADATA = new RegExp(`^/oauth/(${CALLBACK_ID})/client\\.json$`);
 
 function httpsPath(value) {
   let url;
@@ -23,7 +24,14 @@ export function isChatGptMetadataUrl(value) {
   const path = httpsPath(value);
   if (!path) return false;
   if (path === '/oauth/client.json') return true;
-  return new RegExp(`^/oauth/${CALLBACK_ID}/client\\.json$`).test(path);
+  return CALLBACK_METADATA.test(path);
+}
+
+// Called after oidc-provider has validated the CIMD and registered redirect.
+export function isChatGptCallbackClient(client, redirectUri) {
+  if (client.clientIdMetadataDocument !== true) return false;
+  const id = CALLBACK_METADATA.exec(httpsPath(client.clientId))?.[1];
+  return Boolean(id) && redirectUri === `https://${HOST}/connector/oauth/${id}`;
 }
 
 /** Redirects published for ChatGPT when issuer identification is enabled, plus callback-specific URIs. */

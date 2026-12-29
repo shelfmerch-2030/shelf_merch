@@ -343,6 +343,62 @@ describe('ChatGPT OAuth client compatibility', () => {
     expect(calls.every((href) => href === clientId)).toBe(true);
   });
 
+  it('rejects ambiguous targets, explicit invalid scopes and invalid callbacks before consent', async () => {
+    const clientId = 'https://chatgpt.com/oauth/dashboard_test-1/client.json';
+    const redirect = 'https://chatgpt.com/connector/oauth/dashboard_test-1';
+    const other = 'https://chatgpt.com/connector/oauth/other';
+    installFetch(new Map([[clientId, jsonResponse(metadataDocument({
+      clientId, redirectUris: [redirect, other], method: 'none',
+    }))]]));
+    const start = overrides => request(app).get('/auth').redirects(0).query({
+      client_id: clientId, redirect_uri: redirect, response_type: 'code',
+      code_challenge: s256('verifier'), code_challenge_method: 'S256', ...overrides,
+    });
+    const canonical = mcpResourceUrl();
+    for (const resource of ['', ' ', canonical + '#fragment', canonical + '/', 'https://evil.example/mcp',
+      [canonical, canonical], [canonical, 'https://evil.example/mcp'], ['', canonical]]) {
+      const res = await start({ resource });
+      expect(redirectTarget(res.headers.location).searchParams.get('error')).toBe('invalid_target');
+    }
+    for (const scope of ['', 'offline_access', '*']) {
+      const res = await start({ scope });
+      expect(redirectTarget(res.headers.location).searchParams.get('error')).toBe('invalid_scope');
+    }
+    for (const overrides of [{ code_challenge: undefined }, { code_challenge_method: 'plain' }]) {
+      const res = await start(overrides);
+      expect(redirectTarget(res.headers.location).searchParams.get('error')).toBe('invalid_request');
+    }
+    expect((await start({ redirect_uri: redirect + 'other' })).status).toBe(400);
+    const mismatch = await start({ redirect_uri: other });
+    expect(redirectTarget(mismatch.headers.location).searchParams.get('error')).toBe('invalid_target');
+    expect((await start({ client_id: 'unknown' })).status).toBe(400);
+    const silent = await start({ prompt: 'none' });
+    expect(redirectTarget(silent.headers.location).searchParams.get('error')).toBe('login_required');
+    expect((await start({ resource: canonical })).headers.location).toContain('/oauth/consent');
+    expect((await start({ scope: 'employees:write' })).headers.location).toContain('/oauth/consent');
+  });
+
+  it('limits omitted scopes to initial reads allowed by the CIMD', async () => {
+    const clientId = 'https://chatgpt.com/oauth/limited/client.json';
+    const redirect = 'https://chatgpt.com/connector/oauth/limited';
+    installFetch(new Map([[clientId, jsonResponse(metadataDocument({
+      clientId, redirectUris: [redirect], method: 'none',
+      extra: { scope: 'orders:read employees:write' },
+    }))]]));
+    const agent = request.agent(app);
+    const session = await adminSession(await makeTenant({ slug: 'limited' }));
+    const authorize = overrides => agent.get('/auth').query({
+      client_id: clientId, redirect_uri: redirect, response_type: 'code',
+      code_challenge: s256('verifier'), code_challenge_method: 'S256', ...overrides,
+    });
+    await authorize({});
+    const consent = await agent.get('/oauth/consent/session').set('Authorization', `Bearer ${session.token}`);
+    expect(consent.body.scope).toBe('orders:read');
+    await authorize({ scope: 'employees:write' });
+    const incremental = await agent.get('/oauth/consent/session').set('Authorization', `Bearer ${session.token}`);
+    expect(incremental.body.scope).toBe('employees:write');
+  });
+
   it('requires PKCE S256 and the canonical resource for a ChatGPT client', async () => {
     const clientId = STABLE_CLIENT;
     installFetch(new Map([
@@ -381,6 +437,11 @@ describe('ChatGPT OAuth client compatibility', () => {
       ? redirectTarget(wrongResource.headers.location).searchParams.get('error')
       : wrongResource.body?.error;
     expect(resourceError).toBe('invalid_target');
+    const legacy = await request(app).get('/auth').query({
+      client_id: clientId, redirect_uri: STABLE_REDIRECT, response_type: 'code',
+      code_challenge: s256(verifier), code_challenge_method: 'S256',
+    });
+    expect(redirectTarget(legacy.headers.location).searchParams.get('error')).toBe('invalid_target');
   });
 
   it('accepts a signed client assertion and rejects a bad, expired, or replayed one', async () => {
