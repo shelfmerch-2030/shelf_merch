@@ -46,20 +46,24 @@ function openTile(label: string) {
   return screen.getByRole("button", { name: `Open ${label} full view` });
 }
 
-it("composites each artwork on its own view and opens the back reference", () => {
+it("shows the original artwork in the logo tiles and placements in the reference views", () => {
   fixture();
   const front = within(openTile("Logo / artwork: Left chest"));
   const back = within(openTile("Logo / artwork: Back"));
-  expect(front.getByAltText("Front mockup")).toHaveAttribute("src", frontUrl);
-  expect(front.getByAltText("Left chest artwork")).toHaveAttribute("src", frontArt);
-  expect(front.queryByAltText("Back artwork")).toBeNull();
-  expect(back.getByAltText("Back mockup")).toHaveAttribute("src", backUrl);
-  expect(back.getByAltText("Back artwork")).toHaveAttribute("src", backArt);
+  expect(front.getByRole("img")).toHaveAttribute("src", frontArt);
+  expect(back.getByRole("img")).toHaveAttribute("src", backArt);
 
-  fireEvent.click(openTile("Reference mockup: Back"));
+  const frontReference = within(openTile("Reference mockup"));
+  expect(frontReference.getByAltText("Front mockup")).toHaveAttribute("src", frontUrl);
+  expect(frontReference.getByAltText("Left chest artwork")).toHaveAttribute("src", frontArt);
+  const backReference = openTile("Reference mockup: Back");
+  expect(within(backReference).getByAltText("Back mockup")).toHaveAttribute("src", backUrl);
+  expect(within(backReference).getByAltText("Back artwork")).toHaveAttribute("src", backArt);
+
+  fireEvent.click(backReference);
   expect(screen.getByRole("heading", { name: "Reference mockup: Back" })).toBeInTheDocument();
-  expect(screen.getAllByAltText("Back artwork")).toHaveLength(3);
-  expect(screen.getAllByAltText("Left chest artwork")).toHaveLength(2);
+  expect(screen.getAllByAltText("Back artwork")).toHaveLength(2);
+  expect(screen.getAllByAltText("Left chest artwork")).toHaveLength(1);
 });
 
 it("keeps the back composite visible when only the front has a saved mockup", () => {
@@ -71,20 +75,35 @@ it("keeps the back composite visible when only the front has a saved mockup", ()
   expect(back.getByAltText("Back artwork")).toHaveAttribute("src", backArt);
 });
 
-it("uses the saved back preview and downloads the original artwork from its tile", async () => {
-  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(new Blob(["art"])));
+it("downloads the original artwork bytes from both the tile and lightbox", async () => {
+  const originalArtwork = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(originalArtwork));
+  const objectUrl = vi.spyOn(URL, "createObjectURL");
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   try {
     fixture({ designedBackMockupUrl: "/uploads/saved-back.png" });
     const backTile = openTile("Logo / artwork: Back");
-    expect(within(backTile).getByAltText("Back mockup")).toHaveAttribute("src", "/uploads/saved-back.png");
+    expect(within(backTile).getByRole("img")).toHaveAttribute("src", backArt);
+    expect(within(openTile("Reference mockup: Back")).getByAltText("Back mockup"))
+      .toHaveAttribute("src", "/uploads/saved-back.png");
+
+    fireEvent.click(within(backTile.parentElement!).getByRole("button", { name: "Download" }));
+    await vi.waitFor(() => expect(click).toHaveBeenCalledOnce());
     fireEvent.click(backTile);
     const modal = screen.getByRole("heading", { name: "Logo / artwork: Back" }).closest<HTMLElement>(".card")!;
+    expect(within(modal).getByRole("img")).toHaveAttribute("src", backArt);
     fireEvent.click(within(modal).getByRole("button", { name: "Download" }));
-    expect(fetchMock).toHaveBeenCalledWith(backArt, { credentials: "same-origin" });
-    await vi.waitFor(() => expect(click).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(click).toHaveBeenCalledTimes(2));
+    const originalRequest = [backArt, { credentials: "same-origin" }];
+    expect(fetchMock.mock.calls).toEqual([originalRequest, originalRequest]);
+    expect(objectUrl).toHaveBeenCalledTimes(2);
+    for (const [downloaded] of objectUrl.mock.calls) {
+      expect(downloaded).toMatchObject({ type: originalArtwork.type });
+      expect(await (downloaded as Blob).arrayBuffer()).toEqual(await originalArtwork.arrayBuffer());
+    }
   } finally {
     fetchMock.mockRestore();
+    objectUrl.mockRestore();
     click.mockRestore();
   }
 });

@@ -677,9 +677,8 @@ export function FulfillmentAssetStrip({
       >
         {artworkTiles.map((entry) => {
           const label = entry.label === "to print" ? "Logo / artwork to print" : `Logo / artwork: ${entry.label}`;
-          const view = viewFor(entry);
           const downloadName = `${fileBase}-${entry.key}-logo`;
-          const renderArtwork = (large: boolean) => view ? renderView(view, [entry], large) : (
+          const renderArtwork = (large: boolean) => (
             <img
               src={entry.artworkUrl}
               alt="Artwork"
