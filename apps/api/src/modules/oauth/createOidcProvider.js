@@ -5,6 +5,7 @@ import { OFFLINE_ACCESS_SCOPE, RESOURCE_SCOPES, scopeList } from './oauthScopes.
 import { OidcMongoAdapter } from './oidcMongoAdapter.js';
 import { findOauthAccount } from './oauthAccount.js';
 import { shelfMerchInteractionPolicy } from './oauthInteraction.js';
+import { logTokenRejection } from './oauthTokenDiagnostics.js';
 import {
   localOauthClients,
   mcpResourceUrl,
@@ -170,6 +171,7 @@ export function getOidcProvider() {
     },
   });
   provider.proxy = env.TRUST_PROXY > 0;
+  provider.on('grant.error', logTokenRejection);
   // The access token scope stays the resource read scopes. Echo offline_access
   // on the token response so a client that requested it can see it was granted.
   provider.use(async (ctx, next) => {
