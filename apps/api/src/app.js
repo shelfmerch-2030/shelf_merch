@@ -77,6 +77,7 @@ import mergeIntegrationsRoutes from './modules/integrations/merge/merge.routes.j
 import slackIntegrationsRoutes from './modules/integrations/slack/slack.routes.js';
 import { requireCatalogRead, attachMcpAuth } from './modules/mcp/mcpAuth.js';
 import { mcpRequestBoundary } from './modules/mcp/mcpBoundary.js';
+import { mcpDiscoveryDiagnostics } from './modules/mcp/mcpDiscoveryDiagnostics.js';
 import { handleShelfMerchMcp } from './modules/mcp/createShelfMerchMcp.js';
 import {
   applyZohoPeopleEmbedHeaders,
@@ -415,6 +416,7 @@ export function createApp() {
 
   app.all(
     '/mcp',
+    mcpDiscoveryDiagnostics,
     globalHttpRateLimit,
     mcpRequestBoundary,
     mcpAuthenticate,

@@ -111,6 +111,7 @@ export function mcpAuthenticate(req, res, next) {
       next(err);
     });
   }).catch((err) => {
+    if (err?.status === 403 && err.code === 'INSUFFICIENT_SCOPE') req.mcpRejectionCode = 'INSUFFICIENT_SCOPE';
     if (err?.status === 401) setMcpChallenge(res, 'invalid_token');
     if (err?.status === 403 && err.code === 'INSUFFICIENT_SCOPE') setMcpChallenge(res, 'insufficient_scope');
     next(err);
