@@ -20,6 +20,7 @@ export async function resolveTenant(req, res, next) {
 
     if (!isPlatform) {
       if (!req.user.tenantId) {
+        if (req.path === '/mcp') req.mcpRejectionCode = 'FORBIDDEN';
         return next(new ForbiddenError('User has no tenant'));
       }
       req.tenantId = req.user.tenantId;
