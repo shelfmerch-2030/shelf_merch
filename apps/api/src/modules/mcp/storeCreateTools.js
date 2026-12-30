@@ -5,6 +5,7 @@ import { DEFAULT_STORE_BUILDER_CATEGORIES } from '../shops/storeBuilderCategorie
 import { employeeReaderFromContext } from './employeesRead.js';
 import { uploadAppResourceMeta } from './chatFileUploadApp.js';
 import { collectionPickerAppToolMeta } from './collectionPickerApp.js';
+import { staticWidgetScopeChallenge } from './staticWidgetScope.js';
 import {
   getShopAssetUploadForCaller,
   prepareShopAssetUploadForCaller,
@@ -103,7 +104,7 @@ export function registerStoreCreateTools(server, requireScopes, mimeType) {
     server.registerResource(index ? `store_create_legacy_${index}` : 'store_create', uri, {
       title: 'Create a company store',
       mimeType,
-      scopeChallenge,
+      scopeChallenge: staticWidgetScopeChallenge(requireScopes, ...STORE_SCOPE),
       _meta: uploadAppResourceMeta,
     }, async () => readStoreCreateApp(uri));
   }
