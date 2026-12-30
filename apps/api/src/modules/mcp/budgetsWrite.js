@@ -41,12 +41,13 @@ export const BUDGET_PREPARE_DESCRIPTION = [
 ].join(' ');
 
 export const BUDGET_EXECUTE_DESCRIPTION = [
-  'Apply the department budget allocation from budget_prepare_allocation.',
+  'After explicit confirmation, apply the department budget allocation from budget_prepare_allocation and record wallet allocation transactions.',
   'Pass the same walletId and the same positive allocation deltas as the prepare call, plus confirmationId and a unique idempotencyKey (at least 8 characters).',
   'Returning department budget back to the organization wallet is not supported; amounts must be positive.',
   'Do not convert preview afterAllocated totals into amount — amount stays the positive top-up delta (for example 2000, not 7000).',
   'Rechecks the caller, wallet, departments, and balances. Each line is stored once.',
   'A repeated key returns the original result and does not move the budget again.',
+  'A successful allocation can send budget notices to active managers by email and to connected Slack, and trigger low-budget alerts.',
   'If the confirmation expired or balances changed, prepare again before execute.',
 ].join(' ');
 

@@ -64,7 +64,7 @@ export const LAUNCH_PREPARE_DESCRIPTION = [
 export const LAUNCH_EXECUTE_DESCRIPTION = [
   'Launch the approved Send Points campaign from campaigns_prepare_launch after explicit confirmation.',
   'Requires the confirmation id and an idempotency key.',
-  'Rechecks the wallet immediately before the debit. A company admin spends organization unallocated balance and does not reduce a department allocation. A department manager spends that department remaining budget. Immediate mode sends invitations once. Scheduled mode waits until sendAt. Self mode opens redemption without emailing invites.',
+  'Rechecks the wallet immediately before the irreversible debit. A company admin spends organization unallocated balance and does not reduce a department allocation. A department manager spends that department remaining budget. Immediate mode emails invitations to campaign recipients once. Scheduled mode waits until sendAt. Self mode opens redemption without emailing invites.',
   'For a department manager, balance and unallocatedAmount in the result are that department remaining budget, not organization wallet cash.',
   'A repeated key does not debit the wallet or send those invitations again.',
 ].join(' ');

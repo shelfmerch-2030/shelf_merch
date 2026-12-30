@@ -184,6 +184,36 @@ describe('initial MCP read scopes', () => {
     expect(rpcBody(unknownResource).error).toBeTruthy();
   });
 
+  it('advertises consequential execute tools accurately and keeps their write scopes mandatory', async () => {
+    const tenant = await makeTenant({ slug: 'safety-annotations' });
+    const issued = await issueOauth(tenant, await adminSession(tenant), INITIAL_SCOPE);
+    const listed = await mcpCall(issued.accessToken, 'tools/list');
+    expect(listed.status).toBe(200);
+    const tools = new Map(rpcBody(listed).result.tools.map(tool => [tool.name, tool]));
+    for (const [name, requiredScope, openWorldHint, sideEffect] of [
+      ['budget_execute_allocation', 'wallets:allocate', false, /wallet allocation transactions/i],
+      ['entities_execute_setup', 'entities:write', true, /invitation emails/i],
+      ['entities_execute_assign_manager', 'entities:write', true, /invitation email/i],
+      ['campaigns_execute_launch', 'campaigns:send', true, /emails invitations/i],
+      ['campaigns_execute_merchandise_launch', 'campaigns:merchandise', true, /fulfillment orders/i],
+    ]) {
+      const tool = tools.get(name);
+      expect(tool, name).toBeTruthy();
+      expect(tool.annotations, name).toMatchObject({
+        readOnlyHint: false, destructiveHint: true, openWorldHint,
+      });
+      expect(tool.description, name).toMatch(sideEffect);
+      expect(tool.description, name).toMatch(/confirm/i);
+      const rejected = await mcpCall(issued.accessToken, 'tools/call', { name, arguments: {} });
+      expect(rejected.status, name).toBe(403);
+      expect(rejected.headers['www-authenticate'], name).toContain(requiredScope);
+    }
+    for (const name of ['budget_prepare_allocation', 'entities_prepare_setup',
+      'entities_prepare_assign_manager', 'campaigns_prepare_launch', 'campaigns_prepare_merchandise_launch']) {
+      expect(tools.get(name)?.annotations.destructiveHint, name).toBe(false);
+    }
+  });
+
   it('preserves existing widget access for a narrow write-only grant', async () => {
     const tenant = await makeTenant({ slug: 'write-only-widget' });
     const issued = await issueOauth(tenant, await adminSession(tenant), 'shops:write');

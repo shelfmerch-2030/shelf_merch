@@ -76,10 +76,11 @@ export const ENTITIES_PREPARE_SETUP_DESCRIPTION = [
 ].join(' ');
 
 export const ENTITIES_EXECUTE_SETUP_DESCRIPTION = [
-  'Create the departments from entities_prepare_setup and allocate their initial budgets.',
+  'After explicit confirmation, create the departments from entities_prepare_setup, assign managers, and allocate initial budgets or save planned allocations while wallet funding is pending.',
   'Requires the confirmation id and an idempotency key.',
   'The wallet balance and department names are checked again. A repeated key finishes missing steps and does not allocate the same budget twice.',
   'This is not one database transaction. A retry continues from the department, manager, or wallet step that already succeeded.',
+  'Manager invitation emails can be sent to the supplied addresses when sendInvite is true (the default) and the account is not active. Successful wallet allocation can also notify active managers by email and connected Slack.',
   'Changing a manager who is already assigned is not part of this tool.',
 ].join(' ');
 
@@ -93,9 +94,10 @@ export const ENTITIES_PREPARE_ASSIGN_DESCRIPTION = [
 ].join(' ');
 
 export const ENTITIES_EXECUTE_ASSIGN_DESCRIPTION = [
-  'Assign the first manager previewed by entities_prepare_assign_manager.',
+  'After explicit confirmation, assign the first manager previewed by entities_prepare_assign_manager. This grants department manager access.',
   'Requires the confirmation id and an idempotency key.',
   'A repeated key does not create another account or send another invitation.',
+  'When sendInvite is true (the default), a new or inactive manager can receive an invitation email at the supplied address. An existing active manager is linked without an invitation.',
   'A department that already has a different manager is left unchanged.',
 ].join(' ');
 
