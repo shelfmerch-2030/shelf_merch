@@ -209,9 +209,43 @@ describe('initial MCP read scopes', () => {
       expect(rejected.headers['www-authenticate'], name).toContain(requiredScope);
     }
     for (const name of ['budget_prepare_allocation', 'entities_prepare_setup',
-      'entities_prepare_assign_manager', 'campaigns_prepare_launch', 'campaigns_prepare_merchandise_launch']) {
+      'entities_prepare_assign_manager', 'campaigns_prepare_launch', 'campaigns_prepare_merchandise_launch',
+      'shops_prepare_catalog_update']) {
       expect(tools.get(name)?.annotations.destructiveHint, name).toBe(false);
     }
+  });
+
+  it('marks shops_execute_catalog_update as destructive, bounded, and shops:catalog write-scoped', async () => {
+    const tenant = await makeTenant({ slug: 'catalog-update-annotation' });
+    const issued = await issueOauth(tenant, await adminSession(tenant), INITIAL_SCOPE);
+    const listed = await mcpCall(issued.accessToken, 'tools/list');
+    expect(listed.status).toBe(200);
+    const tools = new Map(rpcBody(listed).result.tools.map(tool => [tool.name, tool]));
+    const executeTool = tools.get('shops_execute_catalog_update');
+    expect(executeTool).toBeTruthy();
+    expect(executeTool.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(executeTool.description).toMatch(/confirm/i);
+    expect(executeTool.description).toMatch(/replaces activeListingKeys/i);
+    expect(executeTool.description).toMatch(/hidden|unfeatured/i);
+    const rejected = await mcpCall(issued.accessToken, 'tools/call', {
+      name: 'shops_execute_catalog_update',
+      arguments: {},
+    });
+    expect(rejected.status).toBe(403);
+    expect(rejected.headers['www-authenticate']).toContain('shops:catalog');
+
+    const prepareTool = tools.get('shops_prepare_catalog_update');
+    expect(prepareTool).toBeTruthy();
+    expect(prepareTool.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      openWorldHint: false,
+    });
   });
 
   it('preserves existing widget access for a narrow write-only grant', async () => {

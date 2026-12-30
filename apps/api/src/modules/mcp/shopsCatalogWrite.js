@@ -31,8 +31,10 @@ export const SHOPS_PREPARE_CATALOG_DESCRIPTION = [
 ].join(' ');
 
 export const SHOPS_EXECUTE_CATALOG_DESCRIPTION = [
-  'Apply the store product visibility from shops_prepare_catalog_update.',
+  'After explicit confirmation, replace the store product visibility from shops_prepare_catalog_update.',
   'Requires the confirmation id and an idempotency key.',
+  'Fully replaces activeListingKeys, featuredListingKeys, and synced legacy product ids; any currently shown or featured product omitted from the supplied lists is immediately hidden or unfeatured (an empty list hides all products).',
+  'Collections and underlying products are not deleted, but this tool does not save a previous snapshot or provide automatic undo.',
   'Rechecks the caller, the store, and that every listing is still eligible.',
   'A repeated key returns the original result. A newer store change invalidates the preview.',
 ].join(' ');
