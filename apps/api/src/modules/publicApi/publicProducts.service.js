@@ -125,7 +125,9 @@ export async function listApiProducts({ apiKey, query }) {
         sku: m.externalSku,
         type: 'mapped',
         name: product.name,
-        image_url: product.primaryImageUrl || null,
+        image_url: m.mockupUrl || product.primaryImageUrl || null,
+        mockup_url: m.mockupUrl || null,
+        mockup_back_url: m.mockupBackUrl || null,
         unit_price: m.unitPriceInr ?? product.basePriceInr,
         // A pinned variant ignores size/color on the order line.
         ...(pinned ? { variants: [], fixed_variant: { size: m.variant.size || null, color: m.variant.color || null } } : {}),

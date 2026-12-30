@@ -9,7 +9,7 @@ import {
 } from '../decorationPricing/decorationPricing.js';
 import { priceFor } from '../../services/pricing.service.js';
 import { PublicApiError } from './publicApi.errors.js';
-import { publicPrintAreas } from './printAreas.js';
+import { fitPrintSize, publicPrintAreas } from './printAreas.js';
 
 /**
  * Design pricing for API clients — what ShelfMerch charges per unit for a catalog product decorated
@@ -20,7 +20,6 @@ import { publicPrintAreas } from './printAreas.js';
  *   decoration = method × printed size (rate card), GST-inclusive, whole rupees
  */
 
-const FIT_TOLERANCE_IN = 0.05;
 const round2 = (n) => Math.round(n * 100) / 100;
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 
@@ -107,17 +106,7 @@ export async function quoteDesignPrice({ body }) {
       return;
     }
     used.add(area.key);
-    const widthIn = Number(req.width_in);
-    const heightIn = Number(req.height_in);
-    // Same rule orders apply: artwork that doesn't fit the area is rejected, not silently resized.
-    if (widthIn > area.widthIn + FIT_TOLERANCE_IN || heightIn > area.heightIn + FIT_TOLERANCE_IN) {
-      details.push({
-        param,
-        code: 'artwork_out_of_bounds',
-        message: `A ${widthIn}×${heightIn} in print does not fit the ${area.label} area (${area.widthIn}×${area.heightIn} in)`,
-      });
-      return;
-    }
+    const fit = fitPrintSize(area, req.width_in, req.height_in, req.rotation_deg);
     const allowed = allowedMethods(rateCard, product, area);
     if (req.method && rateCard.enabled && !allowed.includes(req.method)) {
       details.push({
@@ -127,14 +116,20 @@ export async function quoteDesignPrice({ body }) {
       });
       return;
     }
-    const q = quoteLocation(rateCard, product, area, { method: req.method, artWidthIn: widthIn, artHeightIn: heightIn });
+    const q = quoteLocation(rateCard, product, area, {
+      method: req.method,
+      artWidthIn: fit.widthIn,
+      artHeightIn: fit.heightIn,
+      validatedSize: Boolean(req.rotation_deg),
+    });
     lines.push({
       area: q.key,
       label: q.label,
       method: q.method,
       method_label: q.methodLabel,
-      width_in: q.widthIn,
-      height_in: q.heightIn,
+      width_in: fit.resized ? fit.widthIn : q.widthIn,
+      height_in: fit.resized ? fit.heightIn : q.heightIn,
+      ...(fit.resized ? { requested_width_in: req.width_in, requested_height_in: req.height_in } : {}),
       sq_in: q.sqIn,
       size_tier: rateCard.pricingBasis === 'tiers' ? q.tierLabel : null,
       price: q.priceInr,

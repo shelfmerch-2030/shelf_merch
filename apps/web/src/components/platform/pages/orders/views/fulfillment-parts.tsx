@@ -56,6 +56,7 @@ export type OrderItem = {
   decoration?: Array<{ key?: string; method?: string; widthIn?: number; heightIn?: number; priceInr?: number; sizedBy?: string }>;
   imageUrl?: string;
   mockupBackUrl?: string;
+  clientMockup?: { frontUrl?: string; backUrl?: string };
   artworkUrl?: string;
   /** Saved Konva placement from the design wizard (collection/kit productRef). */
   placement?: Placement | null;
@@ -613,6 +614,7 @@ export function FulfillmentAssetStrip({
   placement,
   placements,
   product,
+  clientMockup,
   designedMockupUrl,
   designedBackMockupUrl,
   sku,
@@ -628,6 +630,7 @@ export function FulfillmentAssetStrip({
   placement?: Placement | null;
   placements?: AreaPlacement[];
   product?: OrderItemProduct | null;
+  clientMockup?: OrderItem["clientMockup"];
   designedMockupUrl?: string;
   designedBackMockupUrl?: string;
   sku?: string;
@@ -675,6 +678,27 @@ export function FulfillmentAssetStrip({
           marginBottom: printAreas.length ? 16 : 0,
         }}
       >
+        {(["front", "back"] as const).map((side) => {
+          const url = resolveMediaUrl(side === "front" ? clientMockup?.frontUrl : clientMockup?.backUrl);
+          if (!url) return null;
+          const label = side === "front" ? "Client mockup: Front" : "Client mockup: Back";
+          const downloadName = `${fileBase}-client-${side}-mockup`;
+          return (
+            <FulfillmentTile
+              key={side}
+              label={label}
+              onOpen={() => setPreview({
+                title: label,
+                downloadUrl: url,
+                downloadName,
+                body: <img src={url} alt={label} style={{ maxWidth: "100%", maxHeight: "70vh", objectFit: "contain" }} />,
+              })}
+              footer={<DownloadAssetButton url={url} filename={downloadName} block stopPropagation />}
+            >
+              <img src={url} alt={label} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
+            </FulfillmentTile>
+          );
+        })}
         {artworkTiles.map((entry) => {
           const label = entry.label === "to print" ? "Logo / artwork to print" : `Logo / artwork: ${entry.label}`;
           const downloadName = `${fileBase}-${entry.key}-logo`;

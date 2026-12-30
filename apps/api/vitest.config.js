@@ -19,6 +19,9 @@ export default defineConfig({
       // Mutation regressions must never use SMS credentials from a developer .env.
       MSG91_AUTH_KEY: '',
       MSG91_OTP_TEMPLATE_ID: '',
+      // Keep public order quotes and checkout tests independent of live shipping credentials.
+      DELHIVERY_API_TOKEN: '',
+      DELHIVERY_PICKUP_LOCATION: '',
       // Keep synthetic PO uploads on disk; never write to a configured cloud bucket.
       STORAGE_DRIVER: 'local',
       MCP_S3_PDF_UPLOAD_ENABLED: 'false',

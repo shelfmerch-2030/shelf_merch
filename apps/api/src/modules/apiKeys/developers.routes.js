@@ -309,6 +309,11 @@ developersRouter.post(
 
 // ---- tenant-wide SKU mappings (client SKU → ShelfMerch product) ----
 
+const optionalMockupUrl = z.union([
+  z.string().trim().url().max(2000).refine((url) => url.startsWith('https://'), 'Mockup URL must use HTTPS'),
+  z.literal(''),
+]).optional();
+
 developersRouter.get(
   '/sku-mappings',
   asyncHandler(async (req, res) => {
@@ -333,6 +338,8 @@ developersRouter.put(
       catalogProductId: objectId,
       variant: z.object({ size: z.string().max(60).optional(), color: z.string().max(60).optional() }).optional(),
       artworkUrl: z.union([z.string().url().max(2000), z.literal('')]).optional(),
+      mockupUrl: optionalMockupUrl,
+      mockupBackUrl: optionalMockupUrl,
     }),
   }),
   asyncHandler(async (req, res) => {
@@ -346,6 +353,8 @@ developersRouter.put(
           catalogProductId: req.body.catalogProductId,
           variant: { size: req.body.variant?.size ?? '', color: req.body.variant?.color ?? '' },
           artworkUrl: req.body.artworkUrl ?? '',
+          ...(req.body.mockupUrl !== undefined ? { mockupUrl: req.body.mockupUrl } : {}),
+          ...(req.body.mockupBackUrl !== undefined ? { mockupBackUrl: req.body.mockupBackUrl } : {}),
         },
       },
       { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },

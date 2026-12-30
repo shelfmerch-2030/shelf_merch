@@ -175,7 +175,7 @@ export function OrderFulfillmentView({
                 const rawArtworkUrl = item.artworkUrl || product?.artworkUrl || "";
                 const artworkUrl = rawArtworkUrl ? resolveMediaUrl(rawArtworkUrl) : "";
                 const printAreas = product?.printAreas ?? [];
-                const lineImage = item.imageUrl || "";
+                const lineImage = (item.clientMockup?.frontUrl ? product?.primaryImageUrl : item.imageUrl) || "";
                 const catalogViews = toUiProduct(product);
                 const productAssetUrls = new Set(
                   [
@@ -195,7 +195,7 @@ export function OrderFulfillmentView({
                     .map((url) => mediaAssetKey(String(url))),
                 );
                 const hasClientPlacement = item.placements?.some((entry) => Number(entry.widthIn) > 0);
-                const designedMockupUrl = hasClientPlacement ? "" : [lineImage, product?.designedMockupUrl].find(
+                const designedMockupUrl = hasClientPlacement || item.clientMockup ? "" : [lineImage, product?.designedMockupUrl].find(
                   (url) => url && !productAssetUrls.has(mediaAssetKey(url)),
                 );
                 const frontAreaImage = printAreas.find((area) =>
@@ -274,6 +274,7 @@ export function OrderFulfillmentView({
                         placement={placement}
                         placements={item.placements}
                         product={product}
+                        clientMockup={item.clientMockup}
                         designedMockupUrl={designedMockupUrl}
                         designedBackMockupUrl={hasClientPlacement ? undefined : item.mockupBackUrl}
                         sku={item.sku || item.name || "kit"}

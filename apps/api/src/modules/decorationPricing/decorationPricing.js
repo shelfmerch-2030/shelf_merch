@@ -185,6 +185,9 @@ export function resolveMethod(rateCard, product, area, requested) {
  * the placement's share of the area; height falls back to a square imprint.
  */
 export function placementPrintSize(area, placement = {}) {
+  if (placement.validatedSize) {
+    return { widthIn: round1(placement.artWidthIn), heightIn: round1(placement.artHeightIn) };
+  }
   const maxW = num(area?.widthIn);
   const maxH = num(area?.heightIn);
   let w = num(placement.artWidthIn);

@@ -111,6 +111,8 @@ const orderLine = z
         quantity: z.number().int().min(1).max(10000),
         size: optStr(40),
         color: optStr(40),
+        mockup_url: skuMappings.mockupUrlInput.optional(),
+        mockup_back_url: skuMappings.mockupUrlInput.optional(),
         artwork_url: z.string().trim().url().max(2000).refine((u) => u.startsWith('https://'), 'artwork_url must be https').optional(),
         // Decoration method (dtf, embroidery, …); per print area it can be set in print_areas[].method.
         method: z.enum(DECORATION_METHODS).optional(),
@@ -127,10 +129,12 @@ const orderLine = z
                 method: z.enum(DECORATION_METHODS).optional(),
                 width_in: z.number().positive().max(100),
                 height_in: z.number().positive().max(100).optional(),
-                left_in: z.number().min(0).max(100).optional(),
-                top_in: z.number().min(0).max(100).optional(),
+                left_in: z.number().min(-100).max(100).optional(),
+                top_in: z.number().min(-100).max(100).optional(),
               })
               .strict()
+              .refine((a) => Boolean(a.rotation_deg) || (a.left_in ?? 0) >= 0, { message: 'Negative left_in requires rotation', path: ['left_in'] })
+              .refine((a) => Boolean(a.rotation_deg) || (a.top_in ?? 0) >= 0, { message: 'Negative top_in requires rotation', path: ['top_in'] })
               .refine((a) => Boolean(a.artwork_url) !== Boolean(a.file_id), { message: 'Send exactly one of artwork_url or file_id', path: ['artwork_url'] }),
           )
           .min(1)
@@ -392,6 +396,15 @@ publicApiRouter.get(
   asyncHandler(async (req, res) => res.json(await apiFiles.getFile({ apiKey: req.apiKey, id: req.params.id }))),
 );
 
+publicApiRouter.post(
+  '/artwork/preview',
+  requireApiScope('orders:write'),
+  validate({ body: z.object({ items: orderLines.refine((items) => items.every((item) => item.print_areas?.length), {
+    message: 'Send at least one print area on each line',
+  }) }).strict() }),
+  asyncHandler(async (req, res) => res.json(await orders.previewArtwork({ apiKey: req.apiKey, body: req.body }))),
+);
+
 // ---- pricing (what ShelfMerch charges for a decorated product, before ordering) ----
 publicApiRouter.get(
   '/decoration-pricing',
@@ -415,6 +428,7 @@ const pricingQuoteBody = z
             method: z.enum(DECORATION_METHODS).optional(),
             width_in: z.number().positive().max(100),
             height_in: z.number().positive().max(100),
+            rotation_deg: z.number().min(-180).max(180).optional(),
           })
           .strict(),
       )

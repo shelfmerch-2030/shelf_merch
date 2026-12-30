@@ -144,6 +144,11 @@ const orderSchema = new mongoose.Schema(
         gstRate: { type: Number, default: 18 },
         hsnCode: { type: String, default: '' },
         imageUrl: { type: String, default: '' },
+        clientMockup: {
+          type: { frontUrl: String, backUrl: String },
+          default: undefined,
+          _id: false,
+        },
         /** Baked back view frozen with the ordered branded design. */
         mockupBackUrl: { type: String, default: '' },
         /** Client's own line reference (public API `items[].reference`), echoed back. */
@@ -196,6 +201,10 @@ const orderSchema = new mongoose.Schema(
               heightIn: Number,
               leftIn: Number,
               topIn: Number,
+              requestedWidthIn: Number,
+              requestedHeightIn: Number,
+              requestedLeftIn: Number,
+              requestedTopIn: Number,
               effectiveDpi: Number,
               lowResolution: Boolean,
               artworkWidthPx: Number,

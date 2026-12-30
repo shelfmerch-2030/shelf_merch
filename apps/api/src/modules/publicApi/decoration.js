@@ -46,7 +46,7 @@ export async function applyDecoration(lines, items) {
           area: areas.find((a) => a.key === p.key) ?? null,
           method: line.print_areas?.[j]?.method ?? line.method,
           param: line.print_areas?.[j]?.method ? `items[${i}].print_areas[${j}].method` : `items[${i}].method`,
-          size: { artWidthIn: Number(p.widthIn), artHeightIn: Number(p.heightIn) },
+          size: { artWidthIn: Number(p.widthIn), artHeightIn: Number(p.heightIn), validatedSize: Boolean(p.rot) },
           sizedBy: 'placement',
           placement: p,
         }))

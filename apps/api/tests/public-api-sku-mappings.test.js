@@ -7,6 +7,7 @@ import { createApp } from '../src/app.js';
 import { CatalogProduct } from '../src/modules/catalog/catalogProduct.model.js';
 import { createApiKey } from '../src/modules/apiKeys/apiKeys.service.js';
 import { SkuMapping } from '../src/modules/orderSources/skuMapping.model.js';
+import { Order } from '../src/modules/orders/order.model.js';
 import { CatalogMatchRun } from '../src/modules/catalogMatching/catalogMatch.models.js';
 
 let app;
@@ -180,5 +181,95 @@ describe('listing, scopes and order resolution', () => {
       .send({ external_id: 'SM-1', shipping_address: ADDRESS, items: [{ sku: 'ACME-POLO-XXL', quantity: 2 }] });
     expect(res.status).toBe(201);
     expect(res.body.items[0]).toMatchObject({ sku: 'SM-POLO-001-MAR-XXL', size: 'XXL', color: 'Maroon', quantity: 2 });
+  });
+
+  it('keeps client mockups with the mapped SKU and saves the Back placement that passed the quote', async () => {
+    await CatalogProduct.updateOne({ _id: polo._id }, {
+      printAreas: [{ key: 'back', label: 'Back', xIn: 0, yIn: 0, widthIn: 5.861, heightIn: 10.598 }],
+    });
+    const front = 'https://cdn.client.example/polo-front.png';
+    const back = 'https://cdn.client.example/polo-back.png';
+    const mapping = { catalog_sku: 'SM-POLO-001-NAV-M', mockup_url: front, mockup_back_url: back };
+    const mapped = await auth(request(app).put(api('/sku-mappings/CLIENT-POLO'))).send(mapping);
+    expect(mapped.status).toBe(201);
+    expect(mapped.body).toMatchObject({ mockup_url: front, mockup_back_url: back });
+
+    const png = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
+    png.writeUInt32BE(13, 8);
+    png.write('IHDR', 12, 'ascii');
+    png.writeUInt32BE(1650, 16);
+    png.writeUInt32BE(2985, 20);
+    const file = await auth(request(app).post(api('/files'))).attach('file', png, 'back-art.png');
+    expect(file.status).toBe(201);
+
+    const printArea = { area: 'back', file_id: file.body.id, width_in: 5.5, height_in: 9.95, left_in: 0.18, top_in: 1 };
+    const item = { sku: 'CLIENT-POLO', quantity: 1, print_areas: [printArea] };
+    const quote = (line) => auth(request(app).post(api('/orders/quote'))).send({ shipping_address: ADDRESS, items: [line] });
+    const quoted = await quote(item);
+    expect(quoted.status).toBe(200);
+    expect(quoted.body.items[0]).toMatchObject({
+      sku: 'SM-POLO-001-NAV-M',
+      requested: { sku: 'CLIENT-POLO' },
+      mockup_url: front,
+      mockup_back_url: back,
+      print_areas: [{ ...printArea, top_in: 0.324, requested_top_in: 1 }],
+    });
+
+    const oversizedArea = { ...printArea, width_in: 6, height_in: 10.855 };
+    const oversizedItem = { ...item, print_areas: [oversizedArea] };
+    const preview = (line) => auth(request(app).post(api('/artwork/preview'))).send({ items: [line] });
+    const uploadCheck = await preview(oversizedItem);
+    expect(uploadCheck.status).toBe(200);
+    expect(uploadCheck.body).toMatchObject({ object: 'artwork_preview', items: [{ sku: 'SM-POLO-001-NAV-M' }] });
+    const uploadPlacement = uploadCheck.body.items[0].print_areas[0];
+    expect(uploadPlacement).toMatchObject({
+      artwork_width_px: 1650,
+      artwork_height_px: 2985,
+      print_area: { key: 'back', width_in: 5.861, height_in: 10.598 },
+      warnings: [{ code: 'artwork_scaled_to_fit', message: expect.stringContaining('exceeds the Back area') }],
+    });
+    const moved = await preview(item);
+    expect(moved.body.items[0].print_areas[0].warnings).toEqual([
+      expect.objectContaining({ code: 'artwork_position_adjusted' }),
+    ]);
+    const invalid = await preview({ ...item, print_areas: [{ ...printArea, height_in: 6 }] });
+    expect(invalid.status).toBe(422);
+    expect(invalid.body.error.details[0]).toMatchObject({ code: 'artwork_aspect_mismatch', param: 'items[0].print_areas[0].height_in' });
+    expect(await Order.countDocuments({ tenantId: tenant._id })).toBe(0);
+
+    const fittedQuote = await quote(oversizedItem);
+    expect(fittedQuote.status).toBe(200);
+    const fittedLine = fittedQuote.body.items[0];
+    const fitted = fittedLine.print_areas[0];
+    expect(uploadPlacement).toMatchObject({ ...fitted, method: null });
+    expect(fitted).toMatchObject({
+      file_id: file.body.id,
+      requested_width_in: 6,
+      requested_height_in: 10.855,
+      requested_left_in: 0.18,
+      requested_top_in: 1,
+    });
+    expect(fitted.height_in / fitted.width_in).toBeCloseTo(2985 / 1650, 10);
+    expect(fitted.left_in + fitted.width_in / 2).toBeCloseTo(5.861 / 2, 10);
+    expect(fitted.top_in + fitted.height_in).toBeCloseTo(10.598, 3);
+
+    const orderBack = 'https://cdn.client.example/custom-back.png';
+    const order = await auth(request(app).post(api('/orders'))).set('Idempotency-Key', 'client-mockup')
+      .send({ external_id: 'client-mockup', shipping_address: ADDRESS, items: [item, { ...oversizedItem, mockup_back_url: orderBack }] });
+    expect(order.status).toBe(201);
+    const remapped = await auth(request(app).put(api('/sku-mappings/CLIENT-POLO')))
+      .send({ catalog_sku: mapping.catalog_sku });
+    expect(remapped.body).toMatchObject({ mockup_url: null, mockup_back_url: null });
+    const saved = await auth(request(app).get(api(`/orders/${order.body.id}`)));
+    expect(saved.status).toBe(200);
+    expect(saved.body.items[0]).toMatchObject({ mockup_url: front, mockup_back_url: back });
+    expect(saved.body.items[1]).toMatchObject({
+      sku: 'SM-POLO-001-NAV-M',
+      mockup_url: null,
+      mockup_back_url: orderBack,
+      print_areas: [fitted],
+      unit_price: fittedLine.unit_price,
+    });
   });
 });

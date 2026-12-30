@@ -253,6 +253,34 @@ export function buildOpenApi(serverUrl) {
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         get: { tags: ['Orders'], summary: 'Retrieve a file', responses: { 200: json(ref('File'), 'File'), ...errorResponses(401, 403, 404) } },
       },
+      '/artwork/preview': {
+        post: {
+          tags: ['Orders'],
+          summary: 'Check artwork and print size before checkout',
+          description: 'Call after the customer uploads a file and selects a print area and size. Uses the same SKU resolution and placement rules as an order. Returns the print area dimensions, file pixel dimensions, effective placement and any fitting or resolution warnings. Requires orders:write. No shipping address is needed.',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['items'],
+                  additionalProperties: false,
+                  properties: {
+                    items: {
+                      type: 'array',
+                      minItems: 1,
+                      maxItems: 100,
+                      items: { allOf: [ref('OrderLineInput'), { required: ['print_areas'] }] },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          responses: { 200: json(ref('ArtworkPreview'), 'Artwork preview'), ...errorResponses(400, 401, 403, 422, 429) },
+        },
+      },
       '/pricing/quote': {
         post: {
           tags: ['Pricing'],
@@ -260,7 +288,7 @@ export function buildOpenApi(serverUrl) {
           description:
             'Your cost per unit for a catalog product decorated with a design: variant price + decoration for each print area (method × printed width × height, from the live rate card). ' +
             'Send the printed artwork size per area — no artwork file needed, so you can call it while a merchant edits a design (debounce it) and again when they publish. ' +
-            'An order with the same print_areas is charged the same. Fails like an order would: unknown area (`print_area_not_found`), artwork larger than the area (`artwork_out_of_bounds`), method not offered (`decoration_method_unavailable`). ' +
+            'Oversized prints are scaled proportionally before pricing. Send the same dimensions and rotation to the order quote to confirm the price with the actual artwork. Unknown areas and unavailable decoration methods return validation errors. ' +
             'Store `rate_card_updated_at` with the product: when GET /decoration-pricing reports a newer `updated_at`, quote again to re-check your margin.',
           requestBody: { required: true, content: { 'application/json': { schema: ref('PriceQuoteRequest') } } },
           responses: { 200: json(ref('PriceQuote'), 'Quote'), ...errorResponses(400, 401, 403, 404, 422, 429) },
@@ -497,7 +525,7 @@ export function buildOpenApi(serverUrl) {
             print_areas: {
               type: 'array',
               description: 'Where artwork can be printed. Use key as items[].print_areas[].area.',
-              items: { type: 'object', properties: { key: { type: 'string' }, label: { type: 'string' }, width_in: { type: 'number' }, height_in: { type: 'number' }, dpi: { type: 'integer' }, methods: { type: 'array', items: { type: 'string' } } } },
+              items: ref('CatalogPrintArea'),
             },
             mockup: {
               type: ['object', 'null'],
@@ -601,6 +629,8 @@ export function buildOpenApi(serverUrl) {
             size: { type: 'string', description: 'Fix the size (with a product SKU). Omit to take size from each order line.' },
             color: { type: 'string', description: 'Fix the colour (with a product SKU). Omit to take colour from each order line.' },
             artwork_url: { type: ['string', 'null'], format: 'uri', description: 'https URL of print-ready artwork used for every order of this SKU.' },
+            mockup_url: { type: ['string', 'null'], format: 'uri', description: 'HTTPS URL of the front mockup for this SKU.' },
+            mockup_back_url: { type: ['string', 'null'], format: 'uri', description: 'HTTPS URL of the back mockup for this SKU.' },
           },
         },
         SkuMapping: {
@@ -612,6 +642,8 @@ export function buildOpenApi(serverUrl) {
             product_name: { type: 'string' },
             variant: { type: ['object', 'null'], description: 'null: size/colour come from each order line.', properties: { size: { type: ['string', 'null'] }, color: { type: ['string', 'null'] } } },
             artwork_url: { type: ['string', 'null'] },
+            mockup_url: { type: ['string', 'null'] },
+            mockup_back_url: { type: ['string', 'null'] },
             created_at: { type: 'string', format: 'date-time' },
             updated_at: { type: 'string', format: 'date-time' },
           },
@@ -662,12 +694,14 @@ export function buildOpenApi(serverUrl) {
                   reference: { type: 'string', maxLength: 100, description: 'Your own line reference (e.g. cart line id), echoed back on the order line.' },
                   product_id: { type: 'string', description: 'A catalog product `id` (GET /catalog/products); pick the variant with size/color.' },
                   variant_id: { type: 'string', description: 'A catalog variant `id` — the exact size/colour, no size/color needed.' },
+                  mockup_url: { type: 'string', format: 'uri', description: 'HTTPS URL of the client’s front mockup. Supplying either mockup view replaces the SKU mapping’s mockup views for this line.' },
+                  mockup_back_url: { type: 'string', format: 'uri', description: 'HTTPS URL of the client’s back mockup, saved as a reference for fulfillment.' },
                   print_areas: {
                     type: 'array',
                     maxItems: 10,
                     description:
                       'Exact artwork placement per print area (instead of artwork_url). Inches from the top-left corner of the area; see print_areas on GET /catalog/products. ' +
-                      'Validated: the area exists, the artwork fits, its shape matches width × height (±3%), and it prints at ≥30 DPI. Artwork under 150 DPI is accepted but flagged (low_resolution: true in the response). The file must be a direct PNG, JPEG, WebP or PDF URL (no redirects).',
+                      'Artwork larger than the area is scaled down proportionally and centred, accounting for rotation. Quotes and orders return the final dimensions and placement. The artwork must match the requested shape (±3%) and print at ≥30 DPI after fitting. Artwork under 150 DPI is flagged (low_resolution: true). Send a direct PNG, JPEG, WebP or PDF URL.',
                     items: {
                       type: 'object',
                       required: ['area', 'width_in'],
@@ -681,8 +715,8 @@ export function buildOpenApi(serverUrl) {
                         method: { type: 'string', enum: DECORATION_METHODS, description: 'Decoration method for this area. Default: the line `method`, else the method suggested for the area. A method not offered returns 422 decoration_method_unavailable.' },
                         width_in: { type: 'number', exclusiveMinimum: 0 },
                         height_in: { type: 'number', exclusiveMinimum: 0, description: 'Optional for images (derived from the file); required for PDF.' },
-                        left_in: { type: 'number', minimum: 0, description: 'Default: centred.' },
-                        top_in: { type: 'number', minimum: 0, description: 'Default: centred.' },
+                        left_in: { type: 'number', minimum: -100, maximum: 100, description: 'Default: centred. Negative offsets require rotation and the rotated outline must fit.' },
+                        top_in: { type: 'number', minimum: -100, maximum: 100, description: 'Default: centred. Negative offsets require rotation and the rotated outline must fit. An unrotated Back print that fits at its submitted size is centred vertically if its top offset causes bottom overflow.' },
                       },
                     },
                   },
@@ -769,7 +803,9 @@ export function buildOpenApi(serverUrl) {
             },
             image_url: { type: ['string', 'null'] },
             artwork_url: { type: ['string', 'null'] },
-            print_areas: { type: 'array', items: ref('PrintPlacement'), description: 'Placements you sent; empty when none.' },
+            mockup_url: { type: ['string', 'null'], description: 'Client front mockup from the order line or SKU mapping.' },
+            mockup_back_url: { type: ['string', 'null'], description: 'Client back mockup from the order line or SKU mapping.' },
+            print_areas: { type: 'array', items: ref('PrintPlacement'), description: 'Effective print placements; empty when none.' },
           },
         },
         Amounts: {
@@ -840,6 +876,7 @@ export function buildOpenApi(serverUrl) {
                   method: { type: 'string', enum: DECORATION_METHODS, description: 'Default: the method suggested for the area.' },
                   width_in: { type: 'number', exclusiveMinimum: 0, maximum: 100, description: 'Printed artwork width, inches.' },
                   height_in: { type: 'number', exclusiveMinimum: 0, maximum: 100, description: 'Printed artwork height, inches.' },
+                  rotation_deg: { type: 'number', minimum: -180, maximum: 180, description: 'Clockwise rotation about the centre, used to fit the design.' },
                 },
               },
             },
@@ -870,6 +907,8 @@ export function buildOpenApi(serverUrl) {
                   method_label: { type: 'string' },
                   width_in: { type: 'number' },
                   height_in: { type: 'number' },
+                  requested_width_in: { type: 'number', description: 'Original width, included when the design was scaled to fit.' },
+                  requested_height_in: { type: 'number', description: 'Original height, included when the design was scaled to fit.' },
                   sq_in: { type: 'number' },
                   size_tier: { type: ['string', 'null'], description: 'Tier name when the rate card prices by size tier.' },
                   price: { type: 'number' },
@@ -1009,6 +1048,58 @@ export function buildOpenApi(serverUrl) {
             created_at: { type: 'string', format: 'date-time' },
           },
         },
+        CatalogPrintArea: {
+          type: 'object',
+          properties: {
+            key: { type: 'string' },
+            label: { type: 'string' },
+            width_in: { type: 'number' },
+            height_in: { type: 'number' },
+            dpi: { type: 'integer' },
+            methods: { type: 'array', items: { type: 'string' } },
+          },
+        },
+        ArtworkPreview: {
+          type: 'object',
+          properties: {
+            object: { const: 'artwork_preview' },
+            items: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  sku: { type: 'string' },
+                  product_id: { type: 'string' },
+                  reference: { type: ['string', 'null'] },
+                  print_areas: { type: 'array', items: ref('PreviewPrintPlacement') },
+                },
+              },
+            },
+          },
+        },
+        PreviewPrintPlacement: {
+          allOf: [
+            ref('PrintPlacement'),
+            {
+              type: 'object',
+              properties: {
+                print_area: ref('CatalogPrintArea'),
+                artwork_width_px: { type: ['integer', 'null'] },
+                artwork_height_px: { type: ['integer', 'null'] },
+                warnings: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      code: { type: 'string', enum: ['artwork_scaled_to_fit', 'artwork_position_adjusted', 'artwork_low_resolution'] },
+                      message: { type: 'string' },
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        },
         PrintPlacement: {
           type: 'object',
           properties: {
@@ -1021,6 +1112,10 @@ export function buildOpenApi(serverUrl) {
             height_in: { type: 'number' },
             left_in: { type: 'number' },
             top_in: { type: 'number' },
+            requested_width_in: { type: 'number', description: 'Width before scaling to fit, when adjusted.' },
+            requested_height_in: { type: 'number', description: 'Height before scaling to fit, when adjusted.' },
+            requested_left_in: { type: 'number', description: 'Original explicit left offset, when adjusted.' },
+            requested_top_in: { type: 'number', description: 'Original explicit top offset, when adjusted.' },
             effective_dpi: { type: ['integer', 'null'], description: 'Artwork pixels ÷ printed inches. null for PDF.' },
             low_resolution: { type: 'boolean', description: 'true under 150 DPI: accepted, but prints soft.' },
           },
@@ -1036,6 +1131,8 @@ export function buildOpenApi(serverUrl) {
             type: { type: 'string', enum: ['listing', 'mapped', 'catalog'] },
             name: { type: 'string' },
             collection: { type: 'string', description: 'Listings only.' },
+            mockup_url: { type: ['string', 'null'], description: 'Front mockup for a mapped SKU.' },
+            mockup_back_url: { type: ['string', 'null'], description: 'Back mockup for a mapped SKU.' },
             has_artwork: { type: 'boolean', description: 'Listings only.' },
             image_url: { type: ['string', 'null'] },
             unit_price: { type: 'number', description: 'GST-inclusive. Listings include decoration_price.' },

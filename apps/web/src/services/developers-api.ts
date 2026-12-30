@@ -92,6 +92,8 @@ export type TenantSkuMapping = {
   catalogProductId: string;
   variant: { size: string; color: string };
   artworkUrl: string;
+  mockupUrl?: string;
+  mockupBackUrl?: string;
   product: { name: string; sku: string } | null;
 };
 
@@ -160,6 +162,8 @@ export const saveTenantSkuMapping = (body: {
   catalogProductId: string;
   variant?: { size?: string; color?: string };
   artworkUrl?: string;
+  mockupUrl?: string;
+  mockupBackUrl?: string;
 }) => apiFetch<TenantSkuMapping>(`${base}/sku-mappings`, { method: "PUT", body: JSON.stringify(body) });
 
 export const deleteTenantSkuMapping = (id: string) => apiFetch(`${base}/sku-mappings/${id}`, { method: "DELETE" });

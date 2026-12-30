@@ -31,6 +31,23 @@ const FETCH_TIMEOUT_MS = 8000;
 const round = (n, d = 3) => Math.round(Number(n) * 10 ** d) / 10 ** d;
 const slug = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 
+/** Fit the rotated outline using one scale for both dimensions. */
+export function fitPrintSize(area, widthIn, heightIn, rotationDeg = 0) {
+  const radians = (rotationDeg * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(radians));
+  const sin = Math.abs(Math.sin(radians));
+  const boundsWidth = widthIn * cos + heightIn * sin;
+  const boundsHeight = widthIn * sin + heightIn * cos;
+  const scale = Math.min(1, area.widthIn / boundsWidth, area.heightIn / boundsHeight);
+  return {
+    widthIn: widthIn * scale,
+    heightIn: heightIn * scale,
+    boundsWidth: boundsWidth * scale,
+    boundsHeight: boundsHeight * scale,
+    resized: scale < 1 - Number.EPSILON,
+  };
+}
+
 /**
  * Product print areas with stable, unique public keys. Same scheme as the web's printAreaStableKey
  * (features/swag/mockup-bake.ts): the first area keeps its key; later duplicates become `<key>__<index>`,
@@ -144,31 +161,39 @@ export function buildPlacements({ product, printAreas, artworkInfoByUrl, paramPr
     const info = artworkInfoByUrl.get(req.artwork_url);
     if (!info || info.error) return fail(j, 'artwork_url', info?.error?.code ?? 'artwork_unreachable', info?.error?.message ?? 'Could not read artwork_url');
 
-    const widthIn = Number(req.width_in);
-    let heightIn = req.height_in != null ? Number(req.height_in) : null;
+    const requestedWidthIn = Number(req.width_in);
     const hasPixels = info.width > 0 && info.height > 0;
-    if (heightIn == null) {
-      if (!hasPixels) return fail(j, 'height_in', 'height_required', 'height_in is required for PDF artwork');
-      heightIn = round((widthIn * info.height) / info.width);
-    } else if (hasPixels) {
-      const expected = (widthIn * info.height) / info.width;
-      if (Math.abs(heightIn - expected) / expected > ASPECT_TOLERANCE) {
-        return fail(
-          j,
-          'height_in',
-          'artwork_aspect_mismatch',
-          `The artwork is ${info.width}×${info.height} px, so at ${widthIn} in wide it prints ${round(expected, 2)} in tall, not ${heightIn} in. Crop the file to the printed shape, or omit height_in.`,
-        );
-      }
+    const imageHeight = hasPixels ? (requestedWidthIn * info.height) / info.width : null;
+    const requestedHeightIn = req.height_in ?? imageHeight;
+    if (requestedHeightIn == null) {
+      return fail(j, 'height_in', 'height_required', 'height_in is required for PDF artwork');
+    }
+    if (hasPixels && Math.abs(requestedHeightIn - imageHeight) / imageHeight > ASPECT_TOLERANCE) {
+      return fail(
+        j,
+        'height_in',
+        'artwork_aspect_mismatch',
+        `The artwork is ${info.width}×${info.height} px, so at ${requestedWidthIn} in wide it prints ${round(imageHeight, 2)} in tall, not ${requestedHeightIn} in. Crop the file to the printed shape, or omit height_in.`,
+      );
     }
 
-    const leftIn = req.left_in != null ? Number(req.left_in) : round((area.widthIn - widthIn) / 2);
-    const topIn = req.top_in != null ? Number(req.top_in) : round((area.heightIn - heightIn) / 2);
-    // Rotation is about the artwork's centre; the rotated bounding box must fit the area.
     const rotationDeg = Number(req.rotation_deg) || 0;
-    const rad = (rotationDeg * Math.PI) / 180;
-    const bw = Math.abs(widthIn * Math.cos(rad)) + Math.abs(heightIn * Math.sin(rad));
-    const bh = Math.abs(widthIn * Math.sin(rad)) + Math.abs(heightIn * Math.cos(rad));
+    // Raster artwork is rendered at its native aspect ratio, including when a supplied height
+    // differs slightly from that ratio. Allow for the larger outline when checking the fit.
+    const fittingHeight = Math.max(requestedHeightIn, imageHeight ?? 0);
+    const fit = fitPrintSize(area, requestedWidthIn, fittingHeight, rotationDeg);
+    const widthIn = fit.widthIn;
+    const heightIn = fit.resized ? (imageHeight ?? requestedHeightIn) * (widthIn / requestedWidthIn) : requestedHeightIn;
+    const centeredLeft = (area.widthIn - widthIn) / 2;
+    const centeredTop = (area.heightIn - heightIn) / 2;
+    const leftIn = fit.resized ? centeredLeft : req.left_in ?? round(centeredLeft);
+    let topIn = fit.resized ? centeredTop : req.top_in ?? round(centeredTop);
+    const isBack = /^back(?:__\d+)?$/i.test(area.key) || slug(area.label) === 'back';
+    // Recover a bottom overflow on Back when the unrotated print fits at its submitted size.
+    if (isBack && rotationDeg === 0 && topIn + heightIn > area.heightIn + FIT_TOLERANCE_IN) {
+      topIn = round(centeredTop);
+    }
+    const { boundsWidth: bw, boundsHeight: bh } = fit;
     const bl = leftIn + widthIn / 2 - bw / 2;
     const bt = topIn + heightIn / 2 - bh / 2;
     if (bl < -FIT_TOLERANCE_IN || bt < -FIT_TOLERANCE_IN || bl + bw > area.widthIn + FIT_TOLERANCE_IN || bt + bh > area.heightIn + FIT_TOLERANCE_IN) {
@@ -201,12 +226,16 @@ export function buildPlacements({ product, printAreas, artworkInfoByUrl, paramPr
     placements.push({
       key: area.key,
       ...pl,
+      rot: rotationDeg,
       artworkUrl: req.artwork_url,
       fileId: req.file_id || undefined,
-      widthIn: round(widthIn),
-      heightIn: round(heightIn),
-      leftIn: round(leftIn),
-      topIn: round(topIn),
+      widthIn: fit.resized ? widthIn : round(widthIn),
+      heightIn: fit.resized ? heightIn : round(heightIn),
+      leftIn: fit.resized ? leftIn : round(leftIn),
+      topIn: fit.resized ? topIn : round(topIn),
+      ...(fit.resized ? { requestedWidthIn, requestedHeightIn } : {}),
+      ...(req.left_in != null && leftIn !== req.left_in ? { requestedLeftIn: req.left_in } : {}),
+      ...(req.top_in != null && topIn !== req.top_in ? { requestedTopIn: req.top_in } : {}),
       effectiveDpi,
       // Accepted, but will print soft/blurry — surfaced to the client and to production.
       lowResolution: effectiveDpi != null && effectiveDpi < LOW_RESOLUTION_DPI,

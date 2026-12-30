@@ -122,16 +122,20 @@ describe('POST /pricing/quote', () => {
     expect(typeof res.body.rate_card_updated_at).toBe('string');
   });
 
-  it('matches the price of an order placed with the same design', async () => {
+  it.each([
+    { width: 8, rotation: 0, charge: 96 },
+    { width: 16, rotation: 90, charge: 216 },
+  ])('matches the order quote for a $width-inch design rotated $rotation degrees', async ({ width, rotation, charge }) => {
     await rateCard();
-    const q = await quote({ product_id: 'TEE-P', variant_id: String(tee.variants[0]._id), print_areas: [{ area: 'front', width_in: 8, height_in: 6 }] });
+    const design = { area: 'front', width_in: width, height_in: width * 0.75, rotation_deg: rotation };
+    const q = await quote({ product_id: 'TEE-P', variant_id: String(tee.variants[0]._id), print_areas: [design] });
     expect(q.status).toBe(200);
-    expect(q.body).toMatchObject({ base_price: 400, decoration_price: 96, unit_price: 496 });
+    expect(q.body).toMatchObject({ base_price: 400, decoration_price: charge, unit_price: 400 + charge });
     expect(q.body.variants).toHaveLength(1);
 
     const o = await post('/orders/quote', {
       shipping_address: ADDRESS,
-      items: [{ variant_id: String(tee.variants[0]._id), quantity: 1, print_areas: [{ area: 'front', artwork_url: LOGO, width_in: 8 }] }],
+      items: [{ variant_id: String(tee.variants[0]._id), quantity: 1, print_areas: [{ ...design, artwork_url: LOGO }] }],
     });
     expect(o.status).toBe(200);
     expect(o.body.items[0]).toMatchObject({ unit_price: q.body.unit_price, decoration_price: q.body.decoration_price });
@@ -156,8 +160,13 @@ describe('POST /pricing/quote', () => {
     expect(off.body).toMatchObject({ unit_price: 400, decoration_price: 0, decoration_enabled: false });
   });
 
-  it('rejects what an order would reject: unknown area, oversize art, method not offered', async () => {
+  it('fits oversize art and rejects unknown areas and methods that are not offered', async () => {
     await rateCard();
+    const fitted = await quote({ product_id: 'TEE-P', print_areas: [{ area: 'front', width_in: 11, height_in: 6 }] });
+    expect(fitted.status).toBe(200);
+    expect(fitted.body.decoration[0]).toMatchObject({ width_in: 10, requested_width_in: 11, requested_height_in: 6 });
+    expect(fitted.body.decoration[0].height_in).toBeCloseTo(60 / 11, 10);
+
     const res = await quote({
       product_id: 'TEE-P',
       print_areas: [
@@ -169,7 +178,6 @@ describe('POST /pricing/quote', () => {
     expect(res.status).toBe(422);
     expect(res.body.error.details.map((d) => [d.param, d.code])).toEqual([
       ['print_areas[0].area', 'print_area_not_found'],
-      ['print_areas[1]', 'artwork_out_of_bounds'],
       ['print_areas[2].method', 'decoration_method_unavailable'],
     ]);
 

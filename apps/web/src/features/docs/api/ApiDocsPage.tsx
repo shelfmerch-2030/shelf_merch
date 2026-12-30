@@ -18,6 +18,7 @@ const NAV = [
   { to: "#create-order", label: "Create an order" },
   { to: "#bulk-orders", label: "Bulk orders" },
   { to: "#print-placement", label: "Print placement" },
+  { to: "#artwork-preview", label: "Artwork preview" },
   { to: "#decoration-pricing", label: "Decoration pricing" },
   { to: "#price-a-design", label: "Price a design" },
   { to: "#files", label: "Files" },
@@ -437,6 +438,12 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
         <code>print_areas</code>, the artwork saved on your SKU mapping, or your branded listing — in that order. A line
         with none of these is accepted as a <b>blank</b> product, so always send artwork for items you want printed.
       </p>
+      <p>
+        Send <code>mockup_url</code> for the front and <code>mockup_back_url</code> for the back as stable HTTPS image
+        URLs. Set them on the SKU mapping for a reusable design or on the order line for the customer’s design.
+        Sending either view on the line replaces the mapping’s views for that line. ShelfMerch saves the URLs on the
+        order for fulfillment. Send the original print artwork and its placement in <code>print_areas</code>.
+      </p>
       <p>Returns <code>201</code> with the order:</p>
       <Code lang="json">{`{
   "object": "order",
@@ -519,8 +526,19 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
       <ul>
         <li><code>width_in</code> is required. <code>height_in</code> is optional for images — we derive it from the file's shape; if you send it, it must match that shape within 3%. PDF artwork needs both.</li>
         <li><code>left_in</code> / <code>top_in</code> default to centred.</li>
+        <li>
+          If the artwork is larger than the print area, ShelfMerch scales it down proportionally and centres it.
+          The quote and order return the final size and position, plus <code>requested_width_in</code> and{" "}
+          <code>requested_height_in</code> when scaled. Use the final placement returned by{" "}
+          <code>POST /orders/quote</code> to render the customer preview and any mockup you send with the order.
+        </li>
+        <li>
+          An unrotated Back print that fits at its submitted size is centred vertically if its top offset makes it
+          extend below the area. Quotes and orders return the applied <code>top_in</code> and the original{" "}
+          <code>requested_top_in</code> when adjusted. Use the quote’s placement to render the customer preview.
+        </li>
         <li><code>method</code> (optional): how this area is decorated, e.g. <code>dtf</code> or <code>embroidery</code>. It sets the <a href="#decoration-pricing">decoration price</a>.</li>
-        <li><code>rotation_deg</code> (optional, −180 to 180) rotates the artwork clockwise about its centre. The rotated outline must still fit inside the area.</li>
+        <li><code>rotation_deg</code> (optional, −180 to 180) rotates the artwork clockwise about its centre. ShelfMerch fits the rotated outline.</li>
         <li>Instead of <code>artwork_url</code> you can send <code>file_id</code> — a file registered once with <a href="#files"><code>POST /files</code></a>. Send exactly one of the two.</li>
         <li>The artwork must fit inside the area. Resolution is pixels ÷ printed inches: <b>300 DPI is ideal</b>. Under <b>150 DPI</b> the order is still accepted, but the line is flagged <code>low_resolution: true</code> (it will print soft or blurry) and our team may contact you. Under <b>30 DPI</b> it is rejected as unprintable.</li>
         <li>Crop transparent margins from the file so its shape is the printed shape.</li>
@@ -543,6 +561,40 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
           [<code>shipping_method_unavailable</code>, "Express shipping isn't offered right now — use standard"],
           [<code>duplicate_print_area</code>, "The same print area is listed twice on one line"],
           [<code>print_areas_unavailable</code>, "The product has no print areas — send artwork_url on the line instead"],
+        ]}
+      />
+
+      <DocsHeading id="artwork-preview">Artwork preview</DocsHeading>
+      <Endpoint method="POST" path="/artwork/preview" />
+      <p>
+        After uploading to <code>POST /files</code>, check the file against the selected SKU, print area, and requested
+        size. Call again when the customer changes the print area, size, or rotation. Use the same item fields as an order.
+        The preview needs no shipping address and creates no order.
+      </p>
+      <Code lang="json">{`{
+  "items": [{
+    "sku": "YOUR-POLO-SKU",
+    "quantity": 1,
+    "print_areas": [{
+      "area": "back",
+      "file_id": "6650f11e0000000000001234",
+      "width_in": 7
+    }]
+  }]
+}`}</Code>
+      <p>
+        Show the uploaded image dimensions, the selected print area’s dimensions, and the final print dimensions.
+        Display each <code>warnings[].message</code> beside the preview before the customer accepts it. On a{" "}
+        <code>422</code>, show the affected field and message so the customer can fix the design or select another file.
+      </p>
+      <Table
+        head={["Response fields", "Use in the editor"]}
+        rows={[
+          [<code>artwork_width_px / artwork_height_px</code>, "Uploaded image dimensions in pixels. PDFs return null."],
+          [<code>print_area.width_in / print_area.height_in</code>, "Available print area in inches for the resolved ShelfMerch product."],
+          [<code>width_in / height_in</code>, "Final print size. When scaled, requested_width_in and requested_height_in show the previous size."],
+          [<code>left_in / top_in / rotation_deg</code>, "Final position and rotation for the preview."],
+          [<code>effective_dpi / warnings</code>, "Resolution at print size and notices for scaling, centring, or low resolution."],
         ]}
       />
 
@@ -623,7 +675,7 @@ GET /orders?limit=50&cursor=6750c1f2a7c4e2b1d0a9f311
       <ul>
         <li>Omit <code>variant_id</code> to price every variant at once (sizes can have their own price); send it to price one.</li>
         <li>Decoration is per unit. There are no quantity breaks; <code>quantity</code> only sets <code>line_total</code>. Shipping is not included; see <a href="#shipping-charges">shipping charges</a>.</li>
-        <li>Errors match orders: <code>print_area_not_found</code>, <code>artwork_out_of_bounds</code> (art larger than the area) and{" "}
+        <li>Oversized prints are scaled proportionally before pricing. Errors include <code>print_area_not_found</code> and{" "}
           <code>decoration_method_unavailable</code> (the message lists the methods you can use).</li>
         <li><code>available_methods</code> lists what a merchant can choose for each area, with the default first.</li>
       </ul>

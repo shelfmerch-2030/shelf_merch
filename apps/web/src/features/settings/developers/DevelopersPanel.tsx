@@ -541,6 +541,8 @@ function SkuMappingDialog({
     draft.variant?.size || draft.variant?.color ? `${draft.variant.size}|${draft.variant.color}` : FOLLOW_ORDER,
   );
   const [artworkUrl, setArtworkUrl] = useState(draft.artworkUrl ?? "");
+  const [mockupUrl, setMockupUrl] = useState(draft.mockupUrl ?? "");
+  const [mockupBackUrl, setMockupBackUrl] = useState(draft.mockupBackUrl ?? "");
   const [busy, setBusy] = useState(false);
 
   // Editing: the saved row has no variant list — load it so the picker shows.
@@ -568,7 +570,14 @@ function SkuMappingDialog({
     setBusy(true);
     try {
       const [size, color] = variantKey === FOLLOW_ORDER ? ["", ""] : variantKey.split("|");
-      await saveTenantSkuMapping({ externalSku: externalSku.trim(), catalogProductId: product._id, variant: { size, color }, artworkUrl: artworkUrl.trim() });
+      await saveTenantSkuMapping({
+        externalSku: externalSku.trim(),
+        catalogProductId: product._id,
+        variant: { size, color },
+        artworkUrl: artworkUrl.trim(),
+        mockupUrl: mockupUrl.trim(),
+        mockupBackUrl: mockupBackUrl.trim(),
+      });
       toast.success("SKU mapping saved");
       onSaved();
     } catch (e) {
@@ -628,6 +637,14 @@ function SkuMappingDialog({
         <div className="field">
           <label className="lbl" htmlFor="artwork">Artwork URL (optional)</label>
           <input id="artwork" className="inp" placeholder="https://… your logo to print" value={artworkUrl} disabled={busy} onChange={(e) => setArtworkUrl(e.target.value)} />
+        </div>
+        <div className="field">
+          <label className="lbl" htmlFor="front-mockup">Front mockup URL (optional)</label>
+          <input id="front-mockup" type="url" className="inp" value={mockupUrl} disabled={busy} onChange={(e) => setMockupUrl(e.target.value)} />
+        </div>
+        <div className="field">
+          <label className="lbl" htmlFor="back-mockup">Back mockup URL (optional)</label>
+          <input id="back-mockup" type="url" className="inp" value={mockupBackUrl} disabled={busy} onChange={(e) => setMockupBackUrl(e.target.value)} />
         </div>
         <DialogFooter>
           <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={onClose}>Cancel</button>

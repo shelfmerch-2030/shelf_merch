@@ -236,6 +236,11 @@ export async function resolveLineItems({ tenantId, connectionId = null, lines, r
     }
 
     const placements = listingSnap?.placements ?? [];
+    // If the order supplies a mockup, use its views together. A mapping may show a different design.
+    const mockup = line.mockupUrl || line.mockupBackUrl ? line : mapping;
+    const clientMockup = mockup?.mockupUrl || mockup?.mockupBackUrl
+      ? { frontUrl: mockup.mockupUrl || undefined, backUrl: mockup.mockupBackUrl || undefined }
+      : undefined;
     items.push({
       catalogProductId: product._id,
       collectionId: listingSnap?.collectionId || null,
@@ -264,7 +269,8 @@ export async function resolveLineItems({ tenantId, connectionId = null, lines, r
       costPriceInr: product.costPriceInr ?? 0,
       gstRate: product.gstRate ?? 18,
       hsnCode: product.hsnCode ?? '',
-      imageUrl: listingSnap?.mockupUrl || product.primaryImageUrl || product.imageUrls?.[0] || '',
+      imageUrl: clientMockup?.frontUrl || listingSnap?.mockupUrl || product.primaryImageUrl || product.imageUrls?.[0] || '',
+      ...(clientMockup ? { clientMockup } : {}),
       mockupBackUrl: listingSnap?.mockupBackUrl || '',
       artworkUrl: line.artworkUrl || mapping?.artworkUrl || listingSnap?.artworkUrl || firstPlacementArtwork(placements) || '',
       placement: listingSnap?.placement || placementWithoutArtwork(placements[0]) || null,

@@ -75,6 +75,18 @@ it("keeps the back composite visible when only the front has a saved mockup", ()
   expect(back.getByAltText("Back artwork")).toHaveAttribute("src", backArt);
 });
 
+it("shows the exact client mockup with the original artwork and production placement", () => {
+  const submitted = "https://cdn.client.example/customer-back.png";
+  fixture({ clientMockup: { backUrl: submitted } });
+
+  const tile = openTile("Client mockup: Back");
+  expect(within(tile).getByRole("img")).toHaveAttribute("src", submitted);
+  expect(within(openTile("Logo / artwork: Back")).getByRole("img")).toHaveAttribute("src", backArt);
+  expect(within(openTile("Reference mockup: Back")).getByAltText("Back artwork")).toHaveAttribute("src", backArt);
+  fireEvent.click(tile);
+  expect(screen.getAllByAltText("Client mockup: Back").map((image) => image.getAttribute("src"))).toEqual([submitted, submitted]);
+});
+
 it("downloads the original artwork bytes from both the tile and lightbox", async () => {
   const originalArtwork = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
   const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(originalArtwork));

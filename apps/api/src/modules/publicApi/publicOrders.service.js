@@ -9,13 +9,13 @@ import { quoteOrderShipping } from '../shippingRates/shippingRates.service.js';
 import { canTransition, transitionState } from '../../services/stateMachine.service.js';
 import { scheduleOrderEvent } from '../webhooks/webhooks.service.js';
 import { PublicApiError } from './publicApi.errors.js';
-import { buildPlacements, fetchArtworkInfo } from './printAreas.js';
+import { buildPlacements, fetchArtworkInfo, serializePrintAreas } from './printAreas.js';
 import { cursorOf, invalidCursor, limitOf, listResponse } from './pagination.js';
 import { attachStockToOrder, restoreStock, takeStock } from './orderStock.js';
 import { checkDelhiveryPincode } from '../../services/delhivery.service.js';
 import { loadFiles } from './apiFiles.service.js';
 import { applyDecoration } from './decoration.js';
-import { internalStatusesFor, publicStatus, serializeOrderLine, serializePublicOrder, serializeShippingCharge, estimateShipDate } from './publicOrder.serializer.js';
+import { internalStatusesFor, publicStatus, serializeOrderLine, serializePrintPlacement, serializePublicOrder, serializeShippingCharge, estimateShipDate } from './publicOrder.serializer.js';
 
 /** Statuses in which a client may still edit or cancel. */
 const RECEIVED_STATUSES = ['created', 'approved'];
@@ -92,8 +92,8 @@ function buildAddress(raw) {
   };
 }
 
-function validationError(details) {
-  return new PublicApiError(422, 'validation_failed', details.length === 1 ? details[0].message : `${details.length} problems with this order`, {
+function validationError(details, subject = 'order') {
+  return new PublicApiError(422, 'validation_failed', details.length === 1 ? details[0].message : `${details.length} problems with this ${subject}`, {
     param: details[0].param,
     details,
   });
@@ -141,11 +141,11 @@ export async function serializeWithShipment(order) {
 
 /**
  * Validate print_areas on each line and freeze them onto the resolved items as placements
- * (the format production views already render). Returns error details; mutates `items` on success.
+ * (the format production views already render). Returns error details and the catalog products used.
  */
 async function applyPrintAreas(lines, items, tenantId) {
   const withAreas = lines.map((l, i) => ({ l, i })).filter(({ l }) => l.print_areas?.length);
-  if (!withAreas.length) return [];
+  if (!withAreas.length) return { details: [], productsById: new Map() };
   // Registered files (print_areas[].file_id): use the size recorded at upload — no download now.
   const files = await loadFiles(tenantId, withAreas.flatMap(({ l }) => l.print_areas.map((a) => a.file_id).filter(Boolean)));
   const fileDetails = [];
@@ -157,11 +157,11 @@ async function applyPrintAreas(lines, items, tenantId) {
       else a.artwork_url = f.url;
     });
   }
-  if (fileDetails.length) return fileDetails;
+  if (fileDetails.length) return { details: fileDetails };
   const known = new Map([...files.values()].map((f) => [f.url, { format: f.format, width: f.widthPx ?? undefined, height: f.heightPx ?? undefined }]));
   const urls = [...new Set(withAreas.flatMap(({ l }) => l.print_areas.map((a) => a.artwork_url)))].filter((u) => !known.has(u));
   if (urls.length > 20) {
-    return [{ param: 'items', code: 'too_many_artworks', message: 'An order can reference at most 20 different artwork files' }];
+    return { details: [{ param: 'items', code: 'too_many_artworks', message: 'A request can reference at most 20 different artwork files' }] };
   }
   const productIds = [...new Set(withAreas.map(({ i }) => String(items[i].catalogProductId)))];
   const [infos, products] = await Promise.all([
@@ -174,6 +174,10 @@ async function applyPrintAreas(lines, items, tenantId) {
   const details = [];
   for (const { l, i } of withAreas) {
     const product = productById.get(String(items[i].catalogProductId));
+    if (!product) {
+      details.push({ param: `items[${i}]`, code: 'product_unavailable', message: 'The resolved ShelfMerch product is no longer available' });
+      continue;
+    }
     const { placements, errors } = buildPlacements({ product, printAreas: l.print_areas, artworkInfoByUrl, paramPrefix: `items[${i}]` });
     details.push(...errors);
     if (errors.length) continue;
@@ -182,11 +186,11 @@ async function applyPrintAreas(lines, items, tenantId) {
     items[i].placement = { printCxPct: first.printCxPct, printCyPct: first.printCyPct, printWPct: first.printWPct, xPct: first.xPct, yPct: first.yPct, wPct: first.wPct, rot: first.rot };
     items[i].artworkUrl = artworkUrl;
   }
-  return details;
+  return { details, productsById: productById };
 }
 
-/** Resolve + validate request lines into order items. → { items, details } */
-async function prepareLines(apiKey, lines) {
+/** Resolve the vendor's SKU and apply the same artwork checks used for fulfillment. */
+async function prepareArtworkLines(apiKey, lines) {
   const { items, errors } = await resolveLineItems({
     tenantId: apiKey.tenantId,
     connectionId: null,
@@ -199,14 +203,69 @@ async function prepareLines(apiKey, lines) {
       qty: i.quantity,
       variant: { size: i.size, color: i.color },
       artworkUrl: i.artwork_url,
+      mockupUrl: i.mockup_url,
+      mockupBackUrl: i.mockup_back_url,
     })),
   });
   const details = errors.map((e) => ({ param: `items[${e.index}].${e.field ?? 'sku'}`, code: e.code, message: e.message }));
   // Exact artwork placement (print_areas). Resolved items line up with the request lines when no line failed.
-  if (!errors.length) details.push(...(await applyPrintAreas(lines, items, apiKey.tenantId)));
+  if (details.length) return { items, details };
+  const artwork = await applyPrintAreas(lines, items, apiKey.tenantId);
+  return { items, ...artwork };
+}
+
+/** Resolve, validate and price request lines into order items. */
+async function prepareLines(apiKey, lines) {
+  const { items, details } = await prepareArtworkLines(apiKey, lines);
   // Decoration charge (rate card: method × printed size), once placements are known.
   if (!details.length) details.push(...(await applyDecoration(lines, items)));
   return { items, details };
+}
+
+function artworkWarnings(placement, area) {
+  const warnings = [];
+  if (placement.requestedWidthIn != null) {
+    const inches = (width, height) => `${Number(width.toFixed(2))} × ${Number(height.toFixed(2))} in`;
+    const requested = inches(placement.requestedWidthIn, placement.requestedHeightIn);
+    const fitted = inches(placement.widthIn, placement.heightIn);
+    const limit = inches(area.width_in, area.height_in);
+    const rotation = placement.rot ? ` at ${placement.rot}°` : '';
+    warnings.push({ code: 'artwork_scaled_to_fit', message: `The requested ${requested} print${rotation} exceeds the ${area.label} area (${limit}). It was scaled to ${fitted} and centred.` });
+  } else if (placement.requestedLeftIn != null || placement.requestedTopIn != null) {
+    warnings.push({ code: 'artwork_position_adjusted', message: `The artwork was moved to fit the ${area.label} area. The print size stays the same.` });
+  }
+  if (placement.lowResolution) {
+    warnings.push({ code: 'artwork_low_resolution', message: `The fitted print is ${placement.effectiveDpi} DPI. Use a higher-resolution file for a sharper print.` });
+  }
+  return warnings;
+}
+
+/** POST /artwork/preview — check uploaded artwork before the customer confirms a design. */
+export async function previewArtwork({ apiKey, body }) {
+  const { items, details, productsById } = await prepareArtworkLines(apiKey, body.items);
+  if (details.length) throw validationError(details, 'artwork preview');
+  return {
+    object: 'artwork_preview',
+    items: items.map((item) => {
+      const productId = String(item.catalogProductId);
+      const areas = new Map(serializePrintAreas(productsById.get(productId)).map((area) => [area.key, area]));
+      return {
+        sku: item.sku,
+        product_id: productId,
+        reference: item.reference ?? null,
+        print_areas: item.placements.map((placement) => {
+          const area = areas.get(placement.key);
+          return {
+            ...serializePrintPlacement(placement),
+            print_area: area,
+            artwork_width_px: placement.artworkWidthPx,
+            artwork_height_px: placement.artworkHeightPx,
+            warnings: artworkWarnings(placement, area),
+          };
+        }),
+      };
+    }),
+  };
 }
 
 /**

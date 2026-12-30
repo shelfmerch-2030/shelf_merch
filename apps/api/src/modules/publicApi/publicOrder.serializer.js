@@ -48,6 +48,25 @@ function decorationOf(i) {
     .map((p) => ({ area: p.key, method: p.method, width_in: p.artWidthIn ?? null, height_in: p.artHeightIn ?? null, price: p.decorationInr, sized_by: 'design' }));
 }
 
+export function serializePrintPlacement(p) {
+  return {
+    area: p.key,
+    artwork_url: p.artworkUrl || null,
+    file_id: p.fileId ? String(p.fileId) : null,
+    rotation_deg: p.rot || 0,
+    method: p.method ?? null,
+    width_in: p.widthIn,
+    height_in: p.heightIn,
+    left_in: p.leftIn,
+    top_in: p.topIn,
+    ...(p.requestedWidthIn != null ? { requested_width_in: p.requestedWidthIn, requested_height_in: p.requestedHeightIn } : {}),
+    ...(p.requestedLeftIn != null ? { requested_left_in: p.requestedLeftIn } : {}),
+    ...(p.requestedTopIn != null ? { requested_top_in: p.requestedTopIn } : {}),
+    effective_dpi: p.effectiveDpi ?? null,
+    low_resolution: Boolean(p.lowResolution),
+  };
+}
+
 /** One order line (also used by quotes, where lines have no id yet). */
 export function serializeOrderLine(i) {
   return {
@@ -64,26 +83,15 @@ export function serializeOrderLine(i) {
     decoration_price: i.decorationInr ?? 0,
     decoration: decorationOf(i),
     image_url: i.imageUrl || null,
+    mockup_url: i.clientMockup?.frontUrl || null,
+    mockup_back_url: i.clientMockup?.backUrl || null,
     artwork_url: i.artworkUrl || null,
     // What the client sent for this line (sku/ids/size/colour), so any difference is visible.
     requested: requestedOf(i),
-    // Exact placements the client sent (print_areas); empty for lines placed by a listing or none.
+    // Effective print placements; empty for lines placed by a listing or without exact placements.
     print_areas: (i.placements ?? [])
       .filter((p) => Number(p.widthIn) > 0)
-      .map((p) => ({
-        area: p.key,
-        artwork_url: p.artworkUrl || null,
-        file_id: p.fileId ? String(p.fileId) : null,
-        rotation_deg: p.rot || 0,
-        method: p.method ?? null,
-        width_in: p.widthIn,
-        height_in: p.heightIn,
-        left_in: p.leftIn,
-        top_in: p.topIn,
-        effective_dpi: p.effectiveDpi ?? null,
-        // true when under 150 DPI at the printed size: accepted, but it will print soft/blurry.
-        low_resolution: Boolean(p.lowResolution),
-      })),
+      .map(serializePrintPlacement),
   };
 }
 

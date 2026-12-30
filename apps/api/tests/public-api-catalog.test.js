@@ -368,11 +368,23 @@ describe('artwork placement (print_areas)', () => {
     const ok = await place([{ area: 'front', artwork_url: 'https://cdn.client.example/logo-2400x1800.png', width_in: 8, rotation_deg: 90 }], 'PL-rot');
     expect(ok.status).toBe(201);
     expect(ok.body.items[0].print_areas[0]).toMatchObject({ rotation_deg: 90, width_in: 8, height_in: 6 });
-    // 10 in wide fits unrotated but its 45° bounding box (~12.0 × 12.0) does not.
+    // 10 in wide fits unrotated. The 45° case needs to be scaled to a 10 in bounding box.
     const wide = await place([{ area: 'front', artwork_url: 'https://cdn.client.example/logo-2400x1800.png', width_in: 10, rotation_deg: 45 }], 'PL-rot-out');
-    expect(wide.status).toBe(422);
-    expect(wide.body.error.details[0]).toMatchObject({ code: 'artwork_out_of_bounds' });
-    expect(wide.body.error.details[0].message).toContain('rotated 45°');
+    expect(wide.status).toBe(201);
+    const fitted = wide.body.items[0].print_areas[0];
+    expect(fitted).toMatchObject({ rotation_deg: 45, requested_width_in: 10, requested_height_in: 7.5 });
+    expect(fitted.height_in / fitted.width_in).toBeCloseTo(0.75, 10);
+    expect((fitted.width_in + fitted.height_in) / Math.SQRT2).toBeCloseTo(10, 10);
+    expect(fitted.left_in + fitted.width_in / 2).toBeCloseTo(5, 10);
+    expect(fitted.top_in + fitted.height_in / 2).toBeCloseTo(6, 10);
+
+    const quarterTurn = await place([{ area: 'front', artwork_url: 'https://cdn.client.example/logo-2400x1800.png', width_in: 16, rotation_deg: 90 }], 'PL-rot-quarter');
+    expect(quarterTurn.status).toBe(201);
+    const { width_in, height_in, left_in, top_in, rotation_deg } = quarterTurn.body.items[0].print_areas[0];
+    expect(left_in).toBeCloseTo(-1);
+    const replay = await place([{ area: 'front', artwork_url: 'https://cdn.client.example/logo-2400x1800.png', width_in, height_in, left_in, top_in, rotation_deg }], 'PL-rot-replay');
+    expect(replay.status).toBe(201);
+    expect(replay.body.items[0].print_areas[0]).toMatchObject({ width_in: 12, height_in: 9, left_in: -1, top_in: 1.5 });
   });
 
   it('the catalog serves a mockup template (base image + print-area rectangles), never production masks', async () => {

@@ -15,6 +15,8 @@ const skuMappingSchema = new mongoose.Schema(
       color: { type: String, default: '' },
     },
     artworkUrl: { type: String, default: '' },
+    mockupUrl: { type: String, default: '' },
+    mockupBackUrl: { type: String, default: '' },
     /** Optional price override charged to the client per unit; default is catalog basePriceInr. */
     unitPriceInr: { type: Number, default: null },
     /** Set when a bulk catalog-match run created this mapping (so "Undo run" can remove it). */

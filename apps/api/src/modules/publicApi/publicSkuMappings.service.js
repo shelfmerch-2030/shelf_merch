@@ -13,6 +13,7 @@ import { cursorOf, limitOf, listResponse } from './pagination.js';
 export const BULK_MAX = 1000;
 
 export const skuParam = z.string().trim().min(1).max(120);
+export const mockupUrlInput = z.string().trim().url().max(2000).refine((url) => url.startsWith('https://'), 'Mockup URL must use HTTPS');
 
 /** Body of PUT /sku-mappings/{sku} and one row of the bulk endpoint (minus `sku`). */
 export const mappingInput = z
@@ -20,6 +21,8 @@ export const mappingInput = z
     catalog_sku: z.string().trim().min(1).max(120),
     size: z.string().trim().max(60).optional(),
     color: z.string().trim().max(60).optional(),
+    mockup_url: mockupUrlInput.nullish(),
+    mockup_back_url: mockupUrlInput.nullish(),
     artwork_url: z
       .string()
       .trim()
@@ -43,6 +46,8 @@ function serialize(m, product) {
     // null: size/color come from each order line.
     variant: pinned ? { size: m.variant.size || null, color: m.variant.color || null } : null,
     artwork_url: m.artworkUrl || null,
+    mockup_url: m.mockupUrl || null,
+    mockup_back_url: m.mockupBackUrl || null,
     created_at: m.createdAt,
     updated_at: m.updatedAt,
   };
@@ -92,7 +97,14 @@ function resolveTarget(input, targets) {
     // Store the catalog's own spelling ("XXL", not "2xl") so order lines match exactly.
     variant = { size: input.size ? v.size ?? '' : '', color: input.color ? v.color ?? '' : '' };
   }
-  return { catalogProductId: product._id, variant, artworkUrl: input.artwork_url ?? '', product };
+  return {
+    catalogProductId: product._id,
+    variant,
+    artworkUrl: input.artwork_url ?? '',
+    mockupUrl: input.mockup_url ?? '',
+    mockupBackUrl: input.mockup_back_url ?? '',
+    product,
+  };
 }
 
 function sameMapping(existing, target) {
@@ -100,7 +112,9 @@ function sameMapping(existing, target) {
     String(existing.catalogProductId) === String(target.catalogProductId) &&
     (existing.variant?.size ?? '') === target.variant.size &&
     (existing.variant?.color ?? '') === target.variant.color &&
-    (existing.artworkUrl ?? '') === target.artworkUrl
+    (existing.artworkUrl ?? '') === target.artworkUrl &&
+    (existing.mockupUrl ?? '') === target.mockupUrl &&
+    (existing.mockupBackUrl ?? '') === target.mockupBackUrl
   );
 }
 
@@ -114,6 +128,8 @@ async function write(tenantId, sku, target, existing) {
         catalogProductId: target.catalogProductId,
         variant: target.variant,
         artworkUrl: target.artworkUrl,
+        mockupUrl: target.mockupUrl,
+        mockupBackUrl: target.mockupBackUrl,
         // Set explicitly by the client now — a matching run's "undo" must not remove it.
         createdByRunId: null,
       },
@@ -232,7 +248,14 @@ export async function bulkSkuMappings({ tenantId, rows }) {
         updateOne: {
           filter: { ...tenantWide(tenantId), externalSku: sku },
           update: {
-            $set: { catalogProductId: target.catalogProductId, variant: target.variant, artworkUrl: target.artworkUrl, createdByRunId: null },
+            $set: {
+              catalogProductId: target.catalogProductId,
+              variant: target.variant,
+              artworkUrl: target.artworkUrl,
+              mockupUrl: target.mockupUrl,
+              mockupBackUrl: target.mockupBackUrl,
+              createdByRunId: null,
+            },
             $setOnInsert: { unitPriceInr: null },
           },
           upsert: true,

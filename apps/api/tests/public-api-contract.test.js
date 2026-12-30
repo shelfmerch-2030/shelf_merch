@@ -206,6 +206,11 @@ describe('every documented response matches the OpenAPI schema', () => {
     expect(file.status).toBe(201);
     expectDocumented(file, 'post', '/files');
     expectDocumented(await call('get', `/files/${file.body.id}`, live), 'get', '/files/{id}');
+    const preview = await call('post', '/artwork/preview', live, {
+      items: [{ sku: 'TEE-1-BLK-L', quantity: 1, print_areas: [{ area: 'front', file_id: file.body.id, width_in: 20 }] }],
+    });
+    expect(preview.status).toBe(200);
+    expectDocumented(preview, 'post', '/artwork/preview');
     const order = await call('post', '/orders', live, {
       external_id: 'F-1',
       shipping_address: ADDRESS,
