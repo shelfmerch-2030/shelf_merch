@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ApiError } from '../../utils/errors.js';
 import { collectionPickerAppToolMeta } from './collectionPickerApp.js';
 import { uploadAppResourceMeta } from './chatFileUploadApp.js';
+import { staticWidgetScopeChallenge } from './staticWidgetScope.js';
 import {
   getChatWalletDocumentUploadForCaller,
   prepareChatWalletDocumentUploadForCaller,
@@ -86,7 +87,7 @@ export function registerWalletSetupUiTools(server, requireScopes, mimeType) {
     server.registerResource(index ? `wallet_setup_legacy_${index}` : 'wallet_setup', uri, {
       title: 'Set up organisation budget',
       mimeType,
-      scopeChallenge,
+      scopeChallenge: staticWidgetScopeChallenge(requireScopes, ...SCOPE),
       _meta: uploadAppResourceMeta,
     }, async () => readWalletSetupApp(uri));
   }

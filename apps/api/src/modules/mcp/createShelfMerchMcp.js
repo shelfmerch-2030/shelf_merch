@@ -1,6 +1,7 @@
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { logger } from '../../config/logger.js';
+import { STATIC_WIDGET_READ_SCOPE, staticWidgetScopeChallenge } from './staticWidgetScope.js';
 import { getRequestContext } from '../../config/requestContext.js';
 import {
   mcpConversationalPointsEnabled,
@@ -561,7 +562,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
     for (const [index, uri] of [POINTS_SETUP_URI, ...POINTS_SETUP_LEGACY_URIS].entries()) {
       server.registerResource(index === 0 ? 'points_setup' : `points_setup_legacy_${index}`, uri, {
         title: 'Set up Send Points', mimeType: CATALOG_PRODUCT_CARD_MIME,
-        scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
+        scopeChallenge: staticWidgetScopeChallenge(requireScopes, ...POINTS_SETUP_SCOPE),
       }, async () => readPointsSetupApp(uri));
     }
     const conversationalPoints = mcpConversationalPointsEnabled();
@@ -591,7 +592,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       for (const [index, uri] of [POINTS_STEP_URI, ...POINTS_STEP_LEGACY_URIS].entries()) {
         const name = index === 0 ? 'points_step' : `points_step_legacy_${index}`;
         server.registerResource(name, uri, {
-          title: 'Send Points', mimeType: CATALOG_PRODUCT_CARD_MIME, scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
+          title: 'Send Points', mimeType: CATALOG_PRODUCT_CARD_MIME, scopeChallenge: staticWidgetScopeChallenge(requireScopes, ...POINTS_SETUP_SCOPE),
         }, async () => readPointsSetupApp(uri));
       }
       server.registerTool('campaigns_open_points_step', {
@@ -613,7 +614,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
       });
       for (const [index, uri] of [POINTS_RECIPIENTS_URI, ...POINTS_RECIPIENTS_LEGACY_URIS].entries()) {
         server.registerResource(index ? `points_recipients_legacy_${index}` : 'points_recipients', uri, {
-          title: 'Add campaign recipients', mimeType: CATALOG_PRODUCT_CARD_MIME, scopeChallenge: requireScopes(...POINTS_SETUP_SCOPE),
+          title: 'Add campaign recipients', mimeType: CATALOG_PRODUCT_CARD_MIME, scopeChallenge: staticWidgetScopeChallenge(requireScopes, ...POINTS_SETUP_SCOPE),
         }, async () => readPointsSetupApp(uri));
       }
       server.registerTool('campaigns_open_points_recipients', {
@@ -733,8 +734,8 @@ export const shelfMerchMcpHandler = createMcpHandler(
         server.registerResource(name, uri, {
           title: config.title,
           mimeType: CATALOG_PRODUCT_CARD_MIME,
-          // This resource serves static HTML. The wallet tools still require wallets:setup.
-          scopeChallenge: requireScopes(config === CHAT_UPLOADS.document ? 'catalog:read' : config.scope),
+          scopeChallenge: staticWidgetScopeChallenge(requireScopes,
+            config === CHAT_UPLOADS.document ? STATIC_WIDGET_READ_SCOPE : config.scope),
           _meta: uploadAppResourceMeta,
         }, async () => readChatUploadApp({ ...config, uri }));
       }
@@ -805,7 +806,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
         description:
           'In-chat picker for collections_prepare_product_picker. It loads catalog products through picker tools and does not publish a collection.',
         mimeType: COLLECTION_PICKER_APP_MIME,
-        scopeChallenge: requireScopes('shops:publish'),
+        scopeChallenge: staticWidgetScopeChallenge(requireScopes, 'shops:publish'),
         _meta: collectionPickerAppResourceMeta(),
       },
       async () => readCollectionPickerApp(uri),
