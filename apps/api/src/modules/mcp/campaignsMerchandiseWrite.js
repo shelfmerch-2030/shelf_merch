@@ -97,9 +97,9 @@ export const MERCHANDISE_PREPARE_LAUNCH_DESCRIPTION = [
 ].join(' ');
 
 export const MERCHANDISE_EXECUTE_LAUNCH_DESCRIPTION = [
-  'Launch the kit campaign from campaigns_prepare_merchandise_launch.',
+  'After explicit confirmation, launch the kit campaign from campaigns_prepare_merchandise_launch.',
   'Requires the confirmation id and an idempotency key.',
-  'Creates fulfillment orders, debits the wallet once, and delivers invitations through the existing campaign service.',
+  'Irreversibly debits the wallet and delivers recipient invitations through the existing campaign service. Fulfillment orders are created at launch for direct delivery, or after recipients submit their private links for recipient-choice delivery.',
   'A retry does not debit again, create another order, or resend an invitation that was already delivered.',
   'For a department manager, balance and unallocatedAmount are that department remaining budget, not organization wallet cash.',
 ].join(' ');
