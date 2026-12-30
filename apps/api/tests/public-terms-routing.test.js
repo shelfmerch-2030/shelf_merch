@@ -96,6 +96,32 @@ describe('public Terms routing through the production Express document handler',
           expect(tenantLookup).not.toHaveBeenCalled();
         });
       }
+      it(`${method.toUpperCase()} /privacy serves complete policy HTML inside #root without auth (${agent.split(' ')[0]})`, async () => {
+        const res = await request(app)[method]('/privacy').set('User-Agent', agent);
+        expect(res.status).toBe(200);
+        expect(res.headers['content-type']).toMatch(/text\/html/);
+        expect(res.headers.location).toBeUndefined();
+        expect(tenantLookup).not.toHaveBeenCalled();
+        if (method === 'get') {
+          expect(res.text).toContain('<title>Privacy Policy | Shelf Merch</title>');
+          expect(res.text).toContain('id="root"');
+          expect(res.text).not.toMatch(/<div\s+id="root">\s*<\/div>/i);
+          expect(res.text).toContain('Effective 26 October 2026');
+          expect(res.text).toContain('Chitlu Innovations Private Limited');
+          expect(res.text).toContain('OpenAI automatic advanced matching');
+          expect(res.text).toContain('Slack Integration Data');
+          for (const section of [
+            'scope', 'roles', 'collect', 'use', 'basis', 'admins', 'sharing',
+            'cookies', 'transfer', 'retention', 'security', 'slack', 'rights',
+            'children', 'updates',
+          ]) {
+            expect(res.text).toContain(`id="${section}"`);
+          }
+          expect(res.text).not.toMatch(/<div id="root">[\s\S]*<script/i);
+        } else {
+          expect(res.text).toBeUndefined();
+        }
+      });
       it(`${method.toUpperCase()} canonical, homepage, privacy and workspace routes still work (${agent.split(' ')[0]})`, async () => {
         for (const url of [canonical, slackCanonical, '/', '/privacy', '/legal/privacy-policy', '/routing-test-workspace', '/routing-test-workspace/shops']) {
           const res = await request(app)[method](url).set('User-Agent', agent);
@@ -104,6 +130,9 @@ describe('public Terms routing through the production Express document handler',
           if (method === 'get' && ['/', '/privacy', '/routing-test-workspace', '/routing-test-workspace/shops'].includes(url)) {
             expect(res.text).toContain('id="root"');
             expect(res.text).not.toContain('Page not found');
+          }
+          if (method === 'get' && url === '/') {
+            expect(res.text).toMatch(/<div\s+id="root">\s*<\/div>/i);
           }
         }
         expect(tenantLookup).toHaveBeenCalledTimes(2);
