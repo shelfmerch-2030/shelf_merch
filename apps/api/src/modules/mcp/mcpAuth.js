@@ -8,6 +8,7 @@ const CATALOG_READ_ROLES = rolesForTenantArea('catalog', 'read');
 /** company_admin, entity_manager, and platform_super_admin. */
 export function requireCatalogRead(req, _res, next) {
   if (!CATALOG_READ_ROLES.includes(req.user?.role)) {
+    req.mcpRejectionCode = 'FORBIDDEN';
     return next(new ForbiddenError('Catalog search is not available for this role'));
   }
   next();
