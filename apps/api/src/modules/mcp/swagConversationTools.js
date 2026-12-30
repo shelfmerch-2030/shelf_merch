@@ -18,6 +18,7 @@ import {
   SWAG_PUBLISH_CONFIRM_URI, SWAG_PUBLISH_REVIEW_URI, SWAG_STORE_URI,
 } from './swagPhase4App.js';
 import { uploadAppResourceMeta } from './chatFileUploadApp.js';
+import { staticWidgetScopeChallenge } from './staticWidgetScope.js';
 import { formatNaturalCategoryList, formatSelectedCategoryNames } from './swagCategories.js';
 import {
   openRecoverableSwagCard, openSwagCategories, openSwagProducts, readSwagConversation,
@@ -157,7 +158,7 @@ export function registerSwagConversationTools(server, requireScopes, mimeType) {
       description: 'Open the verified published collection card after publication completed and swagCollection.step is published. ' + recoveryGuidance,
       open: (ctx, args) => openRecoverableSwagCard(ctx, args, 'published', 'published summary card'), read: readSwagPhase4App, scopes: scope },
   ]) {
-    const resource = { title: item.title, mimeType, scopeChallenge: requireScopes(...item.scopes),
+    const resource = { title: item.title, mimeType, scopeChallenge: staticWidgetScopeChallenge(requireScopes, ...item.scopes),
       ...(item.uri === SWAG_PICKER_URI && { _meta: collectionPickerAppResourceMeta() }),
       ...((item.read === readSwagPhase3App || item.uri === SWAG_PUBLISH_REVIEW_URI) && { _meta: uploadAppResourceMeta }),
     };
