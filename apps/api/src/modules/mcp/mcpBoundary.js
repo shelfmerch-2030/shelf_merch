@@ -63,6 +63,7 @@ export function mcpRequestBoundary(req, res, next) {
     urls: [env.APP_URL, env.BASE_URL, env.CLIENT_URL, ...corsOrigins()],
   });
   if (!decision.ok) {
+    req.mcpBoundaryRejection = decision.code;
     return res.status(403).json({
       error: { code: decision.code, message: decision.message },
     });

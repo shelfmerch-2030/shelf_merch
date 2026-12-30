@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { clearTestDb, connectTestDb, disconnectTestDb } from './setup.js';
 import { createApp } from '../src/app.js';
@@ -16,6 +16,8 @@ import { OauthGrantBinding } from '../src/modules/oauth/oauthGrantBinding.model.
 import { OFFLINE_ACCESS_SCOPE, RESOURCE_SCOPES } from '../src/modules/oauth/oauthScopes.js';
 import { CATALOG_PRODUCT_CARD_URI } from '../src/modules/mcp/catalogProductCard.js';
 import { KIT_CATALOG_CARD_URI } from '../src/modules/mcp/kitCatalogCard.js';
+import { COLLECTION_PICKER_APP_URI } from '../src/modules/mcp/collectionPickerApp.js';
+import { mcpDiscoveryLogger } from '../src/modules/mcp/mcpDiscoveryDiagnostics.js';
 
 const PROTOCOL = '2026-07-28';
 const READ_SCOPE = RESOURCE_SCOPES.join(' ');
@@ -39,6 +41,7 @@ function mcpCall(token, method, params = {}) {
     .set('MCP-Protocol-Version', PROTOCOL)
     .set('Mcp-Method', method);
   if (typeof params.name === 'string') req.set('Mcp-Name', params.name);
+  if (typeof params.uri === 'string') req.set('Mcp-Name', params.uri);
   if (token) req.set('Authorization', 'Bearer ' + token);
   return req.send({
     jsonrpc: '2.0',
@@ -132,6 +135,39 @@ beforeEach(async () => {
 });
 
 describe('initial MCP read scopes', () => {
+  it('identifies a write-scoped widget read during read-only discovery without logging its URI', async () => {
+    const warn = vi.spyOn(mcpDiscoveryLogger, 'warn');
+    const tenant = await makeTenant({ slug: 'discovery-diagnostics' });
+    const issued = await issueOauth(tenant, await adminSession(tenant), INITIAL_SCOPE);
+    const listed = await mcpCall(issued.accessToken, 'tools/list');
+    expect(listed.status).toBe(200);
+    const resources = await mcpCall(issued.accessToken, 'resources/list');
+    expect(resources.status).toBe(200);
+    expect(rpcBody(resources).result.resources.some(resource => resource.uri === COLLECTION_PICKER_APP_URI)).toBe(true);
+    const rejected = await mcpCall(issued.accessToken, 'resources/read', {
+      uri: COLLECTION_PICKER_APP_URI,
+    });
+    expect(rejected.status).toBe(403);
+    expect(rejected.headers['www-authenticate']).toContain('shops:publish');
+    expect(warn).toHaveBeenCalledTimes(1);
+    const [diagnostic, message] = warn.mock.calls[0];
+    expect(message).toBe('MCP request rejected');
+    expect(diagnostic).toMatchObject({
+      mcpMethod: 'resources/read',
+      rejectionStage: 'sdk_scope_challenge',
+      rejectionReason: 'scope_challenge',
+      errorCode: 'INSUFFICIENT_SCOPE',
+      requiredScopes: ['shops:publish'],
+      grantedScopes: RESOURCE_SCOPES,
+      sdkScopeChallenge: true,
+      wwwAuthenticate: { present: true, error: 'insufficient_scope', hasResourceMetadata: true },
+    });
+    for (const secret of [issued.accessToken, COLLECTION_PICKER_APP_URI, String(tenant._id)]) {
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(secret);
+    }
+    warn.mockRestore();
+  });
+
   it('asks a new client for every read scope and offline_access, then shows only the read permissions', async () => {
     const challenged = await request(app)
       .post('/mcp')
