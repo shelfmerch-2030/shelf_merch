@@ -1,17 +1,43 @@
 import { readFileSync } from 'node:fs';
-import { applyPrivateShell, applySpaSeo, resolveSpaSeo, isWorkspaceAppPath } from './resolvePublicSeo.js';
+import { applyPrivateShell, applySpaSeo, normalizePath, resolveSpaSeo, isWorkspaceAppPath } from './resolvePublicSeo.js';
 
 const catalogUrl = new URL('../../../../web/src/seo/publicPages.json', import.meta.url);
+const privacyPageUrl = new URL('../../../../web/src/features/marketing/pages/privacy.html', import.meta.url);
 
 export function loadPublicSeoCatalog() {
   return JSON.parse(readFileSync(catalogUrl, 'utf8'));
 }
 
 let catalog;
+let privacyFallback;
 
 function getCatalog() {
   if (!catalog) catalog = loadPublicSeoCatalog();
   return catalog;
+}
+
+/**
+ * Extract the existing Privacy Policy content directly from the single source of
+ * truth used by PrivacyPage.tsx so raw HTML responses without JavaScript expose
+ * the full policy. React's createRoot() replaces #root cleanly once JS mounts.
+ */
+export function loadPrivacyFallbackHtml() {
+  if (privacyFallback !== undefined) return privacyFallback;
+  const source = readFileSync(privacyPageUrl, 'utf8');
+  const styleMatch = source.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+  const bodyMatch = source.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  const style = styleMatch ? `<style>${styleMatch[1].trim()}</style>` : '';
+  const body = bodyMatch ? bodyMatch[1].trim() : '';
+  privacyFallback = `${style}${body}`;
+  return privacyFallback;
+}
+
+const emptyRootRe = /<div\s+id="root">\s*<\/div>/i;
+
+function injectPrivacyFallback(html) {
+  const fallback = loadPrivacyFallbackHtml();
+  if (!fallback || !emptyRootRe.test(html)) return html;
+  return html.replace(emptyRootRe, () => `<div id="root">${fallback}</div>`);
 }
 
 export function seoForPath(pathname) {
@@ -25,7 +51,8 @@ export function renderSpaDocument(html, pathname) {
   const seo = seoForPath(pathname);
   if (seo.mode === 'preserve') return clean;
   if (seo.mode === 'private') return applyPrivateShell(html);
-  return applySpaSeo(html, seo);
+  const rendered = applySpaSeo(html, seo);
+  return normalizePath(pathname) === '/privacy' ? injectPrivacyFallback(rendered) : rendered;
 }
 
 export function spaDocumentHeaders(pathname) {

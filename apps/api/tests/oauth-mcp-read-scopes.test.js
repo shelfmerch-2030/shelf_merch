@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { clearTestDb, connectTestDb, disconnectTestDb } from './setup.js';
 import { createApp } from '../src/app.js';
@@ -16,6 +16,8 @@ import { OauthGrantBinding } from '../src/modules/oauth/oauthGrantBinding.model.
 import { OFFLINE_ACCESS_SCOPE, RESOURCE_SCOPES } from '../src/modules/oauth/oauthScopes.js';
 import { CATALOG_PRODUCT_CARD_URI } from '../src/modules/mcp/catalogProductCard.js';
 import { KIT_CATALOG_CARD_URI } from '../src/modules/mcp/kitCatalogCard.js';
+import { STORE_CREATE_URI } from '../src/modules/mcp/storeCreateApp.js';
+import { mcpDiscoveryLogger } from '../src/modules/mcp/mcpDiscoveryDiagnostics.js';
 
 const PROTOCOL = '2026-07-28';
 const READ_SCOPE = RESOURCE_SCOPES.join(' ');
@@ -39,6 +41,7 @@ function mcpCall(token, method, params = {}) {
     .set('MCP-Protocol-Version', PROTOCOL)
     .set('Mcp-Method', method);
   if (typeof params.name === 'string') req.set('Mcp-Name', params.name);
+  if (typeof params.uri === 'string') req.set('Mcp-Name', params.uri);
   if (token) req.set('Authorization', 'Bearer ' + token);
   return req.send({
     jsonrpc: '2.0',
@@ -132,6 +135,127 @@ beforeEach(async () => {
 });
 
 describe('initial MCP read scopes', () => {
+  it('reads every advertised static widget during discovery with the initial read-only grant', async () => {
+    const warn = vi.spyOn(mcpDiscoveryLogger, 'warn');
+    const tenant = await makeTenant({ slug: 'discovery-diagnostics' });
+    const issued = await issueOauth(tenant, await adminSession(tenant), INITIAL_SCOPE);
+    const initialized = await request(app).post('/mcp')
+      .set('Accept', 'application/json, text/event-stream')
+      .set('Content-Type', 'application/json')
+      .set('Authorization', 'Bearer ' + issued.accessToken)
+      .send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {
+        protocolVersion: '2025-03-26', capabilities: {},
+        clientInfo: { name: 'discovery-test', version: '1.0' },
+      } });
+    expect(initialized.status).toBe(200);
+    const listed = await mcpCall(issued.accessToken, 'tools/list');
+    expect(listed.status).toBe(200);
+    const resources = await mcpCall(issued.accessToken, 'resources/list');
+    expect(resources.status).toBe(200);
+    const advertised = rpcBody(resources).result.resources;
+    expect(advertised.length).toBeGreaterThan(10);
+    for (const resource of advertised) {
+      const read = await mcpCall(issued.accessToken, 'resources/read', { uri: resource.uri });
+      expect(read.status, resource.name).toBe(200);
+      expect(rpcBody(read).result.contents[0].text, resource.name).toContain('<');
+    }
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  }, 120_000);
+
+  it('keeps widget business tools write-scoped after static resource discovery', async () => {
+    const tenant = await makeTenant({ slug: 'discovery-write-gate' });
+    const issued = await issueOauth(tenant, await adminSession(tenant), INITIAL_SCOPE);
+    for (const [name, requiredScope] of [
+      ['shops_open_create_setup', 'shops:write'],
+      ['collections_open_swag_setup', 'shops:publish'],
+      ['campaigns_open_points_setup', 'campaigns:draft'],
+      ['wallets_open_setup', 'wallets:setup'],
+    ]) {
+      const rejected = await mcpCall(issued.accessToken, 'tools/call', {
+        name, arguments: {},
+      });
+      expect(rejected.status, name).toBe(403);
+      expect(rejected.headers['www-authenticate'], name).toContain(requiredScope);
+    }
+    const unknownResource = await mcpCall(issued.accessToken, 'resources/read', {
+      uri: 'ui://shelfmerch/nonexistent.html',
+    });
+    expect(rpcBody(unknownResource).error).toBeTruthy();
+  });
+
+  it('advertises consequential execute tools accurately and keeps their write scopes mandatory', async () => {
+    const tenant = await makeTenant({ slug: 'safety-annotations' });
+    const issued = await issueOauth(tenant, await adminSession(tenant), INITIAL_SCOPE);
+    const listed = await mcpCall(issued.accessToken, 'tools/list');
+    expect(listed.status).toBe(200);
+    const tools = new Map(rpcBody(listed).result.tools.map(tool => [tool.name, tool]));
+    for (const [name, requiredScope, openWorldHint, sideEffect] of [
+      ['budget_execute_allocation', 'wallets:allocate', false, /wallet allocation transactions/i],
+      ['entities_execute_setup', 'entities:write', true, /invitation emails/i],
+      ['entities_execute_assign_manager', 'entities:write', true, /invitation email/i],
+      ['campaigns_execute_launch', 'campaigns:send', true, /emails invitations/i],
+      ['campaigns_execute_merchandise_launch', 'campaigns:merchandise', true, /fulfillment orders/i],
+    ]) {
+      const tool = tools.get(name);
+      expect(tool, name).toBeTruthy();
+      expect(tool.annotations, name).toMatchObject({
+        readOnlyHint: false, destructiveHint: true, openWorldHint,
+      });
+      expect(tool.description, name).toMatch(sideEffect);
+      expect(tool.description, name).toMatch(/confirm/i);
+      const rejected = await mcpCall(issued.accessToken, 'tools/call', { name, arguments: {} });
+      expect(rejected.status, name).toBe(403);
+      expect(rejected.headers['www-authenticate'], name).toContain(requiredScope);
+    }
+    for (const name of ['budget_prepare_allocation', 'entities_prepare_setup',
+      'entities_prepare_assign_manager', 'campaigns_prepare_launch', 'campaigns_prepare_merchandise_launch',
+      'shops_prepare_catalog_update']) {
+      expect(tools.get(name)?.annotations.destructiveHint, name).toBe(false);
+    }
+  });
+
+  it('marks shops_execute_catalog_update as destructive, bounded, and shops:catalog write-scoped', async () => {
+    const tenant = await makeTenant({ slug: 'catalog-update-annotation' });
+    const issued = await issueOauth(tenant, await adminSession(tenant), INITIAL_SCOPE);
+    const listed = await mcpCall(issued.accessToken, 'tools/list');
+    expect(listed.status).toBe(200);
+    const tools = new Map(rpcBody(listed).result.tools.map(tool => [tool.name, tool]));
+    const executeTool = tools.get('shops_execute_catalog_update');
+    expect(executeTool).toBeTruthy();
+    expect(executeTool.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(executeTool.description).toMatch(/confirm/i);
+    expect(executeTool.description).toMatch(/replaces activeListingKeys/i);
+    expect(executeTool.description).toMatch(/hidden|unfeatured/i);
+    const rejected = await mcpCall(issued.accessToken, 'tools/call', {
+      name: 'shops_execute_catalog_update',
+      arguments: {},
+    });
+    expect(rejected.status).toBe(403);
+    expect(rejected.headers['www-authenticate']).toContain('shops:catalog');
+
+    const prepareTool = tools.get('shops_prepare_catalog_update');
+    expect(prepareTool).toBeTruthy();
+    expect(prepareTool.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      openWorldHint: false,
+    });
+  });
+
+  it('preserves existing widget access for a narrow write-only grant', async () => {
+    const tenant = await makeTenant({ slug: 'write-only-widget' });
+    const issued = await issueOauth(tenant, await adminSession(tenant), 'shops:write');
+    const read = await mcpCall(issued.accessToken, 'resources/read', { uri: STORE_CREATE_URI });
+    expect(read.status).toBe(200);
+    expect(rpcBody(read).result.contents[0].text).toContain('Create a company store');
+  });
+
   it('asks a new client for every read scope and offline_access, then shows only the read permissions', async () => {
     const challenged = await request(app)
       .post('/mcp')
