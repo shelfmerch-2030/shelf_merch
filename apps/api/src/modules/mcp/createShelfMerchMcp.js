@@ -1621,7 +1621,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           outputSchema,
           annotations: {
             readOnlyHint: false,
-            destructiveHint: false,
+            destructiveHint: name === 'shops_execute_catalog_update',
             idempotentHint: idempotent,
             openWorldHint: false,
           },
