@@ -1662,7 +1662,7 @@ export const shelfMerchMcpHandler = createMcpHandler(
           outputSchema,
           annotations: {
             readOnlyHint: false,
-            destructiveHint: false,
+            destructiveHint: name === 'budget_execute_allocation',
             idempotentHint: idempotent,
             openWorldHint: false,
           },
@@ -1934,9 +1934,9 @@ export const shelfMerchMcpHandler = createMcpHandler(
           outputSchema,
           annotations: {
             readOnlyHint: false,
-            destructiveHint: false,
+            destructiveHint: name === 'entities_execute_setup' || name === 'entities_execute_assign_manager',
             idempotentHint: idempotent,
-            openWorldHint: false,
+            openWorldHint: name === 'entities_execute_setup' || name === 'entities_execute_assign_manager',
           },
           scopeChallenge: requireScopes('entities:write'),
           _meta: {
@@ -1977,9 +1977,9 @@ export const shelfMerchMcpHandler = createMcpHandler(
           outputSchema,
           annotations: {
             readOnlyHint: false,
-            destructiveHint: false,
+            destructiveHint: name === 'campaigns_execute_launch',
             idempotentHint: idempotent,
-            openWorldHint: false,
+            openWorldHint: name === 'campaigns_execute_launch',
           },
           scopeChallenge: requireScopes('campaigns:send'),
           _meta: {
@@ -2215,9 +2215,9 @@ export const shelfMerchMcpHandler = createMcpHandler(
           outputSchema,
           annotations: {
             readOnlyHint: false,
-            destructiveHint: false,
+            destructiveHint: name === 'campaigns_execute_merchandise_launch',
             idempotentHint: idempotent,
-            openWorldHint: false,
+            openWorldHint: name === 'campaigns_execute_merchandise_launch',
           },
           scopeChallenge: requireScopes(scope),
           _meta: {
