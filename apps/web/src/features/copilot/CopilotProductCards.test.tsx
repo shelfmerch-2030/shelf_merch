@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CopilotArtifacts } from "./CopilotProductCards";
 import { CopilotMarkdown } from "./CopilotMarkdown";
 import type { CopilotWalletBalanceArtifact } from "./api";
+import { replyRepeatsWalletBalance } from "./walletBalancePresentation";
 import { fetchCatalogProduct } from "@/services/api-bridge";
 
 vi.mock("@/services/api-bridge", async importOriginal => ({
@@ -310,10 +311,32 @@ describe("Copilot product/kit cards", () => {
     expect(screen.queryByLabelText("Results")).not.toBeInTheDocument();
   });
 
+  it("does not duplicate an existing budget reply with a parenthetical available label", () => {
+    const artifact: CopilotWalletBalanceArtifact = {
+      ...walletSnapshot,
+      wallet: { id: "w1", name: "Microsoft Budget for Merchandise", balance: 320200, allocatedAmount: 60000, unallocatedAmount: 260200 },
+    };
+    const text = "**Microsoft Budget for Merchandise** (INR, active)\n"
+      + "- Total balance: ₹3,20,200\n"
+      + "- Allocated to departments: ₹60,000\n"
+      + "- **Available (unallocated): ₹2,60,200**\n"
+      + "- No funding request is pending.";
+    expect(replyRepeatsWalletBalance(
+      "Total balance: ₹3,20,200\nAllocated to departments: ₹60,000\nAvailable: ₹2,60,200", artifact,
+    ), "allocated label").toBe(true);
+    expect(replyRepeatsWalletBalance(
+      "Total balance: ₹3,20,200\nAllocated: ₹60,000\nAvailable (unallocated): ₹2,60,200", artifact,
+    ), "available label").toBe(true);
+    expect(replyRepeatsWalletBalance(text, artifact)).toBe(true);
+    render(<MemoryRouter><CopilotArtifacts artifacts={[artifact]} assistantReply={{ text }} /></MemoryRouter>);
+    expect(screen.queryByLabelText("Wallet balance")).not.toBeInTheDocument();
+  });
+
   it.each([
     ["one amount is missing", "Total balance: ₹20,000; available: ₹13,000."],
     ["amounts are swapped", "Total balance: ₹20,000; allocated: ₹13,000; available: ₹7,000."],
     ["an amount conflicts", `${walletSummary} Available: ₹12,000.`],
+    ["a parenthetical available amount conflicts", "Total balance: ₹20,000; allocated: ₹7,000; available (unallocated): ₹12,000."],
     ["the amounts are unlabelled", "₹20,000, ₹7,000 and ₹13,000."],
     ["the amounts are in example code", `\`\`\`text\n${walletSummary}\n\`\`\``],
   ])("shows the authoritative figures inline when %s", (_label, text) => {

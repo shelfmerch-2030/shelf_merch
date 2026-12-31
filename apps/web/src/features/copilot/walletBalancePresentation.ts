@@ -5,12 +5,12 @@ const LABEL_SEPARATOR = String.raw`\s*(?:[:=|–—-]\s*|\bis\s+|\bstands at\s+|
 const WALLET_FIELDS = [
   ["balance", String.raw`(?:total(?:\s+(?:wallet\s+)?balance)?|wallet balance|balance)`, String.raw`(?:in total|total|in (?:your|the) wallet)`],
   ["allocatedAmount", String.raw`(?:already\s+)?(?:outstanding allocation|(?:total\s+)?allocat(?:ed(?:\s+(?:amount|budget|balance))?|ion)(?:\s*\(outstanding\))?)(?:\s+to departments)?`, String.raw`(?:currently\s+)?allocated\b`],
-  ["unallocatedAmount", String.raw`(?:unallocated|available|remaining)(?:\s+(?:amount|budget|balance|funds))?(?:\s+(?:to allocate(?:\s+or\s+spend)?|for allocation|to spend))?`, String.raw`(?:unallocated|available|remaining|left)\b`],
+  ["unallocatedAmount", String.raw`(?:unallocated|available|remaining)(?:\s+\((?:unallocated|available)\))?(?:\s+(?:amount|budget|balance|funds))?(?:\s+(?:to allocate(?:\s+or\s+spend)?|for allocation|to spend))?`, String.raw`(?:unallocated|available|remaining|left)\b`],
 ] as const;
 
 const walletFieldPatterns = WALLET_FIELDS.map(([field, label, trailingLabel]) => ({
   field,
-  labeled: new RegExp(`^(?:(?:your|the) wallet (?:has|holds)(?: a)?\\s+|(?:(?:your|the|current)\\s+)*)${label}\\b${LABEL_SEPARATOR}${INR_AMOUNT}`, "i"),
+  labeled: new RegExp(`^(?:(?:your|the) wallet (?:has|holds)(?: a)?\\s+|(?:(?:your|the|current)\\s+)*)${label}(?![A-Za-z0-9_])${LABEL_SEPARATOR}${INR_AMOUNT}`, "i"),
   trailing: new RegExp(`^(?:(?:you have|your wallet (?:has|holds)|with|leaving)\\s+)?${INR_AMOUNT}\\s+${trailingLabel}(?!\\s*[:=|])`, "i"),
 }));
 
