@@ -15,7 +15,14 @@
   letter-spacing: .12em;
   line-height: 1.5;
 }
-.catalog-pdp-page .catalog-pdp-card { max-width: 1360px; margin: 0 auto; padding: 0 0 48px; }
+.catalog-pdp-page .catalog-pdp-card { max-width: none; width: 100%; margin: 0 auto; padding: 0 24px 56px; }
+.catalog-pdp-recs__inner { max-width: none; width: 100%; padding: 0 24px; }
+.catalog-pdp-recs__head { justify-content: center; position: relative; margin-bottom: 24px; }
+.catalog-pdp-recs__head h2 { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; text-transform: none; }
+.catalog-pdp-recs__nav { position: absolute; right: 0; }
+.catalog-pdp-recs__track { display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - 56px) / 5); gap: 14px; }
+.catalog-pdp-recs__track > * { border: 0 !important; background: transparent !important; box-shadow: none !important; padding: 0 !important; }
+.catalog-pdp-recs__track > * > :first-child { border-radius: 12px !important; overflow: hidden !important; aspect-ratio: 1 / 1 !important; padding: 0 !important; }
 .catalog-pdp-page .catalog-pdp-layout {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: start;

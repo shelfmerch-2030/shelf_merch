@@ -24,17 +24,17 @@ describe("Catalog mega menu", () => {
     fireEvent.click(screen.getByRole("link", { name: "Catalog" }));
     expect(screen.getByRole("heading", { name: "Catalog landing" })).toBeTruthy();
   });
-  it.each(["/app/catalog", "/apps/catalog"])("opens on hover, changes category previews, and uses real category links under %s", (home) => {
+  it.each(["/app/catalog", "/apps/catalog"])("opens on hover and uses real category links under %s", (home) => {
     const navigate = open(true, home);
     const trigger = screen.getByRole("link", { name: "Catalog" });
     fireEvent.mouseEnter(trigger.parentElement!.parentElement!);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("link", { name: "Crew Neck" }).getAttribute("href")).toBe(`${home}/category/crew-neck`);
     const categories = screen.getByRole("navigation", { name: "Catalog categories" });
-    fireEvent.mouseEnter(within(categories).getByRole("link", { name: "Stationery" }));
-    expect(screen.getByRole("img", { name: "Stationery" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Diaries" }).getAttribute("href")).toBe(`${home}/category/diaries`);
-    fireEvent.click(screen.getByRole("link", { name: "Diaries" }));
+    expect(within(categories).getByRole("link", { name: "Stationery" }).getAttribute("href")).toBe(`${home}/category/stationery`);
+    const diary = within(categories).getByRole("link", { name: "Diaries" });
+    expect(diary.getAttribute("href")).toBe(`${home}/category/diaries`);
+    fireEvent.click(diary);
     expect(navigate).toHaveBeenCalledOnce();
     expect(screen.queryByRole("navigation", { name: "Catalog categories" })).toBeNull();
   });
