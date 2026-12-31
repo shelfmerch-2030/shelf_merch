@@ -4,8 +4,8 @@ const INR_AMOUNT = String.raw`(?:₹|INR\b|Rs\b\.?)\s*([-+−]?(?:\d{1,3}(?:,\d{
 const LABEL_SEPARATOR = String.raw`\s*(?:[:=|–—-]\s*|\bis\s+|\bstands at\s+|\bof\s+)?`;
 const WALLET_FIELDS = [
   ["balance", String.raw`(?:total(?:\s+(?:wallet\s+)?balance)?|wallet balance|balance)`, String.raw`(?:in total|total|in (?:your|the) wallet)`],
-  ["allocatedAmount", String.raw`(?:outstanding allocation|(?:total\s+)?allocat(?:ed(?:\s+(?:amount|budget|balance))?|ion)(?:\s*\(outstanding\))?)(?:\s+to departments)?`, String.raw`(?:currently\s+)?allocated\b`],
-  ["unallocatedAmount", String.raw`(?:unallocated|available|remaining)(?:\s+(?:amount|budget|balance|funds))?(?:\s+(?:to allocate|for allocation|to spend))?`, String.raw`(?:unallocated|available|remaining|left)\b`],
+  ["allocatedAmount", String.raw`(?:already\s+)?(?:outstanding allocation|(?:total\s+)?allocat(?:ed(?:\s+(?:amount|budget|balance))?|ion)(?:\s*\(outstanding\))?)(?:\s+to departments)?`, String.raw`(?:currently\s+)?allocated\b`],
+  ["unallocatedAmount", String.raw`(?:unallocated|available|remaining)(?:\s+(?:amount|budget|balance|funds))?(?:\s+(?:to allocate(?:\s+or\s+spend)?|for allocation|to spend))?`, String.raw`(?:unallocated|available|remaining|left)\b`],
 ] as const;
 
 const walletFieldPatterns = WALLET_FIELDS.map(([field, label, trailingLabel]) => ({
