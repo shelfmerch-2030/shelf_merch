@@ -303,6 +303,7 @@ describe("Copilot product/kit cards", () => {
     walletSummary,
     "Your wallet has ₹20,000 in total, with ₹7,000 allocated and ₹13,000 remaining.",
     "Total balance: INR 20,000.00; allocated amount: Rs. 7,000; available balance: ₹13000.",
+    "**Primary wallet** (INR, active)\n- Available to allocate or spend: **₹13,000**\n- Total balance: ₹20,000\n- Already allocated to departments: ₹7,000",
   ])("omits the inline wallet summary when the reply repeats each figure: %s", (text) => {
     render(<MemoryRouter><CopilotArtifacts artifacts={[walletSnapshot]} assistantReply={{ text }} /></MemoryRouter>);
     expect(screen.queryByLabelText("Wallet balance")).not.toBeInTheDocument();
