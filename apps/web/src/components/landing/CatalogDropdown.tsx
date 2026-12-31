@@ -1,11 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import { useCatalogCategoryTree } from "@/features/catalog/model";
 import { FALLBACK_CATALOG_NODES, catalogCategorySlug, type CatalogCategoryNode } from "@/features/catalog/types";
-import { browseCatalogEntries, buildCatalogOverviewTiles } from "@/features/catalog/views/catalog-navigation";
+import { browseCatalogEntries } from "@/features/catalog/views/catalog-navigation";
 import "./catalog-dropdown.css";
-import apparelMenuModels from "../../../assets/catalog/apparel-menu-models.png";
 
 function normalize(nodes: readonly { name: string; slug: string; children?: readonly unknown[] }[]): CatalogCategoryNode[] {
   return nodes.map((node) => ({ ...node, children: normalize((node.children ?? []) as Parameters<typeof normalize>[0]) }));
@@ -19,9 +18,6 @@ export function CatalogDropdown({ onNavigate }: { onNavigate: () => void }) {
   const tree = useCatalogCategoryTree(open);
   const nodes = useMemo(() => tree.data?.length ? normalize(tree.data) : FALLBACK_CATALOG_NODES, [tree.data]);
   const categories = useMemo(() => browseCatalogEntries(nodes), [nodes]);
-  const images = useMemo(() => buildCatalogOverviewTiles(nodes, []), [nodes]);
-  const [activeName, setActiveName] = useState("Apparel");
-  const active = categories.find((category) => category.name === activeName) ?? categories[0];
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLAnchorElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -65,31 +61,26 @@ export function CatalogDropdown({ onNavigate }: { onNavigate: () => void }) {
         <button className="catalog-dropdown__toggle" type="button" aria-label="Toggle catalog categories" aria-expanded={open} aria-controls={panelId}
           onClick={() => setOpen((value) => !value)}><ChevronDown size={16} aria-hidden="true" /></button>
       </div>
-      {open && active ? (
-        <div className="catalog-dropdown__panel" id={panelId} onMouseEnter={cancelClose}>
-          <nav className="catalog-dropdown__categories" aria-label="Catalog categories">
-            {categories.map((category) => <Link key={category.name} to={categoryPath(category.name)}
-              className={active.name === category.name ? "is-selected" : ""}
-              onMouseEnter={() => setActiveName(category.name)} onFocus={() => setActiveName(category.name)}
-              onKeyDown={(event) => { if (event.key === "ArrowRight") { event.preventDefault(); root.current?.querySelector<HTMLAnchorElement>(".catalog-dropdown__types a")?.focus(); } }}
-              onClick={navigate}>{category.name}<ChevronRight size={14} aria-hidden="true" /></Link>)}
-            <Link className="catalog-dropdown__view-all" to={`${home}/browse`} onClick={navigate}>View all categories<ArrowUpRight size={14} aria-hidden="true" /></Link>
+      {open ? (
+        <div className="catalog-dropdown__panel catalog-dropdown__panel--columns" id={panelId} onMouseEnter={cancelClose}>
+          <nav className="catalog-dropdown__columns" aria-label="Catalog categories">
+            {categories.map((category) => (
+              <div key={category.name} className="catalog-dropdown__col">
+                <Link className="catalog-dropdown__col-title" to={categoryPath(category.name)} onClick={navigate}>
+                  {category.name}
+                </Link>
+                <div className="catalog-dropdown__col-links">
+                  {(category.children ?? [])
+                    .filter((child) => child.name !== "Others")
+                    .map((child) => (
+                      <Link key={child.name} to={categoryPath(child.name)} onClick={navigate}>
+                        {child.name}
+                      </Link>
+                    ))}
+                </div>
+              </div>
+            ))}
           </nav>
-          <div className="catalog-dropdown__details">
-            <nav className="catalog-dropdown__types" aria-label={`${active.name} product types`}
-              style={{ gridTemplateRows: `repeat(${Math.max(1, Math.ceil((active.children?.length ?? 0) * .65))}, min-content)` }}>
-              {(active.children ?? []).filter((child) => child.name !== "Others").map((child) => <div key={child.name}>
-                <Link to={categoryPath(child.name)} onClick={navigate}>{child.name}</Link>
-                {child.children?.filter((leaf) => leaf.name !== "Others").map((leaf) => <Link className="catalog-dropdown__leaf" key={leaf.name} to={categoryPath(leaf.name)} onClick={navigate}>{leaf.name}</Link>)}
-              </div>)}
-              {!active.children?.length ? <Link to={categoryPath(active.name)} onClick={navigate}>Shop {active.name}<ArrowUpRight size={15} aria-hidden="true" /></Link> : null}
-            </nav>
-            <div className="catalog-dropdown__details-head"><Link to={categoryPath(active.name)} onClick={navigate}>Quick links {active.name}</Link></div>
-          </div>
-          <Link className="catalog-dropdown__preview" to={categoryPath(active.name)} onClick={navigate}>
-            <img src={active.name === "Apparel" ? apparelMenuModels : images.find((tile) => tile.name === active.name)?.image} alt={active.name} />
-            <span>Discover {active.name}<ArrowUpRight size={16} aria-hidden="true" /></span>
-          </Link>
         </div>
       ) : null}
     </div>

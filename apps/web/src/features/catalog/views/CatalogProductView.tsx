@@ -108,7 +108,7 @@ function ProductRecommendations({
     <section className="catalog-pdp-recs" aria-labelledby="catalog-pdp-recs-title">
       <div className="catalog-pdp-recs__inner">
         <div className="catalog-pdp-recs__head">
-          <h2 id="catalog-pdp-recs-title">SIMILAR ITEMS</h2>
+          <h2 id="catalog-pdp-recs-title">You May Also Like</h2>
           <div className="catalog-pdp-recs__nav">
             <button type="button" aria-label="Scroll left" onClick={() => scroll("left")}>
               <ChevronLeft size={18} />
