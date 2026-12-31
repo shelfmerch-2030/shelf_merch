@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, Link } from "react-router";
-import { ArrowRight, ArrowUpRight, Globe2, Package, Palette, Shirt } from "lucide-react";
+import { ArrowRight, ArrowUpRight, CirclePlay, Globe2, Package, Tag } from "lucide-react";
 import { ALL_PRODUCTS } from "../types";
 import type { CatalogVm } from "../controllers/useCatalogController";
 import { ProductCard } from "./ProductCard";
@@ -11,7 +11,7 @@ import { catalogHomePath } from "../catalogPaths";
 import { buildCatalogOverviewTiles } from "./catalog-navigation";
 import { TRUST_LOGOS } from "../../../components/landing/TrustBar";
 import "./catalog-view.css";
-import catalogHeroImg from "../../../../assets/catalog-hero-background.png";
+import "./catalog-hero-showcase.css";
 import apparelImg from "../../../../assets/catalog/apparel-shelfmerch.png";
 import overviewCorporateGiftsImg from "../../../../assets/catalog-overview/corporate-gifts.png";
 import premiumUnbrandedMerchBannerImg from "../../../../assets/catalog-overview/premium-unbranded-merch-banner.png";
@@ -710,27 +710,25 @@ export function CatalogView(vm: CatalogVm) {
     <div className={isPublic ? "sm-cat sm-cat--landing sm-cat--public" : "sm-cat sm-cat--landing"}>
 
       <section className="sm-cat-hero-banner" aria-label="Catalog hero">
-        <img className="sm-cat-hero-banner__image" src={catalogHeroImg} alt="A person holding a Make It Yours T-shirt" />
+        <img className="sm-cat-hero-banner__image" src="/images/catalog/corporate-gifting-showcase.png" alt="Branded corporate gifts including a backpack, bottle, mug, notebook and gift box" fetchPriority="high" />
         <div className="sm-cat-hero-banner__content">
-          <p className="sm-cat-hero-banner__eyebrow">Branded merch that builds connections</p>
-          <h1>Corporate Gifting &amp;{" "}<em className="sm-catalog-heading-accent">Branded Merch</em></h1>
+          <p className="sm-cat-hero-banner__eyebrow">MERCH. GIFTING. CONNECTIONS.</p>
+          <h1><span>Explore our</span><span>corporate gifting</span><em className="sm-catalog-heading-accent">catalog.</em></h1>
           <p className="sm-cat-hero-banner__description">
-            Curated gifts, company swag, and welcome kits for teams, clients, and events. Premium quality.
-            Global fulfillment. Made to elevate your brand.
+            Curated gifts, company swag, and welcome kits for teams, clients, and events. Discover premium, brandable products all in one place.
           </p>
           <div className="sm-cat-hero-banner__actions">
             <button type="button" className="sm-cat-hero-banner__button sm-cat-hero-banner__button--primary" onClick={() => navigate(`${catalogHomePath(pathname)}/browse`)}>
-              View catalog <ArrowRight aria-hidden="true" />
+              Browse Catalog <ArrowRight aria-hidden="true" />
             </button>
-            <button type="button" className="sm-cat-hero-banner__button sm-cat-hero-banner__button--secondary" onClick={() => navigate("/request-demo")}>
-              Book a demo <ArrowRight aria-hidden="true" />
+            <button type="button" className="sm-cat-hero-banner__button sm-cat-hero-banner__button--secondary" onClick={() => navigate("/platform")}>
+              <CirclePlay aria-hidden="true" /> How It Works
             </button>
           </div>
           <div className="sm-cat-hero-banner__features" aria-label="Catalog benefits">
-            <div><Shirt aria-hidden="true" /><span>Premium<br />Quality</span></div>
-            <div><Palette aria-hidden="true" /><span>Custom<br />Branding</span></div>
-            <div><Globe2 aria-hidden="true" /><span>Global<br />Fulfillment</span></div>
-            <div><Package aria-hidden="true" /><span>Bulk<br />Orders</span></div>
+            <div><Package aria-hidden="true" /><span>Curated Selection</span></div>
+            <div><Tag aria-hidden="true" /><span>Brandable Products</span></div>
+            <div><Globe2 aria-hidden="true" /><span>Global Fulfillment</span></div>
           </div>
         </div>
       </section>
