@@ -61,7 +61,7 @@ export function ResourceDropdown({ onNavigate }: { onNavigate?: () => void }) {
         <div className="resources-menu-feature">
           <p>Made for every team</p>
           <h2>Branded gifts.<br />Stronger connections.</h2>
-          <Link to={`${catalogHome}/browse`} onClick={navigate}>Explore the catalog<ArrowUpRight size={13} aria-hidden="true" /></Link>
+          <Link to={catalogHome} onClick={navigate}>Explore the catalog<ArrowUpRight size={13} aria-hidden="true" /></Link>
           <img src={kitsImage} alt="A collection of Shelfmerch branded gifts and accessories" />
         </div>
       </div> : null}

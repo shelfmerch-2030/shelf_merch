@@ -105,11 +105,7 @@
     color: #4b5563;
     letter-spacing: 0;
   }
-  .shelf-landing .catalog-dropdown__panel.catalog-dropdown__panel--columns {
-    grid-template-columns: 24% 44% 32%; gap: 0; padding: 0;
-    height: min(420px, calc(100dvh - 90px)); max-height: none;
-    overflow: hidden; background: #f8f8f8;
-  }
+
   .shelf-landing .catalog-dropdown__categories {
     min-height: 0; gap: 0; padding: 60px 32px 40px max(32px, 5vw);
     border: 0; background: #fff; overflow-y: auto; scrollbar-width: none;

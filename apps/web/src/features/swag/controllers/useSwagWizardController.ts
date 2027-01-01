@@ -71,7 +71,7 @@ export function useSwagWizardController(): SwagWizardVm {
   const initializedArtworkProducts = useRef(new Set<string>());
 
   const workspaceCatalog: UiProduct[] = workspace?.catalogProducts ?? [];
-  const { data: refreshedCatalog, isLoading: isRefreshingCatalog } = useQuery({
+  const { data: refreshedCatalog, isPlaceholderData, isLoading: isRefreshingCatalog } = useQuery({
     queryKey: ["catalog", "all"],
     queryFn: () => refreshCatalogProducts(),
     staleTime: 30_000,
@@ -80,6 +80,15 @@ export function useSwagWizardController(): SwagWizardVm {
       : undefined,
   });
   const catalog: UiProduct[] = refreshedCatalog?.items ?? workspaceCatalog;
+  const requestedId = searchParams.get("product");
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (isPlaceholderData || !requestedId || editCollectionId || seeded.current || !refreshedCatalog || draft.picked.length) return;
+    const index = catalog.findIndex(item => item.id === requestedId);
+    if (index < 0) return;
+    seeded.current = true;
+    dispatch({ type: "hydrate", draft: { ...INITIAL_SWAG_DRAFT, picked: [index] } });
+  }, [isPlaceholderData, requestedId, editCollectionId, catalog, refreshedCatalog, draft.picked.length]);
   const shops = workspace?.shops ?? [];
   const editCollection = editCollectionId
     ? workspace?.collections.find((c) => c.id === editCollectionId)

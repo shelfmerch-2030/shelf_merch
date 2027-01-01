@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { Link, useLocation } from "react-router";
+import { useLocation } from "react-router";
 import type { CatalogVm } from "../controllers/useCatalogController";
 import { catalogHomePath } from "../catalogPaths";
 import {
@@ -8,15 +7,12 @@ import {
   CUSTOMISED_KITS_SUBCATEGORY,
   KITS_CATEGORY,
   PREDESIGNED_KITS_SUBCATEGORY,
-  catalogCategorySlug,
   catalogCollectionName,
   productMatchesLevel,
   productMatchesSubcategory,
   type CatalogCategoryChild,
 } from "../types";
-import { ProductCard } from "./ProductCard";
 import { CatalogProductListing } from "./CatalogProductListing";
-import { CatalogKitsGrid } from "./CatalogKitsGrid";
 import { useCatalogKitsController } from "../controllers/useCatalogKitsController";
 import "./catalog-view.css";
 import "./catalog-editorial.css";
@@ -36,33 +32,6 @@ import kitchenEditorialHero from "../../../../assets/catalog/kitchen-editorial/h
 import appliancesEditorialHero from "../../../../assets/catalog/home-appliances-editorial/hero.png";
 import electronicsEditorialHero from "../../../../assets/catalog/electronics-editorial/hero.png";
 
-const CATEGORY_COPY: Record<string, string> = {
-  "Electronics & Gadgets":
-    "Useful tech for connected teams and everyday life. Discover smart charging, sound and workspace essentials that make your brand part of the daily routine.",
-  "Home Appliances":
-    "Practical home appliances for easier everyday living. Discover useful essentials that bring comfort, care and a little more ease to the routines people love.",
-  Kitchenware:
-    "Thoughtful kitchenware for the everyday moments that matter. From the first coffee to a shared meal, find useful favourites for homes, teams and meaningful gifts.",
-  "Travel Accessories":
-    "Thoughtful travel accessories for teams on the move. Bring a little comfort to every commute, business trip and new destination.",
-  Stationery:
-    "Branded stationery for bright ideas and everyday work. From beautiful notebooks to thoughtful desk essentials, make every detail feel like your brand.",
-  Apparel:
-    "Custom branded apparel built for teams at scale. From everyday essentials to premium statement pieces, our apparel collection helps you turn clothing into culture.",
-  Accessories:
-    "Smart branded add-ons, including key chains, that are easy to gift, carry, and use across every audience.",
-  Bags:
-    "Branded bags designed for impact and logistics simplicity. From trade show totes to executive backpacks, every carry is built for real-world use.",
-  Drinkware:
-    "Reusable bottles, tumblers, and mugs built for everyday rituals, repeat impressions, and branded moments that travel with your team.",
-  Technology:
-    "Useful tech accessories that make branded gifting feel modern, practical, and ready for hybrid workdays, launches, and events.",
-  "Office Supplies":
-    "Desk essentials, stationery, and workday tools made for onboarding, meetings, campaigns, and every polished brand touchpoint.",
-  Kits:
-    "Ready-made gift bundles and custom kits built from our catalog. Choose a pre-designed template or send a kit you've already created for your team.",
-};
-
 const CATEGORY_IMAGES: Record<string, string> = {
   Apparel: apparelImg,
   Accessories: accessoriesImg,
@@ -73,19 +42,6 @@ const CATEGORY_IMAGES: Record<string, string> = {
   Kits: kitsImg,
 };
 
-function CategoryPageSkeleton() {
-  return (
-    <div className="sm-cat-grid" aria-busy="true" aria-label="Loading category products">
-      {Array.from({ length: 8 }).map((_, i) => (
-        <div key={i} className="sm-skeleton-card">
-          <div className="sm-skeleton-img" />
-          <div className="sm-skeleton-line" />
-          <div className="sm-skeleton-line short" />
-        </div>
-      ))}
-    </div>
-  );
-}
 
 /**
  * Sidebar shows Sub-Categories (leaves) when:
@@ -132,7 +88,6 @@ function resolveBrowseLevels(
 
 export function CatalogCategoryView(vm: CatalogVm) {
   const { pathname, search } = useLocation();
-  const isPublicApps = pathname.startsWith("/apps/catalog");
   const catalogHome = catalogHomePath(pathname);
   const parentName = vm.parent;
   const isKitsCategory = parentName === KITS_CATEGORY;
@@ -143,32 +98,13 @@ export function CatalogCategoryView(vm: CatalogVm) {
     [parentCategories, parentName, vm.category],
   );
 
-  /** Hero cycles Categories (depth 1), never Parent roots. */
-  const categorySlides = useMemo(() => {
-    if (parentCategories.length > 0) {
-      return parentCategories.map((node) => node.name);
-    }
-    // Parent with no Category children (flat / Kits-style) — fall back to the parent itself.
-    return parentName && parentName !== ALL_PRODUCTS ? [parentName] : [];
-  }, [parentCategories, parentName]);
-
   const displayName =
     levels.focusCategory ??
     vm.category ??
     parentName;
   const collectionName = catalogCollectionName(displayName);
 
-  const currentIndex = Math.max(0, categorySlides.indexOf(displayName));
-  const prevCategory =
-    categorySlides[(currentIndex - 1 + categorySlides.length) % categorySlides.length] ?? displayName;
-  const nextCategory =
-    categorySlides[(currentIndex + 1) % categorySlides.length] ?? displayName;
   const heroImage = CATEGORY_IMAGES[displayName] ?? CATEGORY_IMAGES[parentName] ?? apparelImg;
-  const heroCopy =
-    CATEGORY_COPY[displayName] ??
-    CATEGORY_COPY[collectionName] ??
-    CATEGORY_COPY[parentName] ??
-    "Browse curated products in this category and open any item to see full details.";
 
   /**
    * URL may land on a Category (Drinkware / Stationery) or Sub-Category (Mugs / T-Shirts).
@@ -312,25 +248,7 @@ export function CatalogCategoryView(vm: CatalogVm) {
     selectedSubcategory,
   ]);
 
-  const hasKitProducts = filteredItems.length > 0;
-  const kitsStillLoading = kitsVm.isLoading && kitsVm.allKits.length === 0;
-  const showCombinedKitsEmpty =
-    isKitsCategory &&
-    !kitsStillLoading &&
-    !vm.isSkeleton &&
-    kitsVm.kits.length === 0 &&
-    !hasKitProducts &&
-    !kitsVm.errorMessage &&
-    !vm.errorMessage;
-
   const tagsLabel = showingLeaves ? "Sub-categories" : "Categories";
-  const crumbCategory = levels.focusCategory
-    ?? (drilledCategoryNode ? drilledCategoryNode.name : selectedCategory);
-  const crumbSubcategory = levels.focusCategory
-    ? selectedCategory
-    : levels.collapsed
-      ? null
-      : selectedSubcategory;
   const filterLabel =
     (levels.collapsed ? selectedCategory : selectedSubcategory) ||
     levels.focusCategory ||
@@ -344,15 +262,6 @@ export function CatalogCategoryView(vm: CatalogVm) {
       : selectedSubcategory
     : selectedCategory;
 
-  const treeTypes = useMemo(
-    () => levels.categories.map((node) => node.name).filter((name) => name && name !== "Others"),
-    [levels.categories],
-  );
-  const typeNames = useMemo(
-    () => Array.from(new Set([...treeTypes, ...sidebarCategories])).filter((name) =>
-      name !== leafScopeName && name !== catalogCollectionName(leafScopeName)),
-    [sidebarCategories, treeTypes, leafScopeName],
-  );
   const viewingType = Boolean(activeTag);
   const showHero = parentName !== ALL_PRODUCTS && !vm.subcategory && (!viewingType || activeTag === displayName);
   const collectionLanding = showHero;
@@ -365,7 +274,6 @@ export function CatalogCategoryView(vm: CatalogVm) {
   const isDrinkwareOverview = collectionName === "Drinkware" && collectionLanding;
   const isBagsOverview = collectionName === "Bags" && collectionLanding;
   const isEditorialOverview = isApparelOverview || isStationeryOverview || isDrinkwareOverview || isBagsOverview || isTravelOverview || isKitchenOverview || isAppliancesOverview || isElectronicsOverview;
-  const hasEditorialHero = isEditorialOverview || isKitsCategory;
   const editorialHero = isElectronicsOverview ? electronicsEditorialHero : isAppliancesOverview ? appliancesEditorialHero : isKitchenOverview ? kitchenEditorialHero : isTravelOverview ? travelEditorialHero : isBagsOverview ? bagsEditorialHero : isDrinkwareOverview ? drinkwareHero : isStationeryOverview ? stationeryHero : apparelEditorialHero;
 
   function selectTag(next: string | null) {
@@ -413,159 +321,19 @@ export function CatalogCategoryView(vm: CatalogVm) {
       </nav>
     ) : null;
 
-  const categoryNavigation = (
-    <nav className="sm-catalog-shop__categories" aria-label="Product types">
-      <p>{isEditorialOverview ? `Shop ${displayName.toLowerCase()}` : "Product types"}</p>
-      <Link to={`${catalogHome}/category/${catalogCategorySlug(leafScopeName)}?view=products`}>{leafScopeName === ALL_PRODUCTS ? ALL_PRODUCTS : `All ${leafScopeName}`}</Link>
-      {typeNames.map((name) => (
-        <Link key={name} to={`${catalogHome}/category/${catalogCategorySlug(name)}`} aria-current={activeTag === name ? "page" : undefined}>{name}{isEditorialOverview ? <ChevronRight size={14} aria-hidden="true" /> : null}</Link>
-      ))}
-      <Link to={`${catalogHome}/browse`}>All categories</Link>
-    </nav>
-  );
-
+  const name = filterLabel ?? displayName;
+  const title = /^(crew|round)[ -]neck$/i.test(name) ? "Round Neck" : name;
   return (
-    <div className={`sm-cat-page sm-cat-page--public${!showHero ? " sm-cat-page--listing" : ""}${hasEditorialHero ? " sm-editorial-page" : ""}${isStationeryOverview ? " sm-stationery-page" : ""}${isDrinkwareOverview ? " sm-drinkware-page" : ""}${isTravelOverview ? " sm-travel-page" : ""}${isAppliancesOverview ? " sm-home-appliances-page" : ""}${isElectronicsOverview ? " sm-tech-page" : ""}`}>
-      <div className="sm-cat-page__container">
-        <div className="sm-cat-page__topbar">
-          <nav className="sm-cat-page__crumbs" aria-label="Breadcrumb">
-            {hasEditorialHero ? <><Link to="/">Home</Link><span aria-hidden="true">/</span></> : null}
-            <Link to={`${catalogHome}/browse`}>Catalog</Link>
-            <ChevronRight size={14} aria-hidden="true" />
-            {viewingType || (crumbCategory && crumbCategory !== parentName) ? (
-              <Link to={`${catalogHome}/category/${catalogCategorySlug(parentName)}`}>{parentName}</Link>
-            ) : (
-              <span>{parentName}</span>
-            )}
-            {crumbCategory && crumbCategory !== parentName ? (
-              <>
-                <ChevronRight size={14} aria-hidden="true" />
-                {crumbSubcategory ? (
-                  <Link to={`${catalogHome}/category/${catalogCategorySlug(crumbCategory)}`}>
-                    {crumbCategory}
-                  </Link>
-                ) : (
-                  <span>{crumbCategory}</span>
-                )}
-              </>
-            ) : null}
-            {crumbSubcategory ? (
-              <>
-                <ChevronRight size={14} aria-hidden="true" />
-                <span>{crumbSubcategory}</span>
-              </>
-            ) : null}
-          </nav>
-          {!isPublicApps && !hasEditorialHero ? (
-            <div className="sm-cat-page__topbar-actions">
-              <Link to="/app/swag/new" className="btn btn-ghost sm-cat-page__topbar-btn">
-                Design Swag
-              </Link>
-              <Link to="/app/kits/new" className="btn btn-dark sm-cat-page__topbar-btn">
-                Create kit
-              </Link>
-            </div>
-          ) : null}
-        </div>
-
-        {showHero ? (
-          <header className="sm-cat-page__hero">
-            <div className="sm-cat-page__hero-copy">
-              <p className="sm-cat-page__eyebrow">The best in</p>
-              <h1 className="sm-cat-page__title">{displayName}</h1>
-              <p className="sm-cat-page__copy">{heroCopy}</p>
-              <div className="sm-cat-page__hero-nav">
-                <Link
-                  className="btn btn-dark"
-                  to={`${pathname}?view=products#category-products`}
-                  onClick={() => document.getElementById("category-products")?.scrollIntoView?.({ block: "start" })}
-                >View all {displayName}</Link>
-                {categorySlides.length > 1 && !hasEditorialHero ? (
-                  <>
-                    <button
-                      type="button"
-                      className="sm-cat-page__hero-arrow"
-                      aria-label={`Previous category, ${prevCategory}`}
-                      onClick={() => vm.onCategory(prevCategory)}
-                    >
-                      <ChevronLeft size={18} strokeWidth={2} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className="sm-cat-page__hero-arrow"
-                      aria-label={`Next category, ${nextCategory}`}
-                      onClick={() => vm.onCategory(nextCategory)}
-                    >
-                      <ChevronRight size={18} strokeWidth={2} aria-hidden="true" />
-                    </button>
-                  </>
-                ) : null}
-              </div>
-            </div>
-            <div className="sm-cat-page__hero-visual">
-              <img src={isEditorialOverview ? editorialHero : heroImage} alt="" fetchPriority={hasEditorialHero ? "high" : "auto"} />
-            </div>
-          </header>
-        ) : null}
-
-        <div className="sm-cat-page__body" id="category-products">
-          {!isKitsCategory ? (
-            <CatalogProductListing
-              key={pathname + search}
-              products={filteredItems}
-              title={filterLabel ?? displayName}
-              headingLevel={showHero ? 2 : 1}
-              home={catalogHome}
-              navigation={categoryNavigation}
-              loading={vm.isSkeleton}
-              error={vm.errorMessage}
-            />
-          ) : (
-            <div className="sm-cat-page__main">
-              {tagFilters}
-              <CatalogKitsGrid
-                {...kitsVm}
-                suppressEmptyState={hasKitProducts || vm.isSkeleton || showCombinedKitsEmpty}
-              />
-              {vm.isSkeleton ? (
-                <CategoryPageSkeleton />
-              ) : vm.errorMessage ? (
-                <div className="card sm-cat-error">{vm.errorMessage}</div>
-              ) : hasKitProducts ? (
-                <section className="sm-cat-page__results">
-                  <div className="sm-cat-page__results-head">
-                    <p className="sm-cat-page__results-count">
-                      Showing {filteredItems.length}{" "}
-                      {filteredItems.length === 1 ? "product" : "products"}
-                      {filterLabel ? ` in ${filterLabel}` : ""}
-                    </p>
-                    <Link to={`${catalogHome}/browse`} className="sm-cat-page__back">
-                      Back to all categories
-                    </Link>
-                  </div>
-
-                  <div className="sm-cat-grid">
-                    {filteredItems.map((p, index) => (
-                      <ProductCard
-                        key={p.id ?? `${p.nm}-${index}`}
-                        product={p}
-                        to={p.id ? `${catalogHome}/${p.id}` : undefined}
-                        state={{ fromCatalog: pathname }}
-                      />
-                    ))}
-                  </div>
-                </section>
-              ) : null}
-              {showCombinedKitsEmpty ? (
-                <div className="card empty sm-cat-empty">
-                  <h3>No kits in this category</h3>
-                  <p className="muted">Try another category or check back later for new kits.</p>
-                </div>
-              ) : null}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+    <CatalogProductListing
+      key={pathname + search}
+      products={filteredItems}
+      title={title}
+      home={catalogHome}
+      kitFilters={isKitsCategory ? tagFilters : null}
+      kits={isKitsCategory ? kitsVm : undefined}
+      loading={vm.isSkeleton}
+      error={vm.errorMessage}
+      banner={showHero ? (isEditorialOverview ? editorialHero : heroImage) : undefined}
+    />
   );
 }

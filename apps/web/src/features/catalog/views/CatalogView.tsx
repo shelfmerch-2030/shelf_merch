@@ -1,6 +1,10 @@
+import { CatalogReviews } from "./CatalogReviews";
+import { CardGallery } from "./CardGallery";
+import { CatalogKitStrip } from "./CatalogKitStrip";
+import { BestCollections } from "./BestCollections";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, Link } from "react-router";
-import { ArrowRight, ArrowUpRight, CirclePlay, Globe2, Package, Tag } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Globe2, Package, Tag } from "lucide-react";
 import { ALL_PRODUCTS } from "../types";
 import type { CatalogVm } from "../controllers/useCatalogController";
 import { ProductCard } from "./ProductCard";
@@ -222,12 +226,14 @@ function ImpactPointIcon({ tone }: { tone: (typeof IMPACT_POINTS)[number]["tone"
 
 function ReferenceCatalogContent({
   categories,
+  nodes,
   onSelect,
   onSelectProduct,
   onViewAllCategories,
   catalog,
 }: {
   categories: readonly CategoryTile[];
+  nodes: CatalogVm["categoryNodes"];
   onSelect: (category?: string) => void;
   onSelectProduct: (productId: string) => void;
   onViewAllCategories: () => void;
@@ -236,32 +242,7 @@ function ReferenceCatalogContent({
   const [glanceTab, setGlanceTab] = useState<"bags" | "stationery" | "travel">("travel");
   return (
     <div className="sm-ref-catalog">
-      <section className="sm-cat-section sm-best-collections" aria-labelledby="sm-cat-style-title">
-        <div className="sm-best-collections__inner">
-          <h2 id="sm-cat-style-title" className="sm-best-collections__title">
-            Best Collections
-          </h2>
-          <div className="sm-best-collections__grid" role="list">
-            {categories
-              .filter((item) => !["Coffee", "Snacks", "Chocolates"].includes(item.label))
-              .slice(0, 10)
-              .map((item) => (
-                <button
-                  key={item.label}
-                  type="button"
-                  role="listitem"
-                  className="sm-best-collections__item"
-                  onClick={() => onSelect(item.category ?? ALL_PRODUCTS)}
-                >
-                  <span className="sm-best-collections__thumb">
-                    <img src={item.image} alt={item.label} loading="lazy" />
-                  </span>
-                  <span className="sm-best-collections__label">{item.label}</span>
-                </button>
-              ))}
-          </div>
-        </div>
-      </section>
+      <BestCollections nodes={nodes} products={catalog.stylePreviewProducts} onSelect={onSelect} />
 
 
       <section className="sm-cat-section sm-sale-carousel" aria-labelledby="sm-sale-carousel-title">
@@ -294,8 +275,7 @@ function ReferenceCatalogContent({
                       productId: product.id,
                       brand: product.brand || "Shelf Merch",
                       name: product.nm,
-                      image: product.photoUrl || product.imageUrls?.[0] || product.imgUrl,
-                      hoverImage: product.imageUrls?.[1] || null,
+                      gallery: product,
                       price: product.price || (typeof product.basePriceInr === "number" ? `₹ ${product.basePriceInr.toFixed(2)}` : null),
                       category: product.category ?? "Apparel",
                     }))
@@ -307,8 +287,7 @@ function ReferenceCatalogContent({
                         productId: undefined,
                         brand: "Shelf Merch",
                         name: item.label,
-                        image: item.image,
-                        hoverImage: null,
+                        gallery: { photoUrl: item.image },
                         price: null,
                         category: item.category ?? ALL_PRODUCTS,
                       }));
@@ -321,12 +300,7 @@ function ReferenceCatalogContent({
                     onClick={() => (item.productId ? onSelectProduct(item.productId) : onSelect(item.category))}
                   >
                     <div className="sm-sale-carousel__media">
-                      {item.image ? (
-                        <img className="sm-sale-carousel__img-main" src={item.image} alt={item.name} loading="lazy" />
-                      ) : null}
-                      {item.hoverImage ? (
-                        <img className="sm-sale-carousel__img-hover" src={item.hoverImage} alt="" aria-hidden="true" loading="lazy" />
-                      ) : null}
+                      <CardGallery item={item.gallery} />
                       <span className="sm-sale-carousel__cart" aria-hidden="true">
                         <Package size={16} />
                       </span>
@@ -371,7 +345,7 @@ function ReferenceCatalogContent({
               className="sm-special-promos__card sm-special-promos__card--hero"
               onClick={() => onSelect("Apparel")}
             >
-              <img src="/images/catalog/promo-apparel-tees.jpg" alt="Custom branded corporate t-shirts" loading="lazy" />
+              <img src="/images/catalog/promo-apparel-warm.jpg" alt="Custom branded corporate t-shirts" loading="lazy" />
               <span className="sm-special-promos__tag">APPAREL</span>
             </button>
             <button
@@ -379,7 +353,7 @@ function ReferenceCatalogContent({
               className="sm-special-promos__card sm-special-promos__card--wide"
               onClick={() => onSelect("Drinkware")}
             >
-              <img src="/images/catalog/promo-drinkware-mugs.jpg" alt="Custom branded corporate coffee mugs" loading="lazy" />
+              <img src="/images/catalog/promo-mugs-warm.jpg" alt="Custom branded corporate coffee mugs" loading="lazy" />
               <span className="sm-special-promos__tag">MUGS</span>
             </button>
             <button
@@ -387,7 +361,7 @@ function ReferenceCatalogContent({
               className="sm-special-promos__card"
               onClick={() => onSelect("Drinkware")}
             >
-              <img src="/images/catalog/promo-drinkware-bottles.jpg" alt="Custom branded insulated water bottles" loading="lazy" />
+              <img src="/images/catalog/promo-bottles-warm.jpg" alt="Custom branded insulated water bottles" loading="lazy" />
               <span className="sm-special-promos__tag">BOTTLES</span>
             </button>
             <button
@@ -395,15 +369,16 @@ function ReferenceCatalogContent({
               className="sm-special-promos__card"
               onClick={() => onSelect("Electronics & Gadgets")}
             >
-              <img src="/images/catalog/promo-tech-essentials.jpg" alt="Custom branded tech and travel essentials" loading="lazy" />
+              <img src="/images/catalog/promo-essentials-warm.jpg" alt="Custom branded tech and travel essentials" loading="lazy" />
               <span className="sm-special-promos__tag">ESSENTIALS</span>
             </button>
           </div>
         </div>
       </section>
 
-      <section className="sm-cat-section sm-drinkware-strip" aria-label="Drinkware collection">
+      <section className="sm-cat-section sm-drinkware-strip" aria-labelledby="sm-drinkware-title">
         <div className="sm-best-collections__inner">
+          <h2 id="sm-drinkware-title" className="sm-sale-carousel__title">Drinkware</h2>
           <div className="sm-sale-carousel__wrap">
             <button
               type="button"
@@ -429,8 +404,6 @@ function ReferenceCatalogContent({
                 );
                 const items = (drinkware.length ? drinkware : allProducts).slice(0, 12);
                 return items.map((product) => {
-                  const img = product.photoUrl || product.imageUrls?.[0] || product.imgUrl;
-                  const hoverImg = product.imageUrls?.[1] || null;
                   const price =
                     product.price ||
                     (typeof product.basePriceInr === "number" ? `₹ ${product.basePriceInr.toFixed(2)}` : null);
@@ -443,12 +416,7 @@ function ReferenceCatalogContent({
                       onClick={() => (product.id ? onSelectProduct(product.id) : onSelect(product.category ?? "Drinkware"))}
                     >
                       <div className="sm-sale-carousel__media">
-                        {img ? (
-                          <img className="sm-sale-carousel__img-main" src={img} alt={product.nm} loading="lazy" />
-                        ) : null}
-                        {hoverImg ? (
-                          <img className="sm-sale-carousel__img-hover" src={hoverImg} alt="" aria-hidden="true" loading="lazy" />
-                        ) : null}
+                        <CardGallery item={product} />
                         <span className="sm-sale-carousel__cart" aria-hidden="true">
                           <Package size={16} />
                         </span>
@@ -497,86 +465,8 @@ function ReferenceCatalogContent({
         </div>
       </section>
 
-      <section className="sm-cat-section sm-drinkware-strip" aria-labelledby="sm-kits-strip-title">
-        <div className="sm-best-collections__inner">
-          <h2 id="sm-kits-strip-title" className="sm-sale-carousel__title">
-            Kits
-          </h2>
-          <div className="sm-sale-carousel__wrap">
-            <button
-              type="button"
-              className="sm-sale-carousel__arrow sm-sale-carousel__arrow--prev"
-              aria-label="Previous kits"
-              onClick={(e) => {
-                const track = e.currentTarget.parentElement?.querySelector(".sm-drinkware-strip__grid");
-                track?.scrollBy({ left: -420, behavior: "smooth" });
-              }}
-            >
-              ‹
-            </button>
-            <div className="sm-drinkware-strip__grid" role="list">
-              {(() => {
-                const allProducts = catalog.stylePreviewProducts ?? [];
-                const kitsRe = /kit|combo|bundle|gift\s*box|welcome/i;
-                const kits = allProducts.filter(
-                  (p) =>
-                    kitsRe.test(p.category || "") ||
-                    kitsRe.test(p.subcategory || "") ||
-                    kitsRe.test(p.nm || "") ||
-                    (p.categoryLabels || []).some((l) => kitsRe.test(l)),
-                );
-                const items = (kits.length ? kits : allProducts).slice(0, 12);
-                return items.map((product) => {
-                  const img = product.photoUrl || product.imageUrls?.[0] || product.imgUrl;
-                  const hoverImg = product.imageUrls?.[1] || null;
-                  const price =
-                    product.price ||
-                    (typeof product.basePriceInr === "number" ? `₹ ${product.basePriceInr.toFixed(2)}` : null);
-                  return (
-                    <button
-                      key={product.id || product.nm}
-                      type="button"
-                      role="listitem"
-                      className="sm-sale-carousel__card"
-                      onClick={() => onSelect(product.category ?? "Kits")}
-                    >
-                      <div className="sm-sale-carousel__media">
-                        {img ? (
-                          <img className="sm-sale-carousel__img-main" src={img} alt={product.nm} loading="lazy" />
-                        ) : null}
-                        {hoverImg ? (
-                          <img className="sm-sale-carousel__img-hover" src={hoverImg} alt="" aria-hidden="true" loading="lazy" />
-                        ) : null}
-                        <span className="sm-sale-carousel__cart" aria-hidden="true">
-                          <Package size={16} />
-                        </span>
-                      </div>
-                      <div className="sm-sale-carousel__meta">
-                        <span className="sm-sale-carousel__name">{product.nm}</span>
-                        {price ? <span className="sm-sale-carousel__price">{price}</span> : null}
-                        <span className="sm-sale-carousel__stock">
-                          <i aria-hidden="true" /> In stock
-                        </span>
-                      </div>
-                    </button>
-                  );
-                });
-              })()}
-            </div>
-            <button
-              type="button"
-              className="sm-sale-carousel__arrow sm-sale-carousel__arrow--next"
-              aria-label="Next kits"
-              onClick={(e) => {
-                const track = e.currentTarget.parentElement?.querySelector(".sm-drinkware-strip__grid");
-                track?.scrollBy({ left: 420, behavior: "smooth" });
-              }}
-            >
-              ›
-            </button>
-          </div>
-        </div>
-      </section>
+      <CatalogKitStrip products={catalog.stylePreviewProducts} />
+
 
       <section className="sm-cat-section sm-offer-banners" aria-labelledby="sm-offer-banners-title">
         <div className="sm-best-collections__inner">
@@ -589,7 +479,7 @@ function ReferenceCatalogContent({
               className="sm-offer-banners__card"
               onClick={() => onSelect("Apparel")}
             >
-              <img src="/images/catalog/promo-apparel-tees.jpg" alt="Unisex corporate apparel collection" loading="lazy" />
+              <img src="/images/catalog/offer-unisex.jpg" alt="Unisex corporate apparel collection" loading="lazy" />
               <div className="sm-offer-banners__shade" aria-hidden="true" />
               <div className="sm-offer-banners__copy">
                 <span className="sm-offer-banners__eyebrow">UNISEX</span>
@@ -601,7 +491,7 @@ function ReferenceCatalogContent({
               className="sm-offer-banners__card"
               onClick={() => onSelect("Kits")}
             >
-              <img src="/images/catalog/corporate-gifting-showcase.png" alt="Corporate gifting kits collection" loading="lazy" />
+              <img src="/images/catalog/offer-gift-kit.jpg" alt="Corporate gifting kits collection" loading="lazy" />
               <div className="sm-offer-banners__shade" aria-hidden="true" />
               <div className="sm-offer-banners__copy">
                 <span className="sm-offer-banners__eyebrow">CORPORATE</span>
@@ -663,8 +553,6 @@ function ReferenceCatalogContent({
                         : all.filter((p) => /hoodie|sweatshirt|jacket|pullover/i.test(`${p.category || ""} ${p.subcategory || ""} ${p.nm || ""}`));
                   const items = (filtered.length ? filtered : all).slice(0, 10);
                   return items.map((product) => {
-                    const img = product.photoUrl || product.imageUrls?.[0] || product.imgUrl;
-                    const hoverImg = product.imageUrls?.[1] || null;
                     const price =
                       product.price ||
                       (typeof product.basePriceInr === "number" ? `₹ ${product.basePriceInr.toFixed(2)}` : null);
@@ -677,12 +565,7 @@ function ReferenceCatalogContent({
                         onClick={() => (product.id ? onSelectProduct(product.id) : onSelect(product.category ?? ALL_PRODUCTS))}
                       >
                         <div className="sm-sale-carousel__media">
-                          {img ? (
-                            <img className="sm-sale-carousel__img-main" src={img} alt={product.nm} loading="lazy" />
-                          ) : null}
-                          {hoverImg ? (
-                            <img className="sm-sale-carousel__img-hover" src={hoverImg} alt="" aria-hidden="true" loading="lazy" />
-                          ) : null}
+                          <CardGallery item={product} />
                           <span className="sm-sale-carousel__cart" aria-hidden="true">
                             <Package size={16} />
                           </span>
@@ -714,9 +597,7 @@ function ReferenceCatalogContent({
           </div>
         </div>
       </section>
-
-
-
+      <CatalogReviews />
     </div>
   );
 }
@@ -1040,11 +921,8 @@ export function CatalogView(vm: CatalogVm) {
             Curated gifts, company swag, and welcome kits for teams, clients, and events. Discover premium, brandable products all in one place.
           </p>
           <div className="sm-cat-hero-banner__actions">
-            <button type="button" className="sm-cat-hero-banner__button sm-cat-hero-banner__button--primary" onClick={() => navigate(`${catalogHomePath(pathname)}/browse`)}>
+            <button type="button" className="sm-cat-hero-banner__button sm-cat-hero-banner__button--primary" onClick={() => navigate(`${catalogHomePath(pathname)}/category/all-products`)}>
               Browse Catalog <ArrowRight aria-hidden="true" />
-            </button>
-            <button type="button" className="sm-cat-hero-banner__button sm-cat-hero-banner__button--secondary" onClick={() => navigate("/platform")}>
-              <CirclePlay aria-hidden="true" /> How It Works
             </button>
           </div>
           <div className="sm-cat-hero-banner__features" aria-label="Catalog benefits">
@@ -1058,10 +936,11 @@ export function CatalogView(vm: CatalogVm) {
 
       <ReferenceCatalogContent
         categories={styleCategories}
+        nodes={vm.categoryNodes}
         catalog={vm}
         onSelect={selectCategory}
         onSelectProduct={(productId) => navigate(`${catalogHomePath(pathname)}/${productId}`, { state: { fromCatalog: pathname } })}
-        onViewAllCategories={() => navigate(`${catalogHomePath(pathname)}/browse`)}
+        onViewAllCategories={() => navigate(`${catalogHomePath(pathname)}/category/all-products`)}
       />
 
       {isPublic ? <CatalogMarketingFooter onViewCatalog={scrollToProducts} /> : null}

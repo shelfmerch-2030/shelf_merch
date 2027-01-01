@@ -1,0 +1,11 @@
+.pd-photo { position:relative; aspect-ratio:1; overflow:hidden; border-radius:14px; background:white; }
+.pd-photo img { display:block; width:100%; height:100%; object-fit:cover; }
+.pd-photo-steps {
+  position:absolute;
+  inset:auto 6% 6%;
+  display:flex;
+  gap:5px;
+  pointer-events:none;
+}
+.pd-photo-steps span { flex:1; height:3px; border-radius:3px; background:#1113; }
+.pd-photo-steps span[data-active=true] { background:#111; }

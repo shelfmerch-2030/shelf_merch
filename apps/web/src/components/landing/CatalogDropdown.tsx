@@ -13,7 +13,6 @@ function normalize(nodes: readonly { name: string; slug: string; children?: read
 export function CatalogDropdown({ onNavigate }: { onNavigate: () => void }) {
   const { pathname } = useLocation();
   const home = pathname.startsWith("/apps/catalog") ? "/apps/catalog" : "/app/catalog";
-  const catalogDestination = /^\/(?:app|apps)\/catalog(?:\/|$)/.test(pathname) ? `${home}/browse` : home;
   const [open, setOpen] = useState(false);
   const tree = useCatalogCategoryTree(open);
   const nodes = useMemo(() => tree.data?.length ? normalize(tree.data) : FALLBACK_CATALOG_NODES, [tree.data]);
@@ -55,7 +54,7 @@ export function CatalogDropdown({ onNavigate }: { onNavigate: () => void }) {
       onMouseLeave={() => { closeTimer.current = setTimeout(() => setOpen(false), 160); }}
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) close(); }}>
       <div className="catalog-dropdown__trigger-row">
-        <Link ref={trigger} className={`catalog-dropdown__trigger${open ? " is-open" : ""}`} to={catalogDestination}
+        <Link ref={trigger} className={`catalog-dropdown__trigger${open ? " is-open" : ""}`} to={home}
           aria-expanded={open} aria-controls={panelId} onFocus={() => { cancelClose(); if (window.matchMedia("(min-width: 861px)").matches) setOpen(true); }}
           onKeyDown={(event) => { if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); } }} onClick={navigate}>Catalog</Link>
         <button className="catalog-dropdown__toggle" type="button" aria-label="Toggle catalog categories" aria-expanded={open} aria-controls={panelId}
