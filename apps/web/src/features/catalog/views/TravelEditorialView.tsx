@@ -19,7 +19,7 @@ export function TravelEditorialView({ home, products, loading, error }: Props) {
     { label: "Bags for the journey", to: `${home}/category/bags` },
     { label: "Drinkware on the go", to: `${home}/category/drinkware` },
     { label: "Custom kits", to: `${home}/category/kits` },
-    { label: "All categories", to: `${home}/browse` },
+    { label: "All products", to: `${home}/category/all-products` },
   ];
 
   return (

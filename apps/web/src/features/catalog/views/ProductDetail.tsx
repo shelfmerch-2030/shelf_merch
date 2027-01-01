@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { PrintingAreas } from "./PrintingAreas";
+import * as Select from "@radix-ui/react-select";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { resolveMediaUrl } from "@/lib/mediaUrl";
 import type { UiProduct } from "@/services/mappers";
 import { productSwatches } from "../types";
@@ -84,6 +88,9 @@ function catalogGalleryItems(product: UiProduct): GalleryItem[] {
   if (!items.length) {
     add("fallback", "Photo", product.mockupUrl || product.photoUrl);
   }
+  const primary = resolveMediaUrl(product.photoUrl);
+  const index = primary ? items.findIndex(item => galleryUrlKey(item.url) === galleryUrlKey(primary)) : -1;
+  if (index > 0) items.unshift(...items.splice(index, 1));
   return items;
 }
 
@@ -94,13 +101,10 @@ export function ProductDetail({ product }: { product: UiProduct; index: number }
   const [activeKey, setActiveKey] = useState(gallery[0]?.key || "");
   const [selColor, setSelColor] = useState(() => defaultColorIndex(swatches));
   const [selSize, setSelSize] = useState<string | undefined>();
-  const [openAccordion, setOpenAccordion] = useState<"info" | "features" | "size" | "printing" | null>(
+  const detailsRef = useRef<HTMLDivElement>(null);
+  const [activeTab, setActiveTab] = useState<"info" | "features" | "size" | "printing" | null>(
     null,
   );
-
-  useEffect(() => {
-    setActiveKey(gallery[0]?.key || "");
-  }, [product.id, gallery]);
 
   useEffect(() => {
     if (!gallery.some((item) => item.key === activeKey)) {
@@ -109,9 +113,8 @@ export function ProductDetail({ product }: { product: UiProduct; index: number }
   }, [activeKey, gallery]);
 
   useEffect(() => {
-    setSelColor(defaultColorIndex(swatches));
-    setSelSize(undefined);
-  }, [product.id, swatches]);
+    if (selColor >= swatches.length) setSelColor(defaultColorIndex(swatches));
+  }, [selColor, swatches]);
 
   const active = gallery.find((item) => item.key === activeKey) || gallery[0];
   const showThumbs = gallery.length > 1;
@@ -128,10 +131,21 @@ export function ProductDetail({ product }: { product: UiProduct; index: number }
     setSelSize((cur) => {
       if (displaySizes.length === 1) return displaySizes[0];
       if (cur && displaySizes.includes(cur)) return cur;
-      return undefined;
+      return displaySizes[0];
     });
   }, [displaySizes]);
 
+  const [floating, setFloating] = useState(false);
+  useEffect(() => {
+    const summary = document.querySelector(".catalog-pdp-summary");
+    if (!summary || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setFloating(entry.boundingClientRect.bottom < 0));
+    observer.observe(summary);
+    return () => observer.disconnect();
+  }, []);
+  const inquiry = (subject: string) => "mailto:support@shelfmerch.com?subject=" +
+    encodeURIComponent(subject + " - " + productTitle) + "&body=" +
+    encodeURIComponent([productTitle, selectedColor?.name, selSize, window.location.href].filter(Boolean).join("\n"));
   return (
     <div className="catalog-pdp">
       <div className="catalog-pdp-layout">
@@ -163,17 +177,7 @@ export function ProductDetail({ product }: { product: UiProduct; index: number }
             </div>
           ) : null}
 
-          <div
-            className="img catalog-pdp-main-media"
-            style={{
-              background: "#f4f6f4",
-              borderRadius: "var(--r-sm)",
-              aspectRatio: "1 / 1",
-              display: "grid",
-              placeItems: "center",
-              overflow: "hidden",
-            }}
-          >
+          <div className="catalog-pdp-main-media">
             {active?.url ? (
               <ProductImageMagnifier
                 key={active.url}
@@ -189,31 +193,32 @@ export function ProductDetail({ product }: { product: UiProduct; index: number }
         <div className="catalog-pdp-info">
           <div className="catalog-pdp-summary">
             <h1 className="catalog-pdp-brand">{productTitle}</h1>
-            <CatalogPrice
+            <div className="pd-row"><CatalogPrice
               price={product.price}
               basePriceInr={product.basePriceInr}
               size="detail"
-            />
+            /><a href={inquiry("Bulk Pricing")}>Bulk Pricing</a></div>
+            <Link className="pd-design" to={"/app/swag/new?product=" + encodeURIComponent(product.id || "")}>Start Designing</Link>
+            <p>{!!product.basePriceInr && "Tax included. "}Shipping costs depend on destination.</p>
+            <a className="pd-stock" href={inquiry("Check availability")}>Check availability</a>
           </div>
 
           {swatches.length > 0 ? (
             <div className="catalog-pdp-colors">
               <div className="catalog-pdp-colour-label">
-                Colour: <strong>{selectedColor?.name || "—"}</strong>
+                Colour
               </div>
-              <div className="catalog-pdp-color-swatches" role="list" aria-label="Colour variants">
+              <div className="pd-options" role="group" aria-label="Colour variants">
                 {swatches.map((swatch, i) => (
                   <button
                     key={swatch.name}
                     type="button"
-                    role="listitem"
+
                     title={swatch.name}
                     aria-label={swatch.name}
                     aria-pressed={selColor === i}
-                    className={`catalog-pdp-color-swatch${selColor === i ? " catalog-pdp-color-swatch--on" : ""}`}
-                    style={{ background: swatch.hex }}
                     onClick={() => setSelColor(i)}
-                  />
+                  >{swatch.name}</button>
                 ))}
               </div>
             </div>
@@ -224,17 +229,19 @@ export function ProductDetail({ product }: { product: UiProduct; index: number }
               <div className="catalog-pdp-size-head">
                 <span>Size{selSize ? `: ${selSize}` : ""}</span>
                 {product.sizeGuide?.trim() ? (
-                  <button type="button" onClick={() => setOpenAccordion("size")}>
+                  <button type="button" onClick={() => {
+                    setActiveTab("size");
+                    detailsRef.current?.scrollIntoView({ block: "start" });
+                  }}>
                     Size Guide
                   </button>
                 ) : null}
               </div>
-              <div className="catalog-pdp-size-options">
+              <div className="pd-options">
                 {displaySizes.map((size) => (
                   <button
                     key={size}
                     type="button"
-                    className={`catalog-pdp-size-btn${selSize === size ? " catalog-pdp-size-btn--on" : ""}`}
                     aria-pressed={selSize === size}
                     onClick={() => setSelSize(size)}
                   >
@@ -251,18 +258,49 @@ export function ProductDetail({ product }: { product: UiProduct; index: number }
             </p>
           ) : null}
 
-          <ProductInfoTabs
-            product={product}
-            variant="catalog"
-            openSection={openAccordion}
-            onOpenSectionChange={setOpenAccordion}
-          />
-
-          {/* <p className="catalog-pdp-print-note">
-            <span aria-hidden="true">▣</span> One print location and basic decoration included. Learn more →
-          </p> */}
         </div>
       </div>
+      <div ref={detailsRef} className="pd-details">
+        <ProductInfoTabs product={product} variant="catalog" openSection={activeTab} onOpenSectionChange={setActiveTab} />
+      </div>
+      <PrintingAreas product={product} />
+      {floating && <>
+        <div className="pd-bar">
+          <div><strong>{productTitle}</strong><CatalogPrice size="detail" price={product.price} basePriceInr={product.basePriceInr}/></div>
+          {!!swatches.length && <VariantMenu label="Colour" options={swatches.map(c => c.name)}
+            value={selectedColor?.name} onChange={name => setSelColor(swatches.findIndex(c => c.name === name))} />}
+          {!!displaySizes.length && <VariantMenu label="Size" options={displaySizes}
+            value={selSize || displaySizes[0]} onChange={setSelSize} />}
+        </div>
+        <button className="pd-up" aria-label="Back to top" onClick={e => e.currentTarget.closest(".catalog-pdp-page")?.scrollIntoView({behavior:"smooth"})}><ChevronUp/></button>
+      </>}
     </div>
+  );
+}
+
+function VariantMenu({ label, options, value, onChange }: {
+  label: "Colour" | "Size";
+  options: string[];
+  value?: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Select.Root value={value} onValueChange={onChange}>
+      <Select.Trigger className="pd-trigger" aria-label={label}>
+        <Select.Value />
+        <Select.Icon asChild><ChevronDown size={18} strokeWidth={1.25} /></Select.Icon>
+      </Select.Trigger>
+      <Select.Portal>
+        <Select.Content className="pd-menu" position="popper" side="top" collisionPadding={8}>
+          <Select.Viewport>
+            {options.map(option => (
+              <Select.Item className="pd-option" key={option} value={option}>
+                <Select.ItemText>{option}</Select.ItemText>
+              </Select.Item>
+            ))}
+          </Select.Viewport>
+        </Select.Content>
+      </Select.Portal>
+    </Select.Root>
   );
 }

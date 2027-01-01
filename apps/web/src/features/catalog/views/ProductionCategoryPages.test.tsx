@@ -6,7 +6,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { flatCategories, flatProducts } from "../catalogPresentationTree.fixtures";
 import { useCatalogController } from "../controllers/useCatalogController";
 import { CatalogCategoryView } from "./CatalogCategoryView";
-import { CatalogBrowseView } from "./CatalogBrowseView";
 
 vi.mock("@/hooks/useWorkspace", () => ({ useWorkspace: () => ({ data: undefined }) }));
 vi.mock("@/services/api-bridge", async (original) => ({
@@ -20,12 +19,11 @@ vi.mock("../controllers/useCatalogKitsController", () => ({
 vi.mock("./CatalogKitsGrid", () => ({ CatalogKitsGrid: () => null }));
 
 function Category() { return <CatalogCategoryView {...useCatalogController()} />; }
-function Browse() { return <CatalogBrowseView {...useCatalogController()} />; }
 function open(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const result = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><Routes>
+    <Route path="/app/catalog" element={<h1>Catalog landing</h1>} />
     <Route path="/app/catalog/category/:category" element={<Category />} />
-    <Route path="/app/catalog/browse" element={<Browse />} />
   </Routes></MemoryRouter></QueryClientProvider>);
   return { ...result, client };
 }
@@ -51,18 +49,30 @@ describe("production category tree through the real controller", () => {
     client.clear();
   });
 
-  it("keeps Office product-type links and the real flat overview names", async () => {
-    const { client } = open("/app/catalog/category/office");
-    await screen.findByRole("link", { name: "Diaries" });
-    fireEvent.click(screen.getByRole("link", { name: "Diaries" }));
+  it("opens Diaries without duplicate navigation and returns to the catalog", async () => {
+    const { client } = open("/app/catalog/category/diaries");
+    expect(screen.queryByRole("navigation", { name: "Product types" })).toBeNull();
     const listing = await screen.findByRole("region", { name: "Diaries products" });
-    expect(within(listing).getByRole("link", { name: "View Linen Diary" })).toBeTruthy();
+    expect(await within(listing).findByRole("link", { name: "View Linen Diary" })).toBeTruthy();
     fireEvent.click(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("link", { name: "Catalog" }));
-    await screen.findByRole("heading", { name: "Catalog" });
-    for (const name of ["Apparel", "Bags", "Drinkware", "Office", "Technology", "Kits"]) {
-      expect(screen.getAllByRole("link", { name }).length).toBeGreaterThan(0);
-    }
-    expect(screen.queryByRole("link", { name: "Kitchenware" })).toBeNull();
+    await screen.findByRole("heading", { name: "Catalog landing" });
     client.clear();
   });
+});
+
+it("opens the Round Neck collection and switches layout and price filters", async () => {
+  open("/app/catalog/category/crew-neck");
+  expect(await screen.findByRole("heading", { name: "Round Neck" })).toBeTruthy();
+  expect(await screen.findByText("Team Tee")).toBeTruthy();
+  const sort = screen.getByRole("combobox", { name: "Sort by" });
+  fireEvent.keyDown(sort, { key: "ArrowDown" });
+  fireEvent.keyDown(screen.getByRole("option", { name: "Name: A\u2013Z" }), { key: "Enter" });
+  expect(sort.textContent).toBe("Name: A\u2013Z");
+  fireEvent.click(screen.getByRole("button", { name: "List view" }));
+  expect(screen.getByRole("button", { name: "List view" }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByText("Price"));
+  fireEvent.change(screen.getByLabelText(/Min/), { target: { value: "999999" } });
+  expect(screen.getByText("No products found")).toBeTruthy();
+  fireEvent.click(screen.getByText("Clear filters"));
+  expect(screen.getByText("Team Tee")).toBeTruthy();
 });

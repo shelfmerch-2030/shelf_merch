@@ -54,7 +54,7 @@ describe("Catalog mega menu", () => {
     const trigger = screen.getByRole("link", { name: "Catalog" });
     fireEvent.focus(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(trigger.getAttribute("href")).toBe("/app/catalog/browse");
+    expect(trigger.getAttribute("href")).toBe("/app/catalog");
     fireEvent.click(screen.getByRole("button", { name: "Toggle catalog categories" }));
     expect(screen.getByRole("navigation", { name: "Catalog categories" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Toggle catalog categories" }));

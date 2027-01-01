@@ -1,11 +1,17 @@
+import { CardStock, inStock } from "./CardStock";
 import { useMemo, useState, type ReactNode } from "react";
-import { useLocation } from "react-router";
-import { Search } from "lucide-react";
+import { Link, useLocation } from "react-router";
+import { ChevronDown, LayoutGrid, List, SlidersHorizontal } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { UiProduct } from "../model";
-import { ProductCard } from "./ProductCard";
+import { CardGallery } from "./CardGallery";
+import { CatalogPrice } from "./CatalogPrice";
+import { CategoryBreadcrumb } from "./CategoryHeader";
+import { CatalogKitPreview, CatalogKitsGrid } from "./CatalogKitsGrid";
+import type { CatalogKitsVm, CatalogKitCard } from "../controllers/useCatalogKitsController";
+import "./category-collection.css";
 import { newestProducts } from "../newestProducts";
-import { ALL_PRODUCTS } from "../types";
+
 
 function amount(product: UiProduct) {
   return product.basePriceInr ?? (Number(product.price.replace(/[^\d.]/g, "")) || 0);
@@ -25,16 +31,27 @@ const FACETS = [
 ] as const;
 
 /** Product controls are based on the current category's real product attributes. */
-export function CatalogProductListing({ products, title, home, navigation, loading, error, headingLevel = 1 }: {
+export function CatalogProductListing({ products: source, title, home, kitFilters, loading, error, banner, kits }: {
   products: UiProduct[];
   title: string;
   home: string;
-  navigation: ReactNode;
+  kitFilters?: ReactNode;
   loading: boolean;
   error: string | null;
-  headingLevel?: 1 | 2;
+  banner?: string;
+  kits?: CatalogKitsVm;
 }) {
-  const Heading = headingLevel === 1 ? "h1" : "h2";
+  const [filters, setFilters] = useState(true);
+  const [list, setList] = useState(false);
+  const [stock, setStock] = useState(false);
+  const products = useMemo<Array<UiProduct & { kit?: CatalogKitCard }>>(() => [
+    ...(kits?.kits ?? []).map(kit => ({
+      kit, id: "kit-" + kit.id, nm: kit.name, photoUrl: kit.image, description: kit.subtitle,
+      basePriceInr: kit.pricePerKitInr, price: "", brand: "", g: "", sw: 0,
+    })),
+    ...source,
+  ], [source, kits?.kits]);
+  const inventory = products.some(p => p.variants?.some(v => typeof v.stock === "number"));
   const { pathname, search: locationSearch } = useLocation();
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState(() => new URLSearchParams(locationSearch).get("sort") === "newest" ? "newest" : "recommended");
@@ -49,6 +66,7 @@ export function CatalogProductListing({ products, title, home, navigation, loadi
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
     const items = products.filter((product) => {
+      if (stock && !inStock(product)) return false;
       if (query && !`${product.nm} ${product.brand} ${product.description ?? ""}`.toLowerCase().includes(query)) return false;
       if (min !== "" && amount(product) < Number(min)) return false;
       if (max !== "" && amount(product) > Number(max)) return false;
@@ -59,35 +77,51 @@ export function CatalogProductListing({ products, title, home, navigation, loadi
     if (sort === "name") items.sort((a, b) => a.nm.localeCompare(b.nm));
     if (sort === "newest") return newestProducts(items);
     return items;
-  }, [products, search, min, max, selected, sort]);
-  const hasFilters = Boolean(search || min || max || Object.values(selected).some((list) => list.length));
+  }, [products, search, min, max, selected, sort, stock]);
+  const hasFilters = Boolean(stock || search || min || max || Object.values(selected).some((list) => list.length));
 
   function clear() {
-    setSearch(""); setMin(""); setMax(""); setSelected({});
+    setStock(false); setSearch(""); setMin(""); setMax(""); setSelected({});
   }
 
-  return (
-    <div className={`sm-catalog-shop${title === ALL_PRODUCTS ? " sm-catalog-shop--all-products" : ""}`}>
-      <aside className="sm-catalog-shop__sidebar" aria-label="Product filters">
-        <label className="sm-catalog-shop__search">
-          <span>Search products</span>
-          <span className="sm-catalog-shop__search-field">
-            <Search size={15} aria-hidden="true" />
-            <input type="search" placeholder={`Search ${title}`} value={search} onChange={(event) => setSearch(event.target.value)} />
-          </span>
-        </label>
-        {navigation}
-        <details className="sm-catalog-shop__filter" open>
-          <summary>Price range (INR)</summary>
-          <div className="sm-catalog-shop__prices">
-            <label>Min<input type="number" min="0" placeholder="0" value={min} onChange={(event) => setMin(event.target.value)} /></label>
-            <label>Max<input type="number" min="0" placeholder="Any" value={max} onChange={(event) => setMax(event.target.value)} /></label>
-          </div>
-        </details>
+  return <div className="rn-collection">
+    <CategoryBreadcrumb title={title} home={home} />
+    <section aria-label={title + " products"} id="category-products">
+      <header><h1>{title}</h1></header>
+    <div className="rn-tools">
+      <button aria-expanded={filters} onClick={() => setFilters(!filters)}><SlidersHorizontal/>Filter</button>
+      <span role="status">{loading || kits?.isLoading ? "Loading..." : filtered.length + (filtered.length === 1 ? " product" : " products")}</span>
+      <div className="rn-sort">
+        <span>Sort by:</span>
+        <Select value={sort} onValueChange={setSort}>
+          <SelectTrigger aria-label="Sort by"><SelectValue /></SelectTrigger>
+          <SelectContent className="rn-sort-menu" align="end" sideOffset={4} collisionPadding={10}>
+            <SelectItem value="recommended">Recommended</SelectItem>
+            <SelectItem value="newest">Newest arrivals</SelectItem>
+            <SelectItem value="price-asc">Price: low to high</SelectItem>
+            <SelectItem value="price-desc">Price: high to low</SelectItem>
+            <SelectItem value="name">Name: A&ndash;Z</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <button aria-label="List view" aria-pressed={list} onClick={() => setList(true)}><List/></button>
+      <button aria-label="Grid view" aria-pressed={!list} onClick={() => setList(false)}><LayoutGrid/></button>
+    </div>
+    {filters && <div className="rn-filters">
+      <details name="collection-filter">
+        <summary>Price <ChevronDown size={16}/></summary>
+        <div className="collection-prices">
+          <label>Min<input type="number" min="0" value={min} onChange={e => setMin(e.target.value)}/></label>
+          <label>Max<input type="number" min="0" value={max} onChange={e => setMax(e.target.value)}/></label>
+        </div>
+      </details>
+      <button role="switch" aria-checked={stock} disabled={!inventory} title={inventory ? undefined : "Stock data unavailable"} onClick={() => setStock(!stock)}>In stock</button>
+
+      <input type="search" aria-label="Search products" placeholder={"Search " + title} value={search} onChange={e => setSearch(e.target.value)} />
         {facets.filter((facet) => facet.options.length > 0).map(({ field, label, options }) => (
-          <details className="sm-catalog-shop__filter" key={field} open={field === "brand"}>
-            <summary>{label}</summary>
-            <div className="sm-catalog-shop__options">
+          <details key={field} name="collection-filter">
+            <summary>{label} <ChevronDown size={16}/></summary>
+            <div className="collection-options">
               {options.map((option) => (
                 <label key={option}>
                   <input type="checkbox" checked={selected[field]?.includes(option) ?? false} onChange={(event) => {
@@ -102,36 +136,33 @@ export function CatalogProductListing({ products, title, home, navigation, loadi
             </div>
           </details>
         ))}
-        {hasFilters ? <button className="sm-catalog-shop__clear" type="button" onClick={clear}>Clear filters</button> : null}
-      </aside>
-      <section className="sm-catalog-shop__results" aria-label={`${title} products`}>
-        <div className="sm-catalog-shop__toolbar">
-          <div><Heading>{title}</Heading><p role="status">{loading ? "Loading products…" : `${filtered.length} ${filtered.length === 1 ? "product" : "products"}`}</p></div>
-          <div className="sm-catalog-sort"><span>Sort by</span>
-            <Select value={sort} onValueChange={setSort}>
-              <SelectTrigger className="sm-catalog-sort__trigger" aria-label="Sort by"><SelectValue /></SelectTrigger>
-              <SelectContent className="sm-catalog-sort__menu" align="end" sideOffset={6}>
-                <SelectItem className="sm-catalog-sort__option" value="recommended">Recommended</SelectItem>
-                <SelectItem className="sm-catalog-sort__option" value="newest">Newest arrivals</SelectItem>
-                <SelectItem className="sm-catalog-sort__option" value="price-asc">Price: low to high</SelectItem>
-                <SelectItem className="sm-catalog-sort__option" value="price-desc">Price: high to low</SelectItem>
-                <SelectItem className="sm-catalog-sort__option" value="name">Name: A–Z</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-        {error ? <div className="card sm-cat-error" role="alert">{error}</div> : loading ? (
-          <div className="sm-cat-grid" aria-busy="true" aria-label="Loading products">
-            {Array.from({ length: 6 }, (_, index) => <div className="sm-skeleton-card" key={index}><div className="sm-skeleton-img" /><div className="sm-skeleton-line" /></div>)}
-          </div>
-        ) : filtered.length ? (
-          <div className="sm-cat-grid">
-            {filtered.map((product, index) => <ProductCard key={product.id ?? `${product.nm}-${index}`} product={product} to={product.id ? `${home}/${product.id}` : undefined} state={{ fromCatalog: pathname + locationSearch }} />)}
-          </div>
-        ) : (
-          <div className="card empty sm-cat-empty"><h2>No products found</h2><p>Try another product type or adjust your filters.</p>{hasFilters ? <button type="button" onClick={clear}>Clear filters</button> : null}</div>
-        )}
-      </section>
+
+      {hasFilters && <button type="button" onClick={clear}>Clear filters</button>}
+    </div>}
+    {error && <p role="alert">{error}</p>}
+    {kits?.errorMessage && <p role="alert">{kits.errorMessage}</p>}
+    {!loading && !kits?.isLoading && !error && !kits?.errorMessage && !filtered.length &&
+      <h2>{kits && !hasFilters ? "No kits in this category" : "No products found"}</h2>}
+    <div className={list ? "rn-grid rn-list" : "rn-grid"} aria-busy={loading || kits?.isLoading}>
+      {filtered.map(item => {
+        const content = <>
+          <CardGallery item={item}/>
+          <div><strong>{item.nm}</strong><CatalogPrice size="detail" price={item.price} basePriceInr={item.basePriceInr}/><CardStock product={item}/></div>
+        </>;
+        if (item.kit && kits) return <CatalogKitsGrid key={item.id} vm={kits} kit={item.kit}>{content}</CatalogKitsGrid>;
+        return <Link key={item.id} to={home + "/" + item.id} state={{ fromCatalog: pathname + locationSearch }} aria-label={"View " + item.nm}>
+          {content}
+        </Link>;
+      })}
     </div>
-  );
+    </section>
+    {kits?.kitPreview && <CatalogKitPreview vm={kits} />}
+    {(kitFilters || banner) && <footer className="collection-links">
+      {kitFilters}
+      {banner && <Link className="sm-cat-page__hero-visual" to={pathname + "?view=products#category-products"}
+        onClick={() => document.getElementById("category-products")?.scrollIntoView?.()}>
+        <img src={banner} alt="" loading="lazy"/>View all {title}
+      </Link>}
+    </footer>}
+  </div>;
 }

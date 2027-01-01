@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useParams } from "react-router";
 import { CatalogCategoryView } from "./CatalogCategoryView";
-import { CatalogBrowseView } from "./CatalogBrowseView";
+import { CatalogBrowsePage } from "../CatalogBrowsePage";
 import { Header } from "../../../components/landing/Header";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FALLBACK_CATALOG_NODES, resolveCatalogBrowseTarget } from "../types";
@@ -16,8 +16,8 @@ vi.mock("../controllers/useCatalogKitsController", () => ({
 vi.mock("./CatalogKitsGrid", () => ({ CatalogKitsGrid: () => null }));
 
 const products: UiProduct[] = [
-  { id: "tee1", g: "", brand: "Cotton Co", nm: "Classic Tee", category: "Apparel", subcategory: "Apparel", childCategory: "T-Shirts", price: "₹500", basePriceInr: 500, sw: 1, colors: ["Black"], variants: [{ size: "M", color: "Black", material: "Cotton" }] },
-  { id: "tee2", g: "", brand: "Everyday", nm: "Premium Tee", category: "Apparel", subcategory: "Apparel", childCategory: "T-Shirts", price: "₹900", basePriceInr: 900, sw: 1, colors: ["Blue"], variants: [{ size: "L", color: "Blue", material: "Cotton" }] },
+  { id: "tee1", g: "", brand: "Cotton Co", nm: "Classic Tee", category: "Apparel", subcategory: "Apparel", childCategory: "T-Shirts", price: "₹500", basePriceInr: 500, sw: 1, colors: ["Black"], variants: [{ stock: 5, size: "M", color: "Black", material: "Cotton" }] },
+  { id: "tee2", g: "", brand: "Everyday", nm: "Premium Tee", category: "Apparel", subcategory: "Apparel", childCategory: "T-Shirts", price: "₹900", basePriceInr: 900, sw: 1, colors: ["Blue"], variants: [{ stock: 0, size: "L", color: "Blue", material: "Cotton" }] },
   { id: "polo", g: "", brand: "Cotton Co", nm: "Team Polo", category: "Apparel", subcategory: "Apparel", childCategory: "Polo Shirts", price: "₹700", sw: 0 },
   { id: "mug", createdAt: "2025-01-01T00:00:00Z", g: "", brand: "", nm: "Ceramic Mug", category: "Accessories", subcategory: "Drinkware", childCategory: "Mugs", price: "₹300", sw: 0 },
   { id: "bottle", createdAt: "2026-01-01T00:00:00Z", g: "", brand: "", nm: "Blue Bottle", category: "Accessories", subcategory: "Drinkware", childCategory: "Bottles", price: "₹500", sw: 0 },
@@ -59,7 +59,7 @@ function Page() {
     subcategoriesByCategory: {}, items: browse.parent === "All Products" ? products : products.filter((product) => product.category === browse.parent),
     stylePreviewProducts: [], count: products.length, isSkeleton: false, errorMessage: null, onCategory: vi.fn(),
   };
-  return category ? <CatalogCategoryView {...vm} /> : <CatalogBrowseView {...vm} />;
+  return category ? <CatalogCategoryView {...vm} /> : <CatalogBrowsePage />;
 }
 
 function open(path = "/apps/catalog/category/apparel") {
@@ -68,28 +68,24 @@ function open(path = "/apps/catalog/category/apparel") {
 afterEach(cleanup);
 
 describe("category shopping flow", () => {
-  it.each(["/app/catalog", "/apps/catalog"])("returns to category overview from Apparel navigation under %s", (home) => {
+  it.each(["/app/catalog", "/apps/catalog"])("opens the catalog landing page from Apparel navigation under %s", (home) => {
     render(<MemoryRouter initialEntries={[`${home}/category/apparel`]}><Routes>
       <Route path={`${home}/category/:category`} element={<><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { enabled: false } } })}><Header /></QueryClientProvider><Page /></>} />
-      <Route path={`${home}/browse`} element={<Page />} />
+      <Route path={home} element={<h1>Catalog landing</h1>} />
     </Routes></MemoryRouter>);
     const headerCatalog = within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Catalog" });
     const breadcrumbCatalog = within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("link", { name: "Catalog" });
-    expect(breadcrumbCatalog.getAttribute("href")).toBe(`${home}/browse`);
-    expect(headerCatalog.getAttribute("href")).toBe(`${home}/browse`);
+    expect(breadcrumbCatalog.getAttribute("href")).toBe(home);
+    expect(headerCatalog.getAttribute("href")).toBe(home);
     fireEvent.click(headerCatalog);
-    expect(screen.getByRole("heading", { name: "Catalog" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "All Products" })).toBeTruthy();
-    const kitsLinks = screen.getAllByRole("link", { name: "Kits" });
-    expect(kitsLinks).toHaveLength(2);
-    for (const link of kitsLinks) expect(link.getAttribute("href")).toBe(`${home}/category/kits`);
+    expect(screen.getByRole("heading", { name: "Catalog landing" })).toBeTruthy();
   });
-  it.each(["/app/catalog", "/apps/catalog", "/husain/catalog", "/dashboard/catalog"])("opens every product from the All Products tile under %s", (home) => {
+  it.each(["/app/catalog", "/apps/catalog", "/husain/catalog", "/dashboard/catalog"])("redirects legacy browse links to all products under %s", (home) => {
     render(<MemoryRouter initialEntries={[`${home}/browse`]}><Routes>
       <Route path={`${home}/browse`} element={<Page />} />
       <Route path={`${home}/category/:category`} element={<Page />} />
     </Routes></MemoryRouter>);
-    fireEvent.click(screen.getByRole("link", { name: "All Products" }));
+    expect(screen.getByRole("heading", { name: "All Products" })).toBeTruthy();
     const listing = screen.getByRole("region", { name: "All Products products" });
     expect(within(listing).getByRole("heading", { name: "All Products" })).toBeTruthy();
     expect(within(listing).getByRole("status").textContent).toBe(`${products.length} products`);
@@ -110,6 +106,7 @@ describe("category shopping flow", () => {
     ] as const)("shows the %s hero and scoped products together", (slug, name, names) => {
       const { container } = open(home + "/category/" + slug);
       expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(name);
+      expect(screen.queryByRole("navigation", { name: "Product types" })).toBeNull();
       const listing = screen.getByRole("region", { name: name + " products" });
       expect(within(listing).getByRole("status").textContent).toBe(names.length + " " + (names.length === 1 ? "product" : "products"));
       for (const product of products) {
@@ -142,27 +139,29 @@ describe("category shopping flow", () => {
     open(`${home}/category/accessories`);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Accessories");
     expect(screen.queryByRole("link", { name: "View all Stationery" })).toBeNull();
-    const overviewNavigation = screen.getByRole("navigation", { name: "Product types" });
-    fireEvent.click(within(overviewNavigation).getByRole("link", { name: "Stationery" }));
+    expect(screen.queryByRole("navigation", { name: "Product types" })).toBeNull();
+    cleanup();
+    open(home + "/category/stationery");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Stationery");
-    const stationeryNavigation = screen.getByRole("navigation", { name: "Product types" });
-    expect(within(stationeryNavigation).getByRole("link", { name: "All Stationery" })).toBeTruthy();
-    expect(within(stationeryNavigation).getByRole("link", { name: "Diaries" })).toBeTruthy();
-    expect(within(stationeryNavigation).getByRole("link", { name: "Pens & Pencils" })).toBeTruthy();
-    for (const name of ["Bags", "Travel Accessories", "Drinkware", "Electronics & Gadgets"]) {
-      expect(within(stationeryNavigation).queryByRole("link", { name })).toBeNull();
-    }
-    expect(screen.queryByRole("link", { name: "Bags category Bags" })).toBeNull();
+    expect(screen.getByText("Linen Diary")).toBeTruthy();
+    expect(screen.getByText("Metal Pen")).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Product types" })).toBeNull();
   });
-  it("opens T-Shirts from the Apparel product-type navigation and shows only T-shirts", () => {
-    open();
-    fireEvent.click(screen.getByRole("link", { name: "T-Shirts" }));
+  it("shows scoped products without repeating the category menu", () => {
+    open("/apps/catalog/category/t-shirts");
+    expect(screen.queryByRole("navigation", { name: "Product types" })).toBeNull();
+    expect(screen.queryByText("All Apparel")).toBeNull();
+    expect(within(screen.getByRole("link", { name: "View Classic Tee" })).getByText("In stock")).toBeTruthy();
+    expect(within(screen.getByRole("link", { name: "View Premium Tee" })).queryByText("In stock")).toBeNull();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("T-Shirts");
     expect(screen.getByRole("status").textContent).toBe("2 products");
     expect(screen.queryByRole("link", { name: "View Team Polo" })).toBeNull();
     expect(screen.getByRole("link", { name: "View Classic Tee" }).getAttribute("href")).toBe("/apps/catalog/tee1");
-    fireEvent.click(screen.getByRole("link", { name: "Polo Shirts" }));
+    cleanup();
+    open("/apps/catalog/category/polo-shirts");
     expect(screen.getByRole("link", { name: "View Team Polo" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Grid view" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("switch", { name: "In stock" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "View Classic Tee" })).toBeNull();
   });
 
@@ -191,8 +190,7 @@ describe("category shopping flow", () => {
   });
 
   it("supports the same flow for Drinkware and Mugs", () => {
-    open("/apps/catalog/category/drinkware");
-    fireEvent.click(screen.getByRole("link", { name: "Mugs" }));
+    open("/apps/catalog/category/mugs");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Mugs");
     expect(screen.getByRole("link", { name: "View Ceramic Mug" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "View Classic Tee" })).toBeNull();
