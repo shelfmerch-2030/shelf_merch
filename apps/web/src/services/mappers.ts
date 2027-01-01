@@ -120,7 +120,7 @@ export type UiProduct = {
   customizationMethods?: string[];
   /** Super-admin design zones — designer places on pickPrintArea() for now. */
   printAreas?: UiPrintArea[];
-  variants?: Array<{ size?: string; color?: string; colorHex?: string; material?: string; sku?: string }>;
+  variants?: Array<{ stock?: number; size?: string; color?: string; colorHex?: string; material?: string; sku?: string }>;
 };
 
 export type UiShop = {

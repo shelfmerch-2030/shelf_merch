@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import * as Tabs from "@radix-ui/react-tabs";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { detailRows } from "../types";
 import { SizeGuideTable } from "@/components/SizeGuideTable";
 import { FilePrintingGuidelines } from "./FilePrintingGuidelines";
@@ -117,31 +118,18 @@ export function ProductInfoTabs({
 
   if (variant === "catalog") {
     return (
-      <div className="catalog-pdp-accordions" role="region" aria-label="Product details">
-        {SECTIONS.map((section) => {
-          const open = openId === section.id;
-          return (
-            <div key={section.id}>
-              <button
-                type="button"
-                className="catalog-pdp-accordion"
-                aria-expanded={open}
-                onClick={() => toggle(section.id)}
-              >
-                <span>{section.label}</span>
-                <span aria-hidden="true">{open ? "−" : "+"}</span>
-              </button>
-              {open ? (
-                <div
-                  className={`catalog-pdp-accordion-panel${section.id === "size" ? " catalog-pdp-accordion-panel--size" : ""}`}
-                >
-                  {sectionContent[section.id]}
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
+      <Tabs.Root value={openId ?? "info"} onValueChange={value => toggle(value as SectionId)}>
+        <Tabs.List className="pd-tab-list" aria-label="Product details">
+          {SECTIONS.map(({ id, label }) => (
+            <Tabs.Trigger key={id} value={id}>{label}</Tabs.Trigger>
+          ))}
+        </Tabs.List>
+        {SECTIONS.map(({ id }) => (
+          <Tabs.Content className="catalog-info-panel" key={id} value={id}>
+            {id === "info" ? <DescriptionPreview>{sectionContent.info}</DescriptionPreview> : sectionContent[id]}
+          </Tabs.Content>
+        ))}
+      </Tabs.Root>
     );
   }
 
@@ -207,5 +195,34 @@ export function ProductInfoTabs({
         );
       })}
     </div>
+  );
+}
+
+function DescriptionPreview({ children }: { children: ReactNode }) {
+  const body = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const [expanded, setExpanded] = useState(false);
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const element = body.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      setLong(element.offsetHeight > parseFloat(getComputedStyle(element).lineHeight) * 5 + 1);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <>
+      <div id={id} className={long && !expanded ? "pd-preview" : undefined}>
+        <div ref={body}>{children}</div>
+      </div>
+      {long && (
+        <button className="pd-read" type="button" aria-expanded={expanded} aria-controls={id}
+          onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Read less" : "Read more"}
+        </button>
+      )}
+    </>
   );
 }

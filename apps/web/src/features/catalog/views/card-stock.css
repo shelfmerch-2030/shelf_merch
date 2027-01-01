@@ -1,0 +1,25 @@
+.catalog-card-stock {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 14px 0 0 4px;
+  color: #13782e;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.catalog-card-stock::before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sm-sale-carousel__stock i,
+  .catalog-card-stock::before { animation: catalog-stock-pulse 1.6s ease-out infinite; }
+}
+@keyframes catalog-stock-pulse {
+  0% { box-shadow: 0 0 0 0 rgb(19 120 46 / 50%); }
+  75%, 100% { box-shadow: 0 0 0 6px rgb(19 120 46 / 0%); }
+}
