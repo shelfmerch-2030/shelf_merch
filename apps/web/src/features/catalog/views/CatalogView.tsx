@@ -1,6 +1,10 @@
+import { CatalogReviews } from "./CatalogReviews";
+import { CardGallery } from "./CardGallery";
+import { CatalogKitStrip } from "./CatalogKitStrip";
+import { BestCollections } from "./BestCollections";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, Link } from "react-router";
-import { ArrowRight, ArrowUpRight, Globe2, Package, Palette, Shirt } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Globe2, Package, Tag } from "lucide-react";
 import { ALL_PRODUCTS } from "../types";
 import type { CatalogVm } from "../controllers/useCatalogController";
 import { ProductCard } from "./ProductCard";
@@ -11,7 +15,7 @@ import { catalogHomePath } from "../catalogPaths";
 import { buildCatalogOverviewTiles } from "./catalog-navigation";
 import { TRUST_LOGOS } from "../../../components/landing/TrustBar";
 import "./catalog-view.css";
-import catalogHeroImg from "../../../../assets/catalog-hero-background.png";
+import "./catalog-hero-showcase.css";
 import apparelImg from "../../../../assets/catalog/apparel-shelfmerch.png";
 import overviewCorporateGiftsImg from "../../../../assets/catalog-overview/corporate-gifts.png";
 import premiumUnbrandedMerchBannerImg from "../../../../assets/catalog-overview/premium-unbranded-merch-banner.png";
@@ -222,31 +226,229 @@ function ImpactPointIcon({ tone }: { tone: (typeof IMPACT_POINTS)[number]["tone"
 
 function ReferenceCatalogContent({
   categories,
+  nodes,
   onSelect,
+  onSelectProduct,
   onViewAllCategories,
   catalog,
 }: {
   categories: readonly CategoryTile[];
+  nodes: CatalogVm["categoryNodes"];
   onSelect: (category?: string) => void;
+  onSelectProduct: (productId: string) => void;
   onViewAllCategories: () => void;
   catalog: Pick<CatalogVm, "stylePreviewProducts" | "stylePreviewLoading" | "stylePreviewError">;
 }) {
+  const [glanceTab, setGlanceTab] = useState<"bags" | "stationery" | "travel">("travel");
   return (
     <div className="sm-ref-catalog">
-      <section className="sm-cat-section sm-ref-style-section" aria-labelledby="sm-cat-style-title">
-        <CategoryCarousel
-          title={<>Choose your style.{" "}<em className="sm-catalog-heading-accent">Make it yours.</em></>}
-          titleId="sm-cat-style-title"
-          viewAllLabel="View all categories"
-          items={categories}
-          onViewAll={onViewAllCategories}
-          onSelect={(item) => onSelect(item.category ?? ALL_PRODUCTS)}
-        />
+      <BestCollections nodes={nodes} products={catalog.stylePreviewProducts} onSelect={onSelect} />
+
+
+      <section className="sm-cat-section sm-sale-carousel" aria-labelledby="sm-sale-carousel-title">
+        <div className="sm-best-collections__inner">
+          <h2 id="sm-sale-carousel-title" className="sm-sale-carousel__title">
+            What&apos;s On Sale?
+          </h2>
+          <div className="sm-sale-carousel__wrap">
+            <button
+              type="button"
+              className="sm-sale-carousel__arrow sm-sale-carousel__arrow--prev"
+              aria-label="Previous products"
+              onClick={(e) => {
+                const track = e.currentTarget.parentElement?.querySelector(".sm-sale-carousel__grid");
+                track?.scrollBy({ left: -420, behavior: "smooth" });
+              }}
+            >
+              ‹
+            </button>
+            <div className="sm-sale-carousel__grid" role="list">
+              {(() => {
+                const allProducts = catalog.stylePreviewProducts ?? [];
+                const apparel = allProducts.filter(
+                  (p) => p.category?.toLowerCase() === "apparel",
+                );
+                const saleProducts = (apparel.length ? apparel : allProducts).slice(0, 12);
+                const items = saleProducts.length
+                  ? saleProducts.map((product) => ({
+                      key: product.id || product.nm,
+                      productId: product.id,
+                      brand: product.brand || "Shelf Merch",
+                      name: product.nm,
+                      gallery: product,
+                      price: product.price || (typeof product.basePriceInr === "number" ? `₹ ${product.basePriceInr.toFixed(2)}` : null),
+                      category: product.category ?? "Apparel",
+                    }))
+                  : categories
+                      .filter((item) => !["All Products", "Coffee", "Snacks", "Chocolates"].includes(item.label))
+                      .slice(0, 6)
+                      .map((item) => ({
+                        key: item.label,
+                        productId: undefined,
+                        brand: "Shelf Merch",
+                        name: item.label,
+                        gallery: { photoUrl: item.image },
+                        price: null,
+                        category: item.category ?? ALL_PRODUCTS,
+                      }));
+                return items.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="listitem"
+                    className="sm-sale-carousel__card"
+                    onClick={() => (item.productId ? onSelectProduct(item.productId) : onSelect(item.category))}
+                  >
+                    <div className="sm-sale-carousel__media">
+                      <CardGallery item={item.gallery} />
+                      <span className="sm-sale-carousel__cart" aria-hidden="true">
+                        <Package size={16} />
+                      </span>
+                    </div>
+                    <div className="sm-sale-carousel__meta">
+                      <span className="sm-sale-carousel__brand">{item.brand}</span>
+                      <span className="sm-sale-carousel__name">{item.name}</span>
+                      {item.price ? (
+                        <span className="sm-sale-carousel__price">{item.price}</span>
+                      ) : null}
+                      <span className="sm-sale-carousel__stock">
+                        <i aria-hidden="true" /> In stock
+                      </span>
+                    </div>
+                  </button>
+                ));
+              })()}
+            </div>
+            <button
+              type="button"
+              className="sm-sale-carousel__arrow sm-sale-carousel__arrow--next"
+              aria-label="Next products"
+              onClick={(e) => {
+                const track = e.currentTarget.parentElement?.querySelector(".sm-sale-carousel__grid");
+                track?.scrollBy({ left: 420, behavior: "smooth" });
+              }}
+            >
+              ›
+            </button>
+          </div>
+        </div>
       </section>
 
-      <LovedTeamsSection />
+      <section className="sm-cat-section sm-special-promos" aria-labelledby="sm-special-promos-title">
+        <div className="sm-best-collections__inner">
+          <h2 id="sm-special-promos-title" className="sm-sale-carousel__title">
+            Special Promotions!
+          </h2>
+          <div className="sm-special-promos__grid">
+            <button
+              type="button"
+              className="sm-special-promos__card sm-special-promos__card--hero"
+              onClick={() => onSelect("Apparel")}
+            >
+              <img src="/images/catalog/promo-apparel-warm.jpg" alt="Custom branded corporate t-shirts" loading="lazy" />
+              <span className="sm-special-promos__tag">APPAREL</span>
+            </button>
+            <button
+              type="button"
+              className="sm-special-promos__card sm-special-promos__card--wide"
+              onClick={() => onSelect("Drinkware")}
+            >
+              <img src="/images/catalog/promo-mugs-warm.jpg" alt="Custom branded corporate coffee mugs" loading="lazy" />
+              <span className="sm-special-promos__tag">MUGS</span>
+            </button>
+            <button
+              type="button"
+              className="sm-special-promos__card"
+              onClick={() => onSelect("Drinkware")}
+            >
+              <img src="/images/catalog/promo-bottles-warm.jpg" alt="Custom branded insulated water bottles" loading="lazy" />
+              <span className="sm-special-promos__tag">BOTTLES</span>
+            </button>
+            <button
+              type="button"
+              className="sm-special-promos__card"
+              onClick={() => onSelect("Electronics & Gadgets")}
+            >
+              <img src="/images/catalog/promo-essentials-warm.jpg" alt="Custom branded tech and travel essentials" loading="lazy" />
+              <span className="sm-special-promos__tag">ESSENTIALS</span>
+            </button>
+          </div>
+        </div>
+      </section>
 
-      <section className="sm-ref-container sm-ref-story-wrap" aria-labelledby="sm-ref-story-title">
+      <section className="sm-cat-section sm-drinkware-strip" aria-labelledby="sm-drinkware-title">
+        <div className="sm-best-collections__inner">
+          <h2 id="sm-drinkware-title" className="sm-sale-carousel__title">Drinkware</h2>
+          <div className="sm-sale-carousel__wrap">
+            <button
+              type="button"
+              className="sm-sale-carousel__arrow sm-sale-carousel__arrow--prev"
+              aria-label="Previous drinkware products"
+              onClick={(e) => {
+                const track = e.currentTarget.parentElement?.querySelector(".sm-drinkware-strip__grid");
+                track?.scrollBy({ left: -420, behavior: "smooth" });
+              }}
+            >
+              ‹
+            </button>
+            <div className="sm-drinkware-strip__grid" role="list">
+              {(() => {
+                const allProducts = catalog.stylePreviewProducts ?? [];
+                const drinkwareRe = /drinkware|bottle|mug|tumbler|sipper|flask/i;
+                const drinkware = allProducts.filter(
+                  (p) =>
+                    drinkwareRe.test(p.category || "") ||
+                    drinkwareRe.test(p.subcategory || "") ||
+                    drinkwareRe.test(p.nm || "") ||
+                    (p.categoryLabels || []).some((l) => drinkwareRe.test(l)),
+                );
+                const items = (drinkware.length ? drinkware : allProducts).slice(0, 12);
+                return items.map((product) => {
+                  const price =
+                    product.price ||
+                    (typeof product.basePriceInr === "number" ? `₹ ${product.basePriceInr.toFixed(2)}` : null);
+                  return (
+                    <button
+                      key={product.id || product.nm}
+                      type="button"
+                      role="listitem"
+                      className="sm-sale-carousel__card"
+                      onClick={() => (product.id ? onSelectProduct(product.id) : onSelect(product.category ?? "Drinkware"))}
+                    >
+                      <div className="sm-sale-carousel__media">
+                        <CardGallery item={product} />
+                        <span className="sm-sale-carousel__cart" aria-hidden="true">
+                          <Package size={16} />
+                        </span>
+                      </div>
+                      <div className="sm-sale-carousel__meta">
+                        <span className="sm-sale-carousel__name">{product.nm}</span>
+                        {price ? <span className="sm-sale-carousel__price">{price}</span> : null}
+                        <span className="sm-sale-carousel__stock">
+                          <i aria-hidden="true" /> In stock
+                        </span>
+                      </div>
+                    </button>
+                  );
+                });
+              })()}
+            </div>
+            <button
+              type="button"
+              className="sm-sale-carousel__arrow sm-sale-carousel__arrow--next"
+              aria-label="Next drinkware products"
+              onClick={(e) => {
+                const track = e.currentTarget.parentElement?.querySelector(".sm-drinkware-strip__grid");
+                track?.scrollBy({ left: 420, behavior: "smooth" });
+              }}
+            >
+              ›
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section className="sm-best-collections__inner sm-ref-story-wrap" aria-labelledby="sm-ref-story-title">
         <div className="sm-ref-story">
           <img src={premiumUnbrandedMerchBannerImg} alt="An assortment of premium unbranded desk and travel gifts" />
           <div className="sm-ref-story__shade" />
@@ -263,138 +465,139 @@ function ReferenceCatalogContent({
         </div>
       </section>
 
-      <section className="sm-ref-experts sm-ref-container" aria-labelledby="sm-ref-experts-title">
-        <h2 id="sm-ref-experts-title">Experts in{" "}<em className="sm-catalog-heading-accent">corporate gifting</em></h2>
-        <div className="sm-ref-bento">
-          <article className="sm-ref-global-card">
-            <img className="sm-ref-map" src={worldDotsImg} alt="" />
-            <div className="sm-ref-global-card__copy">
-              <h3>Global fulfillment in 170+ countries</h3>
-              <p>Premium merch, delivered anywhere in the world.</p>
-            </div>
-            <div className="sm-ref-flags" aria-label="United States, India, and United Kingdom">
-              <img src="/flags/us.svg" alt="" />
-              <img src="/flags/in.svg" alt="" />
-              <img src="/flags/gb.svg" alt="" />
-            </div>
-          </article>
-          <article className="sm-ref-quote-card">
-            <span className="sm-ref-quote-mark" aria-hidden="true">“</span>
-            <blockquote>
-              ShelfMerch made it easy for us to send high-quality branded kits to our global team. The product variety, customization options, and delivery experience have been exceptional.
-            </blockquote>
-            <div className="sm-ref-quote-card__footer">
-              <img className="sm-ref-avatar" src={priyaSharmaImg} alt="" />
-              <div className="sm-ref-quote-card__person">
-                <strong>Priya Sharma</strong>
-                <span>People Operations</span>
-              </div>
-            </div>
-            <div className="sm-ref-quote-marquee" aria-hidden="true">
-              <div>
-                <span>Shelf Merch Swag</span>
-                <span>Shelf Merch Swag</span>
-                <span>Shelf Merch Swag</span>
-                <span>Shelf Merch Swag</span>
-              </div>
-            </div>
-          </article>
-          <button type="button" className="sm-ref-feature sm-ref-feature--custom" onClick={() => onSelect("Drinkware")}>
-            <img src={styleDrinkwareImg} alt="Custom ShelfMerch drinkware" />
-            <span>Customizations<br />that stand out</span>
-            <span className="sm-ref-round-arrow" aria-hidden="true"><ArrowRight /></span>
-          </button>
-          <button type="button" className="sm-ref-feature sm-ref-feature--products" onClick={() => onSelect(ALL_PRODUCTS)}>
-            <img src={apparelImg} alt="ShelfMerch branded apparel" />
-            <span className="sm-ref-feature__eyebrow">Your brand</span>
-            <strong>21,000+</strong>
-            <span className="sm-ref-feature__caption">Ways to show it</span>
-            <span className="sm-ref-feature__actions">
-              <span className="sm-ref-feature__cta">View catalog</span>
-              <span className="sm-ref-round-arrow" aria-hidden="true"><ArrowRight /></span>
-            </span>
-          </button>
-          <article className="sm-ref-feature sm-ref-feature--brands">
-            <img src={brandsBannerImg} alt="A person in a custom yellow shirt against a clear sky" />
-            <div className="sm-ref-feature__brand-copy">One platform. All your favorite brands.</div>
-          </article>
-        </div>
-      </section>
+      <CatalogKitStrip products={catalog.stylePreviewProducts} />
 
-      <FeaturedCatalogProducts products={catalog.stylePreviewProducts} loading={catalog.stylePreviewLoading} error={catalog.stylePreviewError} />
 
-      <section className="sm-ref-worldwide" aria-labelledby="sm-ref-worldwide-title">
-        <div className="sm-ref-worldwide__globe" aria-hidden="true">
-          <img src={worldDotsImg} alt="" />
-        </div>
-        <div className="sm-ref-worldwide__intro sm-ref-container">
-          <h2 id="sm-ref-worldwide-title">Thoughtful gifting,{" "}<em className="sm-catalog-heading-accent">delivered worldwide</em></h2>
-          <p>
-            Send curated merch and gift kits to teams around the world. ShelfMerch brings
-            region-ready selections and fulfillment support together to simplify shipping,
-            customs, and delivery.
-          </p>
-        </div>
-        <div className="sm-ref-worldwide__rail" aria-label="Regional gifting destinations">
-          <div className="sm-ref-worldwide__track">
-            {[...GLOBAL_DESTINATIONS, ...GLOBAL_DESTINATIONS].map((destination, index) => (
-              <article
-                className="sm-ref-worldwide__card"
-                key={`${destination.country}-${index}`}
-                aria-hidden={index >= GLOBAL_DESTINATIONS.length}
-              >
-                <div className="sm-ref-worldwide__media">
-                  <img src={destination.image} alt="" />
-                </div>
-                <div className="sm-ref-worldwide__country">
-                  <img src={`/flags/${destination.flag}.svg`} alt="" />
-                  <span>{destination.country}</span>
-                </div>
-              </article>
-            ))}
-          </div>
-        </div>
-        <Link className="sm-ref-worldwide__cta" to="/request-demo">
-          Get started
-          <ArrowRight aria-hidden="true" />
-        </Link>
-      </section>
-
-      <section className="sm-ref-impact" aria-labelledby="sm-ref-impact-title">
-        <div className="sm-ref-impact__blob sm-ref-impact__blob--top" aria-hidden="true" />
-        <div className="sm-ref-impact__blob sm-ref-impact__blob--left" aria-hidden="true" />
-        <div className="sm-ref-impact__blob sm-ref-impact__blob--right" aria-hidden="true" />
-        <div className="sm-ref-impact__card sm-ref-container">
-          <div className="sm-ref-impact__copy">
-            <h2 id="sm-ref-impact-title">Merch made for{" "}<em className="sm-catalog-heading-accent">meaningful moments</em></h2>
-            <p>From first-day welcomes to client thank-yous, ShelfMerch helps you create gifts people are excited to receive.</p>
-          </div>
-          {IMPACT_POINTS.map((point) => (
-            <article
-              key={point.title}
-              className={`sm-ref-impact__item sm-ref-impact__item--${point.area}`}
+      <section className="sm-cat-section sm-offer-banners" aria-labelledby="sm-offer-banners-title">
+        <div className="sm-best-collections__inner">
+          <h2 id="sm-offer-banners-title" className="sm-sale-carousel__title">
+            Hurry, Offer Ends Soon!
+          </h2>
+          <div className="sm-offer-banners__grid">
+            <button
+              type="button"
+              className="sm-offer-banners__card"
+              onClick={() => onSelect("Apparel")}
             >
-              <span className={`sm-ref-impact__icon sm-ref-impact__icon--${point.tone}`}>
-                <ImpactPointIcon tone={point.tone} />
-              </span>
-              <div>
-                <h3>{point.title}</h3>
-                <p>{point.body}</p>
+              <img src="/images/catalog/offer-unisex.jpg" alt="Unisex corporate apparel collection" loading="lazy" />
+              <div className="sm-offer-banners__shade" aria-hidden="true" />
+              <div className="sm-offer-banners__copy">
+                <span className="sm-offer-banners__eyebrow">UNISEX</span>
+                <strong className="sm-offer-banners__label">COLLECTION</strong>
               </div>
-            </article>
-          ))}
-          <div className="sm-ref-impact__scene">
-            <div className="sm-ref-impact__art">
-              <img src={impactPeopleImg} alt="" />
+            </button>
+            <button
+              type="button"
+              className="sm-offer-banners__card"
+              onClick={() => onSelect("Kits")}
+            >
+              <img src="/images/catalog/offer-gift-kit.jpg" alt="Corporate gifting kits collection" loading="lazy" />
+              <div className="sm-offer-banners__shade" aria-hidden="true" />
+              <div className="sm-offer-banners__copy">
+                <span className="sm-offer-banners__eyebrow">CORPORATE</span>
+                <strong className="sm-offer-banners__label">GIFT KITS</strong>
+              </div>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section className="sm-cat-section sm-glance" aria-labelledby="sm-glance-title">
+        <div className="sm-best-collections__inner">
+          <h2 id="sm-glance-title" className="sm-sale-carousel__title">
+            Just a glance...
+          </h2>
+          <div className="sm-glance__layout">
+            <div className="sm-glance__tabs" role="tablist" aria-label="Featured product groups">
+              {[
+                { id: "travel" as const, label: "Hoodies", image: categories.find((c) => c.label === "Apparel")?.image },
+                { id: "bags" as const, label: "Bags & Backpacks", image: categories.find((c) => c.label === "Bags")?.image },
+                { id: "stationery" as const, label: "Stationery", image: categories.find((c) => c.label === "Stationery")?.image },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={glanceTab === tab.id}
+                  className={`sm-glance__tab${glanceTab === tab.id ? " is-active" : ""}`}
+                  onClick={() => setGlanceTab(tab.id)}
+                >
+                  <span className="sm-glance__tab-thumb">
+                    {tab.image ? <img src={tab.image} alt="" aria-hidden="true" /> : null}
+                  </span>
+                  <span className="sm-glance__tab-label">{tab.label}</span>
+                  <span className="sm-glance__tab-chevron" aria-hidden="true">›</span>
+                </button>
+              ))}
             </div>
-            <div className="sm-ref-impact__actions">
-              <Link className="sm-ref-impact__cta" to="/request-demo">
-                Get started
-              </Link>
+            <div className="sm-sale-carousel__wrap sm-glance__carousel">
+              <button
+                type="button"
+                className="sm-sale-carousel__arrow sm-sale-carousel__arrow--prev"
+                aria-label="Previous glance products"
+                onClick={(e) => {
+                  const track = e.currentTarget.parentElement?.querySelector(".sm-glance__grid");
+                  track?.scrollBy({ left: -420, behavior: "smooth" });
+                }}
+              >
+                ‹
+              </button>
+              <div className="sm-glance__grid" role="list">
+                {(() => {
+                  const all = catalog.stylePreviewProducts ?? [];
+                  const filtered =
+                    glanceTab === "bags"
+                      ? all.filter((p) => /bag|backpack|tote|duffel|sleeve|pouch/i.test(`${p.category || ""} ${p.subcategory || ""} ${p.nm || ""}`))
+                      : glanceTab === "stationery"
+                        ? all.filter((p) => /stationery|notebook|diary|pen|journal|pad/i.test(`${p.category || ""} ${p.subcategory || ""} ${p.nm || ""}`))
+                        : all.filter((p) => /hoodie|sweatshirt|jacket|pullover/i.test(`${p.category || ""} ${p.subcategory || ""} ${p.nm || ""}`));
+                  const items = (filtered.length ? filtered : all).slice(0, 10);
+                  return items.map((product) => {
+                    const price =
+                      product.price ||
+                      (typeof product.basePriceInr === "number" ? `₹ ${product.basePriceInr.toFixed(2)}` : null);
+                    return (
+                      <button
+                        key={product.id || product.nm}
+                        type="button"
+                        role="listitem"
+                        className="sm-sale-carousel__card"
+                        onClick={() => (product.id ? onSelectProduct(product.id) : onSelect(product.category ?? ALL_PRODUCTS))}
+                      >
+                        <div className="sm-sale-carousel__media">
+                          <CardGallery item={product} />
+                          <span className="sm-sale-carousel__cart" aria-hidden="true">
+                            <Package size={16} />
+                          </span>
+                        </div>
+                        <div className="sm-sale-carousel__meta">
+                          <span className="sm-sale-carousel__name">{product.nm}</span>
+                          {price ? <span className="sm-sale-carousel__price">{price}</span> : null}
+                          <span className="sm-sale-carousel__stock">
+                            <i aria-hidden="true" /> In stock
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  });
+                })()}
+              </div>
+              <button
+                type="button"
+                className="sm-sale-carousel__arrow sm-sale-carousel__arrow--next"
+                aria-label="Next glance products"
+                onClick={(e) => {
+                  const track = e.currentTarget.parentElement?.querySelector(".sm-glance__grid");
+                  track?.scrollBy({ left: 420, behavior: "smooth" });
+                }}
+              >
+                ›
+              </button>
             </div>
           </div>
         </div>
       </section>
+      <CatalogReviews />
     </div>
   );
 }
@@ -710,32 +913,35 @@ export function CatalogView(vm: CatalogVm) {
     <div className={isPublic ? "sm-cat sm-cat--landing sm-cat--public" : "sm-cat sm-cat--landing"}>
 
       <section className="sm-cat-hero-banner" aria-label="Catalog hero">
-        <img className="sm-cat-hero-banner__image" src={catalogHeroImg} alt="A person holding a Make It Yours T-shirt" />
+        <img className="sm-cat-hero-banner__image" src="/images/catalog/corporate-gifting-showcase.png" alt="Branded corporate gifts including a backpack, bottle, mug, notebook and gift box" fetchPriority="high" />
         <div className="sm-cat-hero-banner__content">
-          <p className="sm-cat-hero-banner__eyebrow">Branded merch that builds connections</p>
-          <h1>Corporate Gifting &amp;{" "}<em className="sm-catalog-heading-accent">Branded Merch</em></h1>
+          <p className="sm-cat-hero-banner__eyebrow">MERCH. GIFTING. CONNECTIONS.</p>
+          <h1><span>Explore our</span><span>corporate gifting</span><em className="sm-catalog-heading-accent">catalog.</em></h1>
           <p className="sm-cat-hero-banner__description">
-            Curated gifts, company swag, and welcome kits for teams, clients, and events. Premium quality.
-            Global fulfillment. Made to elevate your brand.
+            Curated gifts, company swag, and welcome kits for teams, clients, and events. Discover premium, brandable products all in one place.
           </p>
           <div className="sm-cat-hero-banner__actions">
-            <button type="button" className="sm-cat-hero-banner__button sm-cat-hero-banner__button--primary" onClick={() => navigate(`${catalogHomePath(pathname)}/browse`)}>
-              View catalog <ArrowRight aria-hidden="true" />
-            </button>
-            <button type="button" className="sm-cat-hero-banner__button sm-cat-hero-banner__button--secondary" onClick={() => navigate("/request-demo")}>
-              Book a demo <ArrowRight aria-hidden="true" />
+            <button type="button" className="sm-cat-hero-banner__button sm-cat-hero-banner__button--primary" onClick={() => navigate(`${catalogHomePath(pathname)}/category/all-products`)}>
+              Browse Catalog <ArrowRight aria-hidden="true" />
             </button>
           </div>
           <div className="sm-cat-hero-banner__features" aria-label="Catalog benefits">
-            <div><Shirt aria-hidden="true" /><span>Premium<br />Quality</span></div>
-            <div><Palette aria-hidden="true" /><span>Custom<br />Branding</span></div>
-            <div><Globe2 aria-hidden="true" /><span>Global<br />Fulfillment</span></div>
-            <div><Package aria-hidden="true" /><span>Bulk<br />Orders</span></div>
+            <div><Package aria-hidden="true" /><span>Curated Selection</span></div>
+            <div><Tag aria-hidden="true" /><span>Brandable Products</span></div>
+            <div><Globe2 aria-hidden="true" /><span>Global Fulfillment</span></div>
           </div>
         </div>
       </section>
 
-      <ReferenceCatalogContent categories={styleCategories} catalog={vm} onSelect={selectCategory} onViewAllCategories={() => navigate(`${catalogHomePath(pathname)}/browse`)} />
+
+      <ReferenceCatalogContent
+        categories={styleCategories}
+        nodes={vm.categoryNodes}
+        catalog={vm}
+        onSelect={selectCategory}
+        onSelectProduct={(productId) => navigate(`${catalogHomePath(pathname)}/${productId}`, { state: { fromCatalog: pathname } })}
+        onViewAllCategories={() => navigate(`${catalogHomePath(pathname)}/category/all-products`)}
+      />
 
       {isPublic ? <CatalogMarketingFooter onViewCatalog={scrollToProducts} /> : null}
     </div>

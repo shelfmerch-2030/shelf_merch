@@ -1,7 +1,8 @@
-import { useCatalogController } from "./controllers/useCatalogController";
-import { CatalogBrowseView } from "./views/CatalogBrowseView";
+import { Navigate, useLocation } from "react-router";
+import { catalogHomePath } from "./catalogPaths";
 
+/** Preserve old bookmarks without adding an extra browser history entry. */
 export function CatalogBrowsePage() {
-  const vm = useCatalogController();
-  return <CatalogBrowseView {...vm} />;
+  const { pathname, search, hash } = useLocation();
+  return <Navigate replace to={{ pathname: catalogHomePath(pathname) + "/category/all-products", search, hash }} />;
 }

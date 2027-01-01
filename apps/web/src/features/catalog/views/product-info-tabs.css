@@ -15,3 +15,64 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.pd-details {
+  margin-top: 48px;
+  padding-top: 36px;
+  border-top: 1px solid #dfe2e4;
+  scroll-margin-top: 90px;
+}
+.pd-tab-list {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+.pd-tab-list button {
+  padding: 8px 22px;
+  background: transparent;
+  border: 0;
+  border-bottom: 3px solid #cdd0d3;
+  border-radius: 0 0 9px 9px;
+  font-size: 17px;
+  color: #37414c;
+  cursor: pointer;
+}
+.pd-tab-list button[data-state="active"] {
+  color: #101217;
+  border-color: currentColor;
+  font-weight: 700;
+}
+.catalog-info-panel {
+  margin-top: 32px;
+  overflow-x: auto;
+  color: #37414c;
+  font-size: 17px;
+  line-height: 1.65;
+}
+.catalog-info-panel .pd-product-description > .pd-accordion__desc {
+  font: inherit;
+  color: inherit;
+  margin: 0;
+}
+.pd-preview {
+  max-height: 5lh;
+  overflow: hidden;
+  mask-image: linear-gradient(black 45%, transparent);
+}
+.pd-read {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin-top: 16px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+@media (max-width: 800px) {
+  .pd-tab-list { display: grid; grid-template-columns: repeat(2, 1fr); }
+  .pd-tab-list button { font-size: 14px; padding: 10px 4px; }
+  .catalog-info-panel { margin-top: 22px; font-size: 15px; }
+}
+.catalog-info-panel .pd-product-description { max-width: none; }

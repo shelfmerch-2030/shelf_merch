@@ -38,7 +38,7 @@ export function CatalogPrice({
             <>
               {parts[1] ? <span className="catalog-pdp-price-prefix">{parts[1]}</span> : null}
               <span className="catalog-pdp-price-symbol">₹ </span>
-              <span className="catalog-pdp-price-amount">{formatCardAmount(parts[3])}</span>
+              <span className="catalog-pdp-price-amount">{basePriceInr && basePriceInr > 0 ? basePriceInr.toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2}) : formatCardAmount(parts[3])}</span>
             </>
           ) : (
             normalized

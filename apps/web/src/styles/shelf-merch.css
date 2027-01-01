@@ -3503,8 +3503,6 @@ select.inp{appearance:none;background:url("data:image/svg+xml,%3Csvg xmlns='http
 .catalog-pdp-media{min-width:0;background:#fff}
 .catalog-pdp .sf-pdp-gallery{display:block;min-width:0}
 .catalog-pdp .sf-pdp-thumbs{display:none}
-.catalog-pdp .catalog-pdp-main-media{min-height:640px;border-radius:0!important;background:#fff!important;aspect-ratio:auto;display:grid;place-items:center;overflow:hidden}
-.catalog-pdp .catalog-pdp-main-media img{width:100%;height:100%;object-fit:contain!important}
 .catalog-pdp-info{padding:0;min-width:0;background:transparent;color:#152033}
 .catalog-pdp-info-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}
 .catalog-pdp-badges{display:flex;flex-wrap:wrap;gap:8px}
@@ -3588,7 +3586,6 @@ select.inp{appearance:none;background:url("data:image/svg+xml,%3Csvg xmlns='http
   .catalog-pdp-recs{margin-top:26px;padding:30px 20px 44px}
   .catalog-pdp-recs__grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
   .catalog-pdp-layout{grid-template-columns:1fr;gap:30px}
-  .catalog-pdp .catalog-pdp-main-media{min-height:0;aspect-ratio:1/1}
   .catalog-pdp-info{padding:28px 24px 32px}
   .catalog-pdp-brand{font-size:20px}
   .catalog-pdp-name{font-size:21px}

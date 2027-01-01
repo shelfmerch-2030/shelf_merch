@@ -20,7 +20,7 @@ describe("Resources mega menu", () => {
     expect(screen.getByRole("navigation", { name: "Resources by team" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Case study" }).getAttribute("href")).toBe("/case-studies/zoho-people");
     expect(screen.getByRole("link", { name: "Human Resource" }).getAttribute("href")).toBe("/resources/human-resources");
-    expect(screen.getByRole("link", { name: "Explore the catalog" }).getAttribute("href")).toBe("/app/catalog/browse");
+    expect(screen.getByRole("link", { name: "Explore the catalog" }).getAttribute("href")).toBe("/app/catalog");
     fireEvent.click(screen.getByRole("link", { name: "Human Resource" }));
     expect(navigate).toHaveBeenCalledOnce();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
