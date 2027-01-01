@@ -4847,6 +4847,46 @@ button.sm-ref-feature {
 
 .sm-drinkware-strip__grid > [role="listitem"] > .sm-sale-carousel__card { width: 100%; }
 
+@media (max-width: 1024px) {
+  .sm-sale-carousel__grid,
+  .sm-drinkware-strip__grid {
+    gap: 12px;
+    grid-auto-columns: calc((100% - 36px) / 4);
+    scroll-snap-type: x mandatory;
+  }
+
+  :is(.sm-sale-carousel__grid, .sm-drinkware-strip__grid) > [role="listitem"] {
+    min-width: 0;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+}
+
+@media (max-width: 760px) {
+  .sm-sale-carousel__grid,
+  .sm-drinkware-strip__grid {
+    grid-auto-columns: calc((100% - 24px) / 3);
+  }
+}
+
+@media (max-width: 560px) {
+  .sm-sale-carousel__grid,
+  .sm-drinkware-strip__grid {
+    grid-auto-columns: calc((100% - 12px) / 2);
+  }
+
+  .sm-sale-carousel__wrap:has(.sm-sale-carousel__grid, .sm-drinkware-strip__grid) .sm-sale-carousel__arrow {
+    top: calc(25vw - 13px);
+    opacity: 1;
+    width: 32px;
+    height: 32px;
+  }
+
+  .sm-ref-catalog :is(.sm-sale-carousel__grid, .sm-drinkware-strip__grid) .sm-sale-carousel__price {
+    font-size: 16px;
+  }
+}
+
 .sm-drinkware-strip__grid::-webkit-scrollbar {
   display: none;
 }
